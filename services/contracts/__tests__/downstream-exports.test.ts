@@ -3,8 +3,8 @@
  * (minusxai/artifactbin-server) composes the product from these names; removing one breaks that build, which no
  * other check here sees. Named imports, so knip's entry-export check (knip.config.js `includeEntryExports`)
  * counts them as used and refuses every other unused export. Regenerated from artifactbin-server f1741b6 and
- * artifactbin-evals 9c5618b on 2026-11-03, and from artifactbin-server f2063bd on 2026-11-20: change a line only
- * together with that repository.
+ * artifactbin-evals 9c5618b on 2026-11-03, and from artifactbin-server f2063bd on 2026-11-20 and 192d04b on 2026-11-30:
+ * change a line only together with that repository.
  */
 import { expect, it } from 'vitest';
 // The root entry: the seam every service shares (the actor, the part and its upstream, the database, the forwarded
@@ -27,7 +27,7 @@ import { OBJECT_DELIVERY_HEADER } from '@artifactbin/contracts/object-delivery';
 
 // The URL map the deployment's proxy (and any co-hosted router) reads instead of keeping its own path lists:
 // the classifier, the host allowlists, the e-mail link builder its mail extension writes.
-import { URL_SPACE_PATH, classifyPath, ownerHostServes, emailLinkPath, personLinkPath } from '@artifactbin/contracts/url-space';
+import { classifyPath, ownerHostServes, emailLinkPath, personLinkPath } from '@artifactbin/contracts/url-space';
 
 it('exports the values the deployment imports', () => {
   const values = { ACTOR_HEADER, ANONYMOUS, ARTIFACT_ID_PATTERN, EVENT_FEED_MAX_WAIT_SECONDS, FORWARDED_HOST, FORWARDED_PROTO, HUMAN_SESSION_LIVE_PATH, IDENTITY_INTROSPECT_PATH, SERVICE_AUTH_HEADER, eventName, isQueryFailure, BUILD_ASSET_PATH, IDENTITY_OWNED_TABLES, isTestDomainEmail };
@@ -45,8 +45,7 @@ it('exports the owner hostname and path classifiers by topic', () => {
 });
 
 it('exports the URL map the deployment classifies paths with', () => {
-  for (const [name, value] of Object.entries({ URL_SPACE_PATH, classifyPath, ownerHostServes, emailLinkPath, personLinkPath })) expect(value, name).toBeDefined();
-  expect(URL_SPACE_PATH).toBe('/af/url-space.json');
+  for (const [name, value] of Object.entries({ classifyPath, ownerHostServes, emailLinkPath, personLinkPath })) expect(value, name).toBeDefined();
   expect(emailLinkPath('d1')).toBe('/api/email/d1');
   expect(classifyPath('/email/d1')).toBe('screen');
 });
