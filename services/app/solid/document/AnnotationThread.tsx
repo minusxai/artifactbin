@@ -28,7 +28,7 @@ import { AnnotationReplyBox } from './AnnotationReplyBox';
 import { CommentFoldingBody } from './CommentFoldingBody';
 import { CommentSubmitHint } from './CommentMarkdown';
 import { CommentMarkdownField } from './LazyCommentField';
-import { readDraft, writeDraft } from '../lib/draft-store';
+import { readDraft, writeDraft } from './draft-store';
 import { isChunkLoadError, reloadForNewBuild } from '../lib/app-build';
 // Reaction controls load with an opened comment, keeping the reader shell small.
 const CommentReactions = lazy(() => import('./CommentReactions').then(module => ({default:module.CommentReactions})));

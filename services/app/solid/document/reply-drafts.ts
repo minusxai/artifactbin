@@ -4,7 +4,7 @@
  * the old rail key only after the shared value is stored.
  */
 import { createSignal } from 'solid-js';
-import { draftsUnder, writeDraft } from '../lib/draft-store';
+import { draftsUnder, writeDraft } from './draft-store';
 
 export type ReplyDrafts = ReturnType<typeof createReplyDrafts>;
 
