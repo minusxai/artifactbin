@@ -12,7 +12,7 @@ import { Navigate } from '@solidjs/router';
 import DatabasePlus from 'lucide-solid/icons/database-plus';
 import type { AccountWorkspaceCore, AccountWorkspaceInsights, HomeBootstrap } from '@/lib/workspace';
 import type { ShelfRow } from '@/lib/shelf';
-import { dropServedFrame } from '@/solid/pages/served-frame';
+import { dropServedFrame } from '@/solid/lib/served-frame';
 import WorkspaceShell from '../components/WorkspaceShell';
 import GetStarted from '../components/GetStarted';
 import SharedWithYou from '../components/SharedWithYou';
