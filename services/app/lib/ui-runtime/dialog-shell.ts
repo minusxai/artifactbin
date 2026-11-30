@@ -1,10 +1,11 @@
 import { onCleanup, onMount } from 'solid-js';
+import { rendered, tabWrapTarget } from './dialog-tab';
 
 /**
  * THE MODAL CONTRACT, ONCE — what every app dialog and sheet owns while it is mounted:
  *  - Escape closes the TOP dialog only (a confirm over the sharing dialog closes the confirm), and
  *    never one an inner popup already handled (`defaultPrevented`, or stopped before the window);
- *  - Tab wraps inside the panel, pulling focus back in when it has left;
+ *  - Tab wraps inside the panel over its rendered stops, pulling focus back in when it has left;
  *  - optional initial focus, focus restored on close (the deep active element, so a dialog opened
  *    from inside a trusted shadow root returns there, not to its host);
  *  - optional body scroll lock, counted so stacked dialogs restore the page's own value.
@@ -44,13 +45,13 @@ function onKey(event: KeyboardEvent) {
   if (event.key !== 'Tab') return;
   const root = top.panel();
   if (!root) return;
-  const stops = [...root.querySelectorAll<HTMLElement>(top.focusable ?? FOCUSABLE)];
+  const stops = [...root.querySelectorAll<HTMLElement>(top.focusable ?? FOCUSABLE)].filter((stop) => rendered(stop, root));
   if (!stops.length) { event.preventDefault(); return; }
-  const first = stops[0]!; const last = stops[stops.length - 1]!;
   const active = (root.getRootNode() as Document | ShadowRoot).activeElement;
-  if (!active || !root.contains(active) || (event.shiftKey ? active === first : active === last)) {
+  const target = tabWrapTarget(stops, active, event.shiftKey, !root.contains(active));
+  if (target) {
     event.preventDefault();
-    (event.shiftKey ? last : first).focus();
+    target.focus();
   }
 }
 

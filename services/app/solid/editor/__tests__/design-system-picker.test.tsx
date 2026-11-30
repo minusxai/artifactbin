@@ -66,3 +66,18 @@ it('draws the design trigger as a bordered Select-height control beside the Mode
   fireEvent.click(design);
   expect(design).toHaveAttribute('aria-expanded', 'true');
 });
+
+it('keeps the same trigger on a phone, so closing the sheet returns focus to it', () => {
+  vi.stubGlobal('innerWidth', 390);
+  render(() => <ThemePicker value="signout" onPick={() => {}} />);
+  const design = screen.getByRole('button', { name: 'Design system' });
+  design.focus();
+  fireEvent.click(design);
+  const sheet = screen.getByRole('dialog', { name: 'Design systems' });
+  expect(design).toBeInTheDocument();
+  expect(design).toHaveAttribute('aria-expanded', 'true');
+  fireEvent.keyDown(sheet, { key: 'Escape' });
+  expect(sheet).not.toBeInTheDocument();
+  expect(design).toHaveAttribute('aria-expanded', 'false');
+  expect(document.activeElement).toBe(design);
+});

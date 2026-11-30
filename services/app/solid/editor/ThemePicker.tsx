@@ -12,7 +12,8 @@ import { MicroLabel } from '../ui/ui';
 import { Button } from '../ui/Button';
 import { Popover, type PopoverTriggerAttrs } from '../ui/Popover';
 import { Tooltip } from '../ui/Tooltip';
-import MobileSheet, { isPhoneViewport } from '../ui/MobileSheet';
+import MobileSheet from '../ui/MobileSheet';
+import { isPhoneViewport } from '../ui/phone-viewport';
 import { getStoryTheme, resolveStoryMode } from '@/lib/html-systems/story-themes';
 import { STORY_SYSTEMS, getStorySystem } from '@/lib/html-systems/story-systems';
 import type { StoryDesignName } from '@/lib/validation';
@@ -33,6 +34,7 @@ function ThemeDot(props: { theme: StoryDesignName | null; colorMode?: 'light' | 
 /** The anchored panel, or a bottom sheet on a phone: the caller holds only `open`. */
 function AnchoredPanel(props: {
   label: string; open: boolean; onOpenChange: (open: boolean) => void;
+  /** Built once: the trigger reads `open` itself, so the sheet's focus return finds the same element. */
   trigger: (attrs: Partial<PopoverTriggerAttrs> & { onClick: () => void }) => JSX.Element;
   tooltip?: string; sheetHeader?: JSX.Element; class: string; children: JSX.Element;
 }): JSX.Element {
@@ -40,7 +42,7 @@ function AnchoredPanel(props: {
   const phone = isPhoneViewport();
   if (phone) {
     return <>
-      {props.trigger({ onClick: toggle, 'aria-haspopup': 'true', 'aria-expanded': props.open })}
+      {props.trigger({ onClick: toggle })}
       <Show when={props.open}>
         <MobileSheet label={props.label} onClose={() => props.onOpenChange(false)} header={props.sheetHeader}>
           <div class={props.class}>{props.children}</div>
