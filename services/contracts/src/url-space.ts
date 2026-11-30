@@ -134,6 +134,7 @@ const FIXED_PATHS: readonly FixedPath[] = [
   { path: '/llms/', match: 'prefix', what: 'agent guides by topic', why: 'linked from llms.txt, every page\'s agent pointer and installed skills', hosts: [] },
   { path: '/skills/artifactbin.zip', match: 'exact', what: 'the author skill archive', why: 'installed skills\' updaters require this exact URL (strict equality, redirect:"error")', hosts: [] },
   { path: '/skills/artifactbin/latest.json', match: 'exact', what: 'the skill release manifest', why: 'installed skills\' updaters fetch this exact URL', hosts: [] },
+  { path: '/install.sh', match: 'exact', what: 'the skill installer for this origin\'s archive', why: 'the homepage\'s copy text pipes it to sh; each deployment serves its own', hosts: [] },
   { path: '/.well-known/', match: 'prefix', what: 'OAuth discovery metadata', why: 'RFC 8615 well-known locations (services/auth)', hosts: [] },
   { path: '/oauth/', match: 'prefix', what: 'OAuth authorization, token and device flows', why: 'registered OAuth endpoints clients already hold (services/auth)', hosts: [] },
   { path: '/assets/', match: 'prefix', what: 'stored bytes: web-asset copies, Mermaid drawings, ref images, keyed export images', why: 'user content with its own policy (sandbox CSP, attachment), served alone on APP__ASSETS_ORIGIN; not product files', hosts: ['documents'] },
@@ -144,7 +145,6 @@ const FIXED_PATHS: readonly FixedPath[] = [
   { path: '/openapi.json', match: 'exact', what: 'retired: answers the API not-found shape', why: 'agents guess it; the answer names /llms.txt', hosts: [] },
   { path: '/chat', match: 'exact', what: 'retired: always 404', why: 'a retired surface, kept unanswerable', hosts: [] },
   { path: '/chat/', match: 'prefix', what: 'retired: always 404', why: 'a retired surface, kept unanswerable', hosts: [] },
-  { path: '/install.sh', match: 'exact', what: 'retired: always 404', why: 'the installer lives on the project site; never served here', hosts: [] },
   { path: '/login/cli', match: 'exact', what: 'retired: always 404', why: 'a retired sign-in flow, kept unanswerable', hosts: [] },
 ];
 

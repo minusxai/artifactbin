@@ -16,3 +16,4 @@ export { isPublicSkillTopic } from './public-surface';
 export type { SetupInstructionOptions } from './setup-instructions';
 export { archiveFor, archiveNamed, manifestFor, skillServer } from './delivery';
 export { skillExtras } from './extras';
+export { installScript } from './install-script';
