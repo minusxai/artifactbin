@@ -47,26 +47,29 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   const missing=()=>new Response('not found',{status:404,headers});
   const url = params.get('u');
   if (!url&&!params.has('dependency')) return reply({ error: 'missing_url' }, 400);
-
-  // The uniform 404 — an unreachable id and an unreadable one are the same
-  // answer, before any fetch, exactly as every other read of a document is.
-  const artifact = ctx.page?.id === id ? ctx.page : await getArtifactById(id);
-  if (!artifact) return missing();
   const actor = await requestOrSessionActor(request);
   // …and the exporter's own credential, on exactly the terms `raw` admits it:
   // a signed, seconds-long key scoped to THIS artifact. The capture runs in a
   // headless browser with no session, so without this a private document's
   // export photographs alt text where its picture should be.
   const key = params.get('key');
-  const byExportKey = verifyExportKey(artifact.id, key ?? undefined);
-  if (!(await admitRead(artifact, actor, { exporting: byExportKey }))) return missing();
+  const byExportKey = verifyExportKey(id, key ?? undefined);
 
   if(params.has('dependency')){
     if(!['GET','HEAD'].includes(request.method)||params.getAll('dependency').length!==1||params.getAll('revision').length>1||params.has('u')||managed)return missing();
     const dependency=params.get('dependency');
-    // A capture's own file is admitted by its verified key as its page is (lib/html-publication-bundle serveBundleAsset).
-    return dependency?await serveBundleAsset(request,actor,artifact,dependency,byExportKey?key:null)??missing():missing();
+    // A page's file: the page, the file and the reader's access are read in one statement and decided there (lib/html-
+    // publication-bundle serveBundleAsset), the uniform 404 for anything refused. A capture's own file is admitted by
+    // its verified key as its page is.
+    return dependency?await serveBundleAsset(request,actor,id,dependency,byExportKey?key:null)??missing():missing();
   }
+
+  // The uniform 404 — an unreachable id and an unreadable one are the same
+  // answer, before any fetch, exactly as every other read of a document is.
+  const artifact = ctx.page?.id === id ? ctx.page : await getArtifactById(id);
+  if (!artifact) return missing();
+  if (!(await admitRead(artifact, actor, { exporting: byExportKey }))) return missing();
+
   if(!url)return reply({error:'missing_url'},400);
   const kind = params.get('kind') ?? 'image';
   const wantsJson = (request.headers.get('accept') ?? '').includes('application/json');

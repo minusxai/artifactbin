@@ -11,6 +11,12 @@ export const NO_STORE = 'no-store';
 export { REVALIDATE };
 /** Kept, and asked again on every use (a hosted component entry, whose address carries no version). */
 export const NO_CACHE = 'no-cache';
+/**
+ * A referenced file on the public assets host (`/assets/ref/<id>`): its address names the file, not its bytes, and any
+ * reader may hold it. Kept a minute, then served while it is asked again (its tag answers 304), so a file made private
+ * or replaced reaches every cache within a revalidation.
+ */
+export const PUBLIC_REVALIDATING = 'public, max-age=60, stale-while-revalidate=86400';
 /** Public bytes whose address names them (a content-addressed chunk or retained runtime): they never change for it. */
 export const PUBLIC_IMMUTABLE = 'public, max-age=31536000, immutable';
 
@@ -20,6 +26,7 @@ export const PUBLIC_IMMUTABLE = 'public, max-age=31536000, immutable';
  * hold only what everyone may read.
  */
 export function storedBytesCacheControl(row: {visibility: string}, versioned: boolean): string {
+  // `versioned`: the address names the version these bytes are (raw.server `?v=` equal to the row's version).
   const scope = row.visibility === 'public' ? 'public' : 'private';
   return versioned ? `${scope}, max-age=31536000, immutable` : `${scope}, max-age=300`;
 }

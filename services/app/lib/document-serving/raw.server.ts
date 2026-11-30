@@ -17,7 +17,7 @@
  */
 import {designSystemChoice} from '@/lib/html-systems';
 import { LIVE_VERSION_HEADER } from '@/lib/html-runtime';
-import { type ArtifactHeader, type ArtifactRow, readableArtifact, refusingUnservable, VERSION_PARAM } from '@/lib/artifacts';
+import { type ArtifactHeader, type ArtifactRow, getArtifactVersionsByIds, readableArtifact, refusingUnservable, VERSION_PARAM } from '@/lib/artifacts';
 import { recordView } from '@/lib/analytics';
 import {storedCspExtensions} from '@/lib/document';
 import {cspExtensionsFor} from '@/lib/trust';
@@ -89,6 +89,12 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
   // A frame can revalidate or reuse prepared bytes without reading the source.
   // Reader-specific admission and policy are still evaluated on every request.
   const search = new URL(request.url).searchParams;
+  /**
+   * Does the address name the version these bytes are? `?v=<n>` (how a page embeds a file, native-html-assets) is
+   * immutable only when `n` is the row's version: the version changes when the bytes do. Any other `v` (an older version,
+   * one not yet written, not a number) or none might name other bytes later, so it gets only the short freshness window.
+   */
+  const versioned = (row: Pick<ArtifactRow, 'version'>): boolean => search.get('v') === String(row.version);
   const key = domain ? null : search.get('key');
   const archived = search.has(VERSION_PARAM);
   const asked = request.headers.get('if-none-match');
@@ -134,6 +140,19 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
     const facts=JSON.stringify([row.id,row.title,row.user_id,row.group_id??null]);
     let found=canonicals.get(facts);if(!found)canonicals.set(facts,found=canonicalDocumentUrl(row));return found;
   };
+  /*
+   * The versions of the files the page embeds (`meta.refs`, what publish admitted; native-html-assets stamps each
+   * `/a/<id>/raw?v=<version>`): a file replaced under the same id changes the page's bytes without changing the page, so
+   * its version is part of the validator and the shared render's key. One `id, version` read, only when the page embeds any.
+   */
+  const embedded = new Map<string, Promise<[string, number][]>>();
+  const embeds = (row: Pick<ArtifactHeader, 'meta'>) => {
+    const ids = [...new Set(((row.meta as { refs?: { id?: unknown }[] }).refs ?? []).flatMap((ref) => typeof ref?.id === 'string' ? [ref.id] : []))].sort();
+    const key = ids.join(',');
+    let found = embedded.get(key);
+    if (!found) embedded.set(key, found = ids.length ? getArtifactVersionsByIds(ids).then((versions) => ids.map((id) => [id, versions.get(id) ?? 0])) : Promise.resolve([]));
+    return found;
+  };
   const host = domain && { hostname: domain.hostname, owner: { kind: domain.owner.kind, id: domain.owner.id, handle: domain.owner.handle, folderId: domain.owner.folderId ?? null } };
   const validator = async (row: ArtifactHeader, at = live) => etagOf({
     id: row.id, version: row.version, edit: row.edit_id, updated: row.updated_at, live: at,
@@ -141,7 +160,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
     links: row.meta.htmlLinks ?? [], designSystem: designSystemChoice(row.meta), runtime: await nativeHtmlRuntimeIdentity(), policy, actor,
     // What presentation writes around the source (native-html-presentation): the head's title and description, the
     // canonical address (its owner's live handle and title path) and, on a publishing host, whose host it is.
-    title: row.title, description: row.description, canonical: await canonicalFor(row), domain: host,
+    title: row.title, description: row.description, canonical: await canonicalFor(row), domain: host, embeds: await embeds(row),
   });
   const responseHeaders = (etag: string | null) => ({
     ...COMMON, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': policy,
@@ -154,7 +173,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
   const frameKey = async (row: ArtifactHeader) => renderKey({
     kind: 'frame', base, self: pages?.self ?? null, app: pages?.site.app ?? null, search: new URL(request.url).search,
     id: row.id, version: row.version, edit: row.edit_id, updated: row.updated_at, title: row.title, description: row.description, meta: row.meta,
-    live, policy, runtime: await nativeHtmlRuntimeIdentity(),
+    live, policy, runtime: await nativeHtmlRuntimeIdentity(), embeds: await embeds(row),
     ...(host ? { domain: host, directReads, canonical: await canonicalFor(row) } : {}),
   });
   // An open page reading its own newest version (lib/html-runtime/live-morph) is the same view, not another. A 304 is a view.
@@ -202,7 +221,14 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
       renderCache.set(retained, { status: 200, headers: [], body: new TextEncoder().encode(html) }, FRAME_TTL_MS);
       return new Response(withFreshNonce(html), { headers: responseHeaders(etag) });
     }
-    case 'file': return serveStoredFile(request, artifact);
+    case 'file': {
+      // The bytes are lib/datasets' (serveStoredFile); their cache rule is this door's, as an image's or a PDF's is.
+      const answer = await serveStoredFile(request, artifact);
+      if (!answer.ok) return answer;
+      const headers = new Headers(answer.headers);
+      headers.set('Cache-Control', storedBytesCacheControl(artifact, versioned(artifact)));
+      return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
+    }
     case 'dataset':
     {
       // A live dataset's raw view is its connection's summary (never a secret): its rows stay in its database.
@@ -233,10 +259,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
         throw error;
       }
       if (!img) return notFound();
-      // A versioned URL (`?v=<n>`, how refData embeds an image) is genuinely
-      // immutable — the version changes when the bytes do. A bare URL might be
-      // replaced under the same id, so it only gets a short freshness window.
-      const cache = storedBytesCacheControl(artifact, new URL(request.url).searchParams.has('v'));
+      const cache = storedBytesCacheControl(artifact, versioned(artifact));
       // SVG is inert inside an <img>, but a DIRECT hit on /raw renders it as a
       // document where its scripts WOULD run — so lock it down like the html
       // tier's sandbox. Raster types need no CSP (they are not documents).
@@ -256,7 +279,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
       const meta = pdfMetaOf(artifact);
       if (!meta) return notFound();
       return serveInlinePdf(request, meta, `inline; filename="${pdfFilename(artifact.title, artifact.id)}"`, {
-        cacheControl: storedBytesCacheControl(artifact, new URL(request.url).searchParams.has('v')),
+        cacheControl: storedBytesCacheControl(artifact, versioned(artifact)),
       });
     }
 

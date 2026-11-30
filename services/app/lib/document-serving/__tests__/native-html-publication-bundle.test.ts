@@ -8,14 +8,15 @@ import {GET,PUT} from '@/app/api/artifacts/[id]/route';
 import {openPage} from './bundle-fixture';
 const harness=useAppHarness();
 const file=(path:string,source:string,contentType:string)=>({path,contentType,base64:Buffer.from(source).toString('base64')});
-it('serves reused immutable module dependencies through only their new admitted parent',async()=>{
+it('stores its own copies of another page\'s module files, served through only their new admitted parent',async()=>{
  const {GET:assetGet}=await import('@/app/a/[id]/assets/route');
  const actor=await mintAccountToken('bundle-reused-module');
  const files=[file('main.js','import "./nested.js";','text/javascript'),file('nested.js','export const ready=true;','text/javascript')];
  const publish=async(key:string,mappings?:Record<string,unknown>)=>{const response=await POST(request('/api/artifacts',{method:'POST',token:actor.token,headers:{'Idempotency-Key':key},json:{html:'<script type="module" src="./main.js"></script>',publicationBundle:{entryPath:'index.html',files,...(mappings?{mappings}:{})}}}));expect(response.status).toBe(201);return response.json();};
  const first=await publish('bundle_reused_module_first');
  const second=await publish('bundle_reused_module_second',Object.fromEntries(first.dependencyReceipts.map(({path,...entry}:{path:string})=>[path,entry])));
- expect(second.dependencyReceipts).toEqual(first.dependencyReceipts);
+ // Text names its page's door, so the second page stores its own copies; the first page's stay its own.
+ for(const receipt of second.dependencyReceipts)expect(first.dependencyReceipts.map((entry:{id:string})=>entry.id)).not.toContain(receipt.id);
  const main=second.dependencyReceipts.find((entry:{path:string})=>entry.path==='main.js');
  const nested=second.dependencyReceipts.find((entry:{path:string})=>entry.path==='nested.js');
  const read=(id:string,dependency:string)=>assetGet(request(`/a/${id}/assets?dependency=${dependency}&revision=1&version=1`,{token:actor.token}),routeParams(id));
@@ -23,7 +24,8 @@ it('serves reused immutable module dependencies through only their new admitted 
  const source=await served.text();expect(source).toContain(`/a/${second.id}/assets?dependency=${nested.id}&revision=1&version=1`);expect(source).not.toContain(`/a/${first.id}/assets`);
  expect((await read(second.id,nested.id)).status).toBe(200);
  expect((await read(second.id,'Other12')).status).toBe(404);
- const original=await read(first.id,main.id);expect(await original.text()).toContain(`/a/${first.id}/assets?dependency=${nested.id}`);
+ const firstOf=(path:string)=>first.dependencyReceipts.find((entry:{path:string})=>entry.path===path);
+ const original=await read(first.id,firstOf('main.js').id);expect(await original.text()).toContain(`/a/${first.id}/assets?dependency=${firstOf('nested.js').id}`);
 });
 it('rejects missing dependencies before creating anything',async()=>{
  const actor=await mintAccountToken('bundle-missing');
@@ -198,7 +200,7 @@ it('serves admitted module and font bytes to opaque runners without granting pri
  for(const receipt of publicPage.dependencyReceipts){
   const response=await load(publicPage,receipt,'null');expect(response.status).toBe(200);expect(response.headers.get('access-control-allow-origin')).toBe('*');expect(response.headers.has('access-control-allow-credentials')).toBe(false);
   // Rewritten text is revalidated; a file whose bytes are its own is kept by revision.
-  expect(response.headers.get('cache-control'),receipt.path).toBe(receipt.path==='face.woff2'?'private, max-age=31536000, immutable':'private, no-cache');expect(response.headers.get('x-content-type-options')).toBe('nosniff');expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+  expect(response.headers.get('cache-control'),receipt.path).toBe('private, max-age=31536000, immutable');expect(response.headers.get('x-content-type-options')).toBe('nosniff');expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
   if(receipt.path==='main.js'){expect(response.headers.get('content-type')).toBe('text/javascript');expect(await response.text()).toBe('export const ready=true;');}
   if(receipt.path==='face.woff2'){expect(response.headers.get('content-type')).toBe('font/woff2');expect(await response.text()).toBe('wOF2fixture');}
  }
@@ -309,7 +311,7 @@ describe('editor bundle saves',()=>{
   expect(await version(receipt('main.css').id)).toBe(2);
  });
 });
-it('names an unchanged file at one address and tag across saves of the current page, while rewritten text stays pinned to the page version',async()=>{
+it('names an unchanged file, text included, at one address and tag across saves of the current page',async()=>{
  const {GET:assetGet}=await import('@/app/a/[id]/assets/route');const {GET:rawGet}=await import('@/app/a/[id]/raw/route');
  const actor=await mintAccountToken('bundle-stable-address');
  const files=[file('main.css','body{background:url(./logo.svg)}','text/css'),file('logo.svg','<svg>same</svg>','image/svg+xml')];
@@ -321,7 +323,8 @@ it('names an unchanged file at one address and tag across saves of the current p
  const addresses=async()=>{const res=await rawGet(request(`/a/${saved.id}/raw`),params);expect(res.status).toBe(200);return [...(await res.text()).matchAll(/(?:src|href)="(\/a\/[^"]+\/assets\?[^"]+)"/g)].map(match=>match[1]!.replaceAll('&amp;','&'));};
  const image=`/a/${saved.id}/assets?dependency=${logo.id}&revision=${logo.revision}`;
  const before=await addresses();
- expect(before).toEqual(expect.arrayContaining([image,`/a/${saved.id}/assets?dependency=${css.id}&revision=${css.revision}&version=1`]));
+ const stylesheet=`/a/${saved.id}/assets?dependency=${css.id}&revision=${css.revision}`;
+ expect(before).toEqual(expect.arrayContaining([image,stylesheet]));
  const first=await assetGet(request(image),params);expect(first.status).toBe(200);
  expect(first.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');const etag=first.headers.get('etag')!;
  const head=await (await GET(request('/api/artifacts/'+saved.id,{token:actor.token}),params)).json();
@@ -329,7 +332,7 @@ it('names an unchanged file at one address and tag across saves of the current p
  const updated=await PUT(request('/api/artifacts/'+saved.id,{method:'PUT',token:actor.token,headers:{'Idempotency-Key':'bundle_stable_address_02'},json:{html:html('Two'),expectedVersion:head.version,expectedState:head.state,publicationBundle:{entryPath:'index.html',files,mappings}}}),params);
  const next=await updated.json();expect(updated.status,JSON.stringify(next)).toBe(200);
  const after=await addresses();
- expect(after).toEqual(expect.arrayContaining([image,`/a/${saved.id}/assets?dependency=${css.id}&revision=${css.revision}&version=${next.version}`]));
+ expect(after).toEqual(expect.arrayContaining([image,stylesheet]));
  expect(next.version).not.toBe(1);
  const again=await assetGet(request(image,{headers:{'If-None-Match':etag}}),params);
  expect([again.status,again.headers.get('cache-control')]).toEqual([304,'private, max-age=31536000, immutable']);

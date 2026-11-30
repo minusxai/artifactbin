@@ -60,7 +60,7 @@ export function interactive(element:Element):boolean{
 }
 const byId=(doc:Document,ids:ReadonlySet<string>)=>{const map=new Map<string,Element>();for(const element of doc.querySelectorAll(`[${ID}]`)){const id=element.getAttribute(ID)!;if(ids.has(id)&&!map.has(id))map.set(id,element);}return map;};
 /**
- * Served asset URLs of rewritten text (and every file of an archived view) are pinned to the version that serves them
+ * Served asset URLs of an archived view (and of a page served before its files were addressed by revision) are pinned to the version that serves them
  * (`version=N`, lib/html-publication-bundle pinPublicationAssetUrls): the same immutable file under another version's
  * address is not an edit, and the running page keeps the address it has.
  */

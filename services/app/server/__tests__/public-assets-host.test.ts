@@ -57,7 +57,10 @@ it('reuses public ref bytes anonymously but never exposes a private ref, even wi
  const first=await app.request(`${host}/assets/ref/${publicId}`,{headers:{authorization:`Bearer ${token.token}`,cookie:'session=secret'}});
  const second=await app.request(`${host}/assets/ref/${publicId}`);
  expect(first.status).toBe(200);expect([...new Uint8Array(await first.arrayBuffer())]).toEqual([...bytes]);
- expect(second.status).toBe(200);expect(second.headers.get('cache-control')).toBe('no-store');
+ expect(second.status).toBe(200);expect(second.headers.get('cache-control')).toBe('public, max-age=60, stale-while-revalidate=86400');
+ // The host carries the validator across, and only it: a held tag is answered without bytes.
+ const held=await app.request(`${host}/assets/ref/${publicId}`,{headers:{'if-none-match':second.headers.get('etag')!}});
+ expect([held.status,held.headers.get('cache-control')]).toEqual([304,'public, max-age=60, stale-while-revalidate=86400']);
  await setVisibility(publicId, 'private');
  expect((await app.request(`${host}/assets/ref/${publicId}`)).status).toBe(404);
  expect((await app.request(`${host}/assets/ref/${privateId}`,{headers:{authorization:`Bearer ${token.token}`,cookie:'session=secret'}})).status).toBe(404);

@@ -4,7 +4,7 @@
  * snapshot a reader is answered with, and the route gate for a capability. Decided by the access rule
  * (@/lib/artifact-access) over the rows this module reads.
  */
-import { can, refusalFor, effectiveRole, type AccessFacts, type ArtifactRow } from '@/lib/artifact-access';
+import { can, refusalFor, effectiveRole, linkRoleOf, type AccessFacts, type ArtifactRow } from '@/lib/artifact-access';
 import type { Capability } from '@artifactbin/contracts/testusers';
 import type { Reply } from '@/lib/http';
 import type { AccessActor } from '@/lib/accounts';
@@ -14,7 +14,7 @@ import {servableDocument} from './servable';
 import { holdsCreatingToken } from '@/lib/artifact-access';
 import {liveConnectionOf,publicCatalogOf} from '@/lib/datasets';
 import {datasetExportable,datasetReadAccess,datasetRole} from '@/lib/dataset-permissions';
-import {canRead, canEdit, canAnnotate, type ArtifactRole} from '@artifactbin/contracts/sharing';
+import {ANONYMOUS_CEILING, canRead, canEdit, canAnnotate, capRole, type ArtifactRole} from '@artifactbin/contracts/sharing';
 
 type ReadSubject = Pick<ArtifactRow, 'id' | 'visibility' | 'user_id' | 'link_role'>
   & Partial<Pick<ArtifactRow, 'format' | 'group_id' | 'token_id' | 'meta' | 'dataset_policy' | 'policy_revision'>>;
@@ -48,6 +48,9 @@ export async function canReadArtifact(
     if (!dataset) return false;
     if (dataset.format === 'dataset') return datasetAdmits(dataset, reader);
   }
+  // What the link grants anyone, at the anonymous ceiling, is a floor of every actor's role (effectiveRole is the max of it
+  // and every other grant): when that floor reads, the answer is already known and no fact is asked. Never a dataset.
+  if (canRead(capRole(linkRoleOf(row), ANONYMOUS_CEILING))) return true;
   // One decision, asked one way: reading is simply the bottom of the lattice.
   return canRead(await effectiveRole({ ...row, token_id: '' }, reader, facts));
 }

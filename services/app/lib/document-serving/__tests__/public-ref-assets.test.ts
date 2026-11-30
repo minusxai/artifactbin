@@ -71,18 +71,30 @@ describe('publicRefAsset', () => {
 });
 
 describe('publicRefAssetResponse', () => {
-  it('serves the bytes, never stored by a cache, open to any origin, as a download', async () => {
+  it('serves the bytes, kept a minute and revalidated by tag, open to any origin, as a download', async () => {
     const me = await owner();
     const row = await stored(me, 'glb', 'public', 'file', Buffer.from([7, 8, 9]));
     const response = await publicRefAssetResponse(new Request(`https://assets.example.test/assets/ref/${row.id}`, { headers: { cookie: 'session=secret', authorization: 'Bearer ignored' } }), row.id);
     expect(response.status).toBe(200);
     expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([7, 8, 9]);
     expect(Object.fromEntries(response.headers)).toMatchObject({
-      'cache-control': 'no-store', 'access-control-allow-origin': '*', 'content-type': expect.stringMatching(/^model\/gltf-binary/), 'x-content-type-options': 'nosniff',
+      'cache-control': 'public, max-age=60, stale-while-revalidate=86400', 'access-control-allow-origin': '*', 'content-type': expect.stringMatching(/^model\/gltf-binary/), 'x-content-type-options': 'nosniff',
       'content-security-policy': "default-src 'none'; sandbox",
     });
     expect(response.headers.get('content-disposition')).toMatch(/^attachment; /);
     expect(response.headers.get('set-cookie')).toBeNull();
+  });
+
+  it('answers a held tag with 304 while the file is readable, and 404 the next request after it is made private', async () => {
+    const me = await owner();
+    const row = await stored(me, 'png', 'public', 'image');
+    const url = `https://assets.example.test/assets/ref/${row.id}`;
+    const tag = (await publicRefAssetResponse(new Request(url), row.id)).headers.get('etag')!;
+    expect(tag).toMatch(/^"[\w-]+"$/);
+    const held = await publicRefAssetResponse(new Request(url, { headers: { 'if-none-match': tag } }), row.id);
+    expect([held.status, held.headers.get('cache-control'), held.headers.get('access-control-allow-origin')]).toEqual([304, 'public, max-age=60, stale-while-revalidate=86400', '*']);
+    await setVisibility(row.id, 'private');
+    for (const headers of [{}, { 'if-none-match': tag }] as Record<string, string>[]) expect(refusal(await publicRefAssetResponse(new Request(url, { headers }), row.id))).toEqual(REFUSED);
   });
 
   it('refuses a private, unknown or malformed id with the same 404', async () => {

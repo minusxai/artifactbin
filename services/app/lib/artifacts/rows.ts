@@ -56,6 +56,13 @@ export async function getArtifactHeadersByIds(ids: readonly string[]): Promise<A
   return (await db.query<ArtifactHeader>(`SELECT ${HEADER_SELECT} FROM artifacts WHERE id = ANY($1::text[]) AND ${LIVE_ARTIFACT_SQL}`, [[...ids]])).rows;
 }
 
+/** The live versions of several rows, `id -> version`, and nothing else (a page's validator keys on what it embeds). */
+export async function getArtifactVersionsByIds(ids: readonly string[]): Promise<Map<string, number>> {
+  if (!ids.length) return new Map();
+  const db = await getDb();
+  return new Map((await db.query<{ id: string; version: number }>(`SELECT id, version FROM artifacts WHERE id = ANY($1::text[]) AND ${LIVE_ARTIFACT_SQL}`, [[...ids]])).rows.map((row) => [row.id, row.version]));
+}
+
 /** The columns a read-access decision consults (./read-access canReadArtifact) plus the revision: no content, no metadata. */
 const ARTIFACT_ACCESS_COLUMNS = ['id', 'token_id', 'user_id', 'group_id', 'visibility', 'link_role', 'format', 'version'] as const satisfies readonly (keyof ArtifactHeader)[];
 export type ArtifactAccessRow = Pick<ArtifactHeader, typeof ARTIFACT_ACCESS_COLUMNS[number]>;

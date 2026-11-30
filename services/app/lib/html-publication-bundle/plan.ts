@@ -188,19 +188,39 @@ export function inspectPublicationBundle(html:string,bundle:PublicationBundle,co
  const plan=planPublicationBundle(html,bundle,context);
  return {entryPath:plan.entryPath,dependencies:plan.dependencies.map(({path,kind,contentType,bytes,dependencies})=>({path,kind,contentType,bytes:bytes.byteLength,dependencies})),reusedPaths:Object.keys(bundle.mappings??{}),limits:{...PAGE_FILE_LIMITS}};
 }
-/** The published file types whose stored text is rewritten when served (nested addresses pinned to the page version):
- * their bytes depend on the page, not the file alone. */
+/** The published file types whose stored text names other files of its page (`/a/<page>/assets?dependency=&revision=`),
+ * so its bytes belong to the page they name: a capture or an archived version rewrites them (`pinPublicationAssetUrls`). */
 export const REWRITTEN_TYPES:readonly string[]=['text/css','text/javascript','application/javascript'];
 /**
- * The files of a current page addressed by their revision alone (`?dependency=&revision=`, no `version`): those whose
- * bytes are the file's own, so a save of the page leaves their address, and the reader's cached copy, as it was. A file's
- * type is read from its recorded path, as publish typed it (contracts `fileContentType`); an unknown type keeps its pin.
+ * The files of a current page addressed by their revision alone (`?dependency=&revision=`, no `version`): every file
+ * whose type publish recorded (contracts `fileContentType`, read from its path), so a save of the page leaves an
+ * unchanged file's address, and the reader's cached copy, as it was. A file's text that names other files names them by
+ * revision too, so a changed file gives every file that links it a new revision (lib/publish bundle); an unknown type
+ * keeps its pin.
  */
 export function revisionAddressedFiles(receipts:readonly {kind:string;id:string;path:string}[]|undefined):ReadonlySet<string>{
- return new Set((Array.isArray(receipts)?receipts:[]).flatMap(receipt=>{
-  const type=receipt?.kind==='asset'&&typeof receipt.path==='string'?fileContentType(receipt.path):null;
-  return type&&!REWRITTEN_TYPES.includes(type)?[receipt.id]:[];
- }));
+ return new Set((Array.isArray(receipts)?receipts:[]).flatMap(receipt=>receipt?.kind==='asset'&&typeof receipt.path==='string'&&fileContentType(receipt.path)?[receipt.id]:[]));
+}
+/**
+ * Point every own-door file address in `source` (`/a/<any page>/assets?dependency=&revision=`) at `pageId`, by revision
+ * alone: no `version`, no `key`. `renames` moves a file named `id@revision` to another file. A function of the text, the
+ * page and the renames alone, so its answer for one stored text and page never changes (./assets serves it immutable).
+ * Used for text whose stored links name another page (a file published before its page's links were recorded with it,
+ * a fork's copy, lib/publish fork), never for a file its own page stored (the receipt's `page`).
+ */
+export function readdressPublicationLinks(source:string,pageId:string,contentType:string,renames:ReadonlyMap<string,{id:string;revision:string}>=new Map()):string{
+ let result=source;
+ for(const link of links(source,contentType==='text/css',/^(?:text|application)\/javascript$/.test(contentType)).sort((a,b)=>b.start-a.start)){
+  if(!/^\/a\/[A-Za-z0-9]+\/assets\?/.test(link.value))continue;
+  const url=new URL(link.value,'https://bundle.invalid');
+  if(url.searchParams.getAll('dependency').length!==1||url.searchParams.getAll('revision').length!==1)continue;
+  const renamed=renames.get(url.searchParams.get('dependency')+'@'+url.searchParams.get('revision'));
+  if(renamed){url.searchParams.set('dependency',renamed.id);url.searchParams.set('revision',renamed.revision);}
+  url.pathname=`/a/${pageId}/assets`;url.searchParams.delete('version');url.searchParams.delete('key');
+  const address=url.pathname+url.search+url.hash;
+  result=result.slice(0,link.start)+(link.htmlAttribute?escapeSourceAttribute(address):address)+result.slice(link.end);
+ }
+ return result;
 }
 /** Pin hosted dependency reads to the immutable parent version, including nested stylesheet/module URLs. `captureKey`: an
  * export capture's verified key (lib/export read-key), set on each own-door address so the capture's next request is
