@@ -25,6 +25,7 @@ const DocumentPeople = lazy(() => import('./DocumentPeople').then((m) => ({ defa
 const DocumentDesignSystem = lazy(() => import('./DocumentDesignSystem').then((m) => ({ default: m.DocumentDesignSystem })));
 const TransferOwnershipDialog = lazy(() => import('../components/TransferOwnershipDialog').then((m) => ({ default: m.TransferOwnershipDialog })));
 import { RefreshDocumentAssets } from './RefreshDocumentAssets';
+import { RefreshPageData } from './RefreshPageData';
 
 /** Every row of the controls panel is a ghost `sm` Button (a link row takes `href`), lower-case, with one 14px icon. */
 const ROW_BUTTON = 'w-full justify-start';
@@ -37,6 +38,8 @@ interface DocumentActionsProps {
   owner: boolean; canEdit: boolean; canAnnotate: boolean; accountSession: boolean;
   /** An editor who may also change who reaches it (the page answer's `canManageSharing`): never an editor by link alone. */
   canManageSharing?: boolean;
+  /** The page links a live dataset and this reader owns or edits it (the page answer's `refreshesData`). */
+  refreshesData?: boolean;
   like: { liked: boolean; count: number }; onCommentsChange: (open: boolean) => void;
   likeUnavailable?: boolean;
   commentsOpen?: boolean; openAnnotations?: number;
@@ -73,6 +76,7 @@ export function DocumentActions(props: DocumentActionsProps): JSX.Element {
       <Show when={activeEditor() && props.onSocialPreview}><Button variant="ghost" size="sm" class={ROW_BUTTON} aria-label="Edit social preview" onClick={props.onSocialPreview}><Image size={14} />social preview</Button></Show>
       <Show when={activeEditor() && props.onHandToAgent}><Button variant="ghost" size="sm" class={ROW_BUTTON} aria-label="Hand to an agent" onClick={props.onHandToAgent}><Bot size={14} />hand to an agent</Button></Show>
       <Show when={activeEditor() && props.onRenamed}><RenameDocument id={props.id} title={props.title} onRenamed={props.onRenamed!} /></Show>
+      <Show when={activeEditor() && props.refreshesData}><RefreshPageData id={props.id} /></Show>
       <Show when={activeCommenter()}><Button variant="ghost" size="sm" aria-label="Toggle comments" aria-pressed={commentsOpen()} onClick={toggleComments} class={ROW_BUTTON}><MessageSquare size={14} /><span class="flex-1 text-left">{commentsOpen() ? 'close comments' : 'comments'}</span><Show when={props.openAnnotations}><span>{props.openAnnotations}</span></Show></Button></Show>
       <Show when={props.pwaEnabled && !props.archived}><InstallArtifactLink id={props.id} look="row" /></Show>
       <DownloadOffline id={props.id} version={props.archived ? props.version : undefined} />

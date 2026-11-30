@@ -9,9 +9,10 @@
  *   page's links the statement read.
  * - `file`: rows from files beside the page, read in the frame (a draft's linked CSV or JSON, lib/page-drafts); `names`
  *   the files' paths. A file carries no time, so none is said.
- * A replayed stored answer would be another kind, `cached` (`at`: when it was read); nothing answers one yet.
+ * - `cached`: a live read kept by the server (lib/query-results) and answered again; `at` is when it was read live.
+ *   A newer answer, when the database has one, arrives as a `data` wakeup and the read runs again.
  */
-export type SqlAnswerSource = { kind: 'live' | 'snapshot'; at: string; names?: string[] } | { kind: 'file'; names: string[] };
+export type SqlAnswerSource = { kind: 'live' | 'snapshot' | 'cached'; at: string; names?: string[] } | { kind: 'file'; names: string[] };
 
 /** A live read's source, stamped now. */
 export const liveSource = (): SqlAnswerSource => ({ kind: 'live', at: new Date().toISOString() });

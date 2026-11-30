@@ -56,7 +56,7 @@ it('chooses each new index for the query that motivated it', async () => {
   expect(invitations).not.toMatch(/Seq Scan on group_invitations/);
 });
 
-it('chooses the launch indexes and the snapshot GIN index', async () => {
+it('chooses the launch indexes', async () => {
   const db = await getDb();
   await seed();
   await db.query(`INSERT INTO auth.tokens (id, token_hash, user_id, deleted_at)
@@ -66,9 +66,7 @@ it('chooses the launch indexes and the snapshot GIN index', async () => {
     FROM generate_series(1, 12000) n`);
   await db.query(`INSERT INTO event_outbox (id, envelope, created_at)
     SELECT 'ev' || n, '{}'::jsonb, now() - (n || ' seconds')::interval FROM generate_series(1, 12000) n`);
-  await db.query(`INSERT INTO data_snapshots (artifact_id, slot, plan_key, inputs_key, datasets)
-    SELECT 'a' || n, 'head', 'p', 'i', ARRAY['ds' || (n % 3000)] FROM generate_series(1, 12000) n`);
-  for (const table of ['auth.tokens', 'member_notifications', 'event_outbox', 'data_snapshots']) await db.query(`ANALYZE ${table}`);
+  for (const table of ['auth.tokens', 'member_notifications', 'event_outbox']) await db.query(`ANALYZE ${table}`);
 
   // An account's live tokens (lib/accounts/tokens).
   expect(await plan('SELECT id FROM tokens WHERE user_id = $1 AND deleted_at IS NULL', ['user8'])).toContain('idx_tokens_live_account');
@@ -90,7 +88,4 @@ it('chooses the launch indexes and the snapshot GIN index', async () => {
     .toContain('idx_member_notifications_source');
   // The outbox drain (lib/platform/event-outbox).
   expect(await plan('SELECT id, envelope FROM event_outbox ORDER BY created_at, id LIMIT 50', [])).toContain('idx_event_outbox_created');
-  // Dataset invalidation (lib/publish/prepared/snapshots.server).
-  expect(await plan(`UPDATE data_snapshots SET stale_at = coalesce(stale_at, now()) WHERE datasets @> ARRAY[$1]::text[]
-    RETURNING artifact_id`, ['ds7'])).toContain('idx_data_snapshots_datasets');
 });

@@ -207,3 +207,5 @@ async function answerSql(request:Request,pageId:string,admission:Admission,reade
 export {pageRevisionSchemaDoor} from './revision-schema';
 
 export {namingOwner,pageDeclaredConnectionSql} from './approved-queries';
+
+export {refreshPageData} from './refresh-data';

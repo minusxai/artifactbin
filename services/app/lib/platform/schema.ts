@@ -615,32 +615,22 @@ const PREPARED_PAGES: Table = {
 };
 
 /**
- * GUEST SNAPSHOTS (lib/publish/prepared/snapshots.server) — a document version's
- * SHARED queries answered for the anonymous reader, keyed by the version slot,
- * a digest of its data plan and a digest of the inputs those queries read.
- * Freshness is decided on read by comparing `marks` (each dataset's mark taken
- * before the run) with the current ones; `stale_at` is only the write path's
- * eager hint, set when a dataset in `datasets` is written (GIN: "every
- * snapshot that reads this dataset"). Derived and disposable: holds no
- * per-viewer data.
+ * KEPT LIVE READS (lib/query-results): one row per distinct query a page ran on a live dataset, keyed by the dataset
+ * and `query_key` (a hash of the connection's revision, the statement, its parameters and the reader's values, so a
+ * row never answers another reader), its answer `{columns, rows, truncated?}` within the page SQL door's output caps,
+ * when it was read, and `refreshing_since`, the claim of the one background refresh running for it (expired after
+ * the read deadline). Derived and disposable: dropped with its dataset, its connection's change or by hand.
  */
-const DATA_SNAPSHOTS: Table = {
-  name: 'data_snapshots',
+const LIVE_QUERY_RESULTS: Table = {
+  name: 'live_query_results',
   columns: [
-    { name: 'artifact_id', type: 'TEXT', notNull: true },
-    // 'head' | 'v:<n>', as prepared_pages.slot.
-    { name: 'slot', type: 'TEXT', notNull: true },
-    { name: 'plan_key', type: 'TEXT', notNull: true },
-    { name: 'inputs_key', type: 'TEXT', notNull: true },
-    { name: 'datasets', type: 'TEXT[]', notNull: true, default: "'{}'" },
-    { name: 'marks', type: 'JSONB' },
-    { name: 'snapshot', type: 'JSONB' },
-    { name: 'stale_at', type: 'TIMESTAMPTZ' },
-    { name: 'computed_at', type: 'TIMESTAMPTZ' },
-    { name: 'updated_at', type: 'TIMESTAMPTZ', notNull: true, default: 'now()' },
+    { name: 'dataset_id', type: 'TEXT', notNull: true },
+    { name: 'query_key', type: 'TEXT', notNull: true },
+    { name: 'result', type: 'JSONB', notNull: true },
+    { name: 'computed_at', type: 'TIMESTAMPTZ', notNull: true, default: 'now()' },
+    { name: 'refreshing_since', type: 'TIMESTAMPTZ' },
   ],
-  primaryKey: ['artifact_id', 'slot', 'plan_key', 'inputs_key'],
-  indexes: [{ name: 'idx_data_snapshots_datasets', columns: ['datasets'], using: 'gin' }],
+  primaryKey: ['dataset_id', 'query_key'],
 };
 
 /**
@@ -1033,7 +1023,7 @@ const USER_SITE_ROOTS: Table = {
   primaryKey: ['user_id', 'subdomain_label'],
 };
 
-export const TABLES: Table[] = [USER_SITE_ROOTS,LEGACY_PAGE_MIGRATIONS,IDENTITY_SETTINGS,GROUP_QUOTAS,GROUP_AUDIT,ARTIFACT_GROUP_SHARES,NATIVE_IDENTITY_IMPORTS,GROUP_LINKS,DEPLOYMENT_STATE,DEPLOYMENT_MEMBERS,OWNERSHIP_TRANSFERS,PAGES_SESSIONS, DOCUMENT_TRUST, GROUP_TRUST, EVENT_OUTBOX, MEMBER_NOTIFICATIONS, USER_BLOCKS, COMMENT_IMAGES, DATASET_IMAGES, OBJECT_WRITES, EXPORT_IMAGES, EXPORT_IMAGE_CACHE, MERMAID_IMAGES, MERMAID_HARVESTS, MUTATION_RECEIPTS, DATASET_POLICY_AUDIT, DATASET_CONNECTIONS, PAGE_QUERY_APPROVALS, DATASET_USAGE, ARTIFACTS, ARTIFACT_VERSIONS, ARTIFACT_EDITS, REGION_STATES, REGION_UPDATES, REGION_SNAPSHOTS, ARTIFACT_SOURCE_IDS, ARTIFACT_SHARES, ANNOTATIONS, COMMENT_REACTIONS, CODES, ANALYTICS_EVENTS, ARTIFACT_VIEW_TOTALS, CANONICAL_VIEW_TOTALS, CANONICAL_VIEW_VISITORS, RELATIONS, WEB_ASSETS, PREPARED_PAGES, DATA_SNAPSHOTS, ARTIFACT_CREATION_OPERATIONS, ID_RESERVATION_BATCHES, ARTIFACT_ID_REGISTRY];
+export const TABLES: Table[] = [USER_SITE_ROOTS,LEGACY_PAGE_MIGRATIONS,IDENTITY_SETTINGS,GROUP_QUOTAS,GROUP_AUDIT,ARTIFACT_GROUP_SHARES,NATIVE_IDENTITY_IMPORTS,GROUP_LINKS,DEPLOYMENT_STATE,DEPLOYMENT_MEMBERS,OWNERSHIP_TRANSFERS,PAGES_SESSIONS, DOCUMENT_TRUST, GROUP_TRUST, EVENT_OUTBOX, MEMBER_NOTIFICATIONS, USER_BLOCKS, COMMENT_IMAGES, DATASET_IMAGES, OBJECT_WRITES, EXPORT_IMAGES, EXPORT_IMAGE_CACHE, MERMAID_IMAGES, MERMAID_HARVESTS, MUTATION_RECEIPTS, DATASET_POLICY_AUDIT, DATASET_CONNECTIONS, PAGE_QUERY_APPROVALS, DATASET_USAGE, ARTIFACTS, ARTIFACT_VERSIONS, ARTIFACT_EDITS, REGION_STATES, REGION_UPDATES, REGION_SNAPSHOTS, ARTIFACT_SOURCE_IDS, ARTIFACT_SHARES, ANNOTATIONS, COMMENT_REACTIONS, CODES, ANALYTICS_EVENTS, ARTIFACT_VIEW_TOTALS, CANONICAL_VIEW_TOTALS, CANONICAL_VIEW_VISITORS, RELATIONS, WEB_ASSETS, PREPARED_PAGES, LIVE_QUERY_RESULTS, ARTIFACT_CREATION_OPERATIONS, ID_RESERVATION_BATCHES, ARTIFACT_ID_REGISTRY];
 
 /**
  * Tables no code reads or writes, dropped on every boot (their rows were backed up): retired custom domains,
@@ -1042,13 +1032,15 @@ export const TABLES: Table[] = [USER_SITE_ROOTS,LEGACY_PAGE_MIGRATIONS,IDENTITY_
  * remote agents and work, the api 1 resolvers' store state, the retired mutation-notification jobs and
  * their inbox rows (both empty when dropped), and the deleted connected Postgres datasets' encrypted connection
  * secrets and result cache, the retired comment feed's reaction log (the events feed records reactions now), and the
- * retired page workloads' publication intents, charges and outputs (no foreign key in or out, so a drop locks only them).
+ * retired page workloads' publication intents, charges and outputs, and the retired guest data snapshots (no foreign key
+ * in or out, so a drop locks only them).
  */
 export const DROPPED_TABLES: readonly string[] = [
   'custom_domains', 'artifact_node_aliases', 'node_identity_migration_jobs', 'login_codes', 'oauth_codes', 'webfonts',
   'rate_limit_hits', 'browser_test_users', 'hosted_conversations', 'hosted_branches', 'remote_agents', 'remote_work',
   'html_backend_stores', 'notification_jobs', 'mutation_notifications', 'dataset_secrets', 'dataset_result_cache',
   'comment_reaction_events', 'workload_publication_intents', 'workload_publication_audit', 'workload_publication_outputs',
+  'data_snapshots',
 ];
 
 /** Ordered, individually-executable DDL statements (no splitting needed) — rendered by utils. */

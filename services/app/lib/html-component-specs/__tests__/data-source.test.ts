@@ -63,3 +63,13 @@ it('says Snapshot with no time for rows from a file beside the page, naming the 
   expect(withLive.tooltip).toMatch(/^Read live as you at .+\. data\/churn\.csv: rows from a file beside the page\.$/);
   for (const one of [mixed, withLive]) expect(one.tooltip).not.toContain('Invalid');
 });
+
+it('says Cached with when it was read for a live read the server kept, and Live beside a fresh one', () => {
+  const cached = { kind: 'cached' as const, at: '2026-11-02T09:05:00.000Z' };
+  expect(sourceOf(Object.assign([], { source: cached }))).toEqual(cached);
+  const label = sourceLabel([cached])!;
+  expect(label).toMatchObject({ state: 'live', name: `Data source: ${label.text}` });
+  expect(label.text).toMatch(/^Cached · \S.+$/);
+  expect(label.tooltip).toMatch(/^Read live at .+ and kept; newer data replaces it when there is some\.$/);
+  expect(sourceLabel([cached, live])).toMatchObject({ state: 'live', text: 'Live' });
+});

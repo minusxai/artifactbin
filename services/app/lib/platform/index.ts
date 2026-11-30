@@ -20,7 +20,7 @@ export type { Db, Queryable } from './db';
 export { actorSubject, emit, envelope } from './events';
 export type { EventSubject } from './events';
 export { groupTrustApprovalsEnabled } from './config';
-export { datasetsOwnConnections } from './config';
+export { datasetsOwnConnections, liveRefreshSeconds } from './config';
 export { enqueueEvent, enqueueEvents, publishEventOutbox, recordEvent, setEventProjection, startEventPublisher } from './event-outbox';
 export { ID_RE, generateFileId, generateInternalId } from './ids';
 export { currentHeaders, currentRequest, runWithRequest } from './request-context';
