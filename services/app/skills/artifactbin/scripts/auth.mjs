@@ -21,7 +21,8 @@ Examples:
                                                       #   in again
   node scripts/auth.mjs login --email me@example.com  # then wait for the user's emailed code
   node scripts/auth.mjs login --challenge HANDLE --code-file code.txt
-Gotchas: status refreshes the saved grant, so authenticated:false means log in again.
+Gotchas: status refreshes the saved grant, so authenticated:false means log in again; one a
+  host mounted without refresh lines (refresh:none) is read until it expires.
   Challenges expire after 30 minutes and are bound to the origin. Credentials live in the
   private origin store (ARTIFACTBIN_HOME or ~/.artifactbin); every other script reuses and
   refreshes them itself, so never refresh by hand or copy the store. logout ends the saved grant

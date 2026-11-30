@@ -7,6 +7,35 @@ export const segment=value=>encodeURIComponent(value);
 export const groupRefusal=(error,code,message,recovery)=>error instanceof ToolError&&
  error.exit===3&&error.details?.error==='invalid_destination'?
  new ToolError(code,message,3,recovery,error.details):error;
+/** A sign-in acting as a group (ARTIFACTBIN_AS_GROUP) creates only in that group and may not look
+ * groups up, so its destination is that group's ID, checked here; otherwise --personal, or
+ * --group resolved by ID or handle. Undefined: the server's default. */
+export async function newDestination(client,values,env=process.env){
+ const signed=signedDestination(values,env);
+ if(signed)return {type:'group',id:signed};
+ if(values.personal)return {type:'personal'};
+ if(values.group!==undefined)return {type:'group',id:(await resolveGroup(client,values.group))
+  .group.id};
+}
+/** The group a sign-in acts as (ARTIFACTBIN_AS_GROUP), once --personal or another --group is
+ * refused: checked before anything is read or sent. */
+export function signedDestination(values,env=process.env){
+ const signed=env.ARTIFACTBIN_AS_GROUP||undefined;
+ if(signed&&(values.personal||values.group!==undefined&&values.group.replace(/^@/,'')!==signed))
+  throw new ToolError('group_destination_refused',`This sign-in acts as group ${signed}: it `+
+   'creates only there, never in personal space or another group.',2,
+   'Drop --personal and --group: new work goes to that group.');
+ return signed;
+}
+/** A group sign-in's refusal to create: its level, said plainly. */
+export const signedGroupRefusal=(error,env=process.env)=>{const signed=env.ARTIFACTBIN_AS_GROUP;
+ const said=[error?.details?.error,...[error?.details?.details].flat()];
+ return signed&&error instanceof ToolError&&[3,4].includes(error.exit)&&
+  said.includes('invalid_destination')?
+  new ToolError('group_publish_refused',`This sign-in acts as group ${signed} at a level that `+
+   'cannot publish: a group sign-in creates and replaces pages at editor level or above.',3,
+   'Sign in as the group at editor level, or ask a person in the group to publish. Do not '+
+   'resume this journal.',error.details):error;};
 export function groupReference(value){
  if(typeof value!=='string'||!/^@?[A-Za-z0-9_]{1,100}$/.test(value))
   throw new ToolError('invalid_group','Use a group ID, handle or @handle.',2);
