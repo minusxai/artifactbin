@@ -1,25 +1,17 @@
 /**
- * lib/dataflow's vocabulary through its doors: the declaration tags and grammar, the built-ins, scalar typing, the
- * compiled record's questions, reader local tables, mutation requests, query values, reference media and column
- * inference. Pure: no engine, no database.
+ * lib/dataflow's vocabulary through its doors: the built-ins, reference media and column inference. Pure: no engine,
+ * no database.
  */
 import { describe, expect, it } from 'vitest';
-import {
-  imageReferenceId, imageRefData,
-  EMPTY_COMPILED_DATAFLOW, LocalStateInputError, localTableOverrides,
-  parseLocalTables, platformValues, rawUrl, readerZone, rowField, scalarMatches,
-  VIEWER, VIEWER_ID, type CompiledDataflow,
-} from '..';
+import { imageReferenceId, imageRefData, platformValues, rawUrl, readerZone } from '..';
 
 import { BUILTIN_TABLES, builtinInput } from '../builtins';
-import { checkedLocalRows } from '../local-tables';
 import { inferColumns } from '../dataset-shape';
 
 const PLATFORM = { userId: 'u1', now: '2026-09-30T10:00:00.000Z', tz: 'UTC' };
 
 describe('built-ins', () => {
-  it('names the viewer and the built-in tables', () => {
-    expect([VIEWER, VIEWER_ID]).toEqual(['_me', '_me.id']);
+  it('names the built-in tables', () => {
     expect(Object.keys(BUILTIN_TABLES)).toEqual(['_me', '_members']);
     expect(BUILTIN_TABLES._me.columns).toEqual([{ name: 'id', type: 'user' }]);
   });
@@ -34,61 +26,11 @@ describe('built-ins', () => {
     expect(builtinInput('_unknown')).toBeNull();
   });
 
-  it('rowField reads the field of _row only', () => {
-    expect(rowField('_row.day')).toBe('day');
-    expect(rowField('_row.a_b1')).toBe('a_b1');
-    expect(rowField('_row')).toBeNull();
-    expect(rowField('row.day')).toBeNull();
-    expect(rowField('_me.id')).toBeNull();
-  });
-
   it('platformValues and reader zones', () => {
     expect(platformValues(PLATFORM)).toEqual({ '_me.id': 'u1', _now: PLATFORM.now, _tz: 'UTC' });
     expect(platformValues({ userId: null, now: 'n', tz: 't' })['_me.id']).toBeNull();
     expect(readerZone('Asia/Kolkata')).toBe('Asia/Kolkata');
     for (const tz of ['Not/AZone', '', 7, null, 'x'.repeat(65)]) expect(readerZone(tz), String(tz)).toBe('UTC');
-  });
-});
-
-describe('scalar typing', () => {
-  it.each([
-    [1.5, 'number', true], [Number.NaN, 'number', false], [Infinity, 'number', false], ['1', 'number', false],
-    [true, 'boolean', true], [0, 'boolean', false],
-    ['2026-01-31', 'date', true], ['2026-1-31', 'date', false], [20260131, 'date', false],
-    ['x', 'string', true], ['', 'string', true], ['u', 'user', true], [1, 'user', false],
-    [null, 'number', true], [null, 'date', true],
-  ] as const)('scalarMatches(%j, %s) is %s', (value, type, expected) => {
-    expect(scalarMatches(value, type)).toBe(expected);
-  });
-});
-
-it('localTableOverrides validates only declared inline tables', () => {
-  const flow: CompiledDataflow = { ...EMPTY_COMPILED_DATAFLOW, values: [
-    { name: 't', kind: 'table', type: 'table', default: null, columns: [{ name: 'a', type: 'number' }], rows: [{ a: 1 }] },
-  ] };
-  expect(localTableOverrides(flow, { t: [{ a: 2 }, {}] })).toEqual({ t: { columns: [{ name: 'a', type: 'number' }], rows: [{ a: 2 }, { a: null }] } });
-  expect(localTableOverrides(flow)).toEqual({});
-  expect(() => localTableOverrides(flow, { missing: [] })).toThrow(LocalStateInputError);
-});
-
-describe('reader local tables', () => {
-  const columns = [{ name: 'a', type: 'number' as const }, { name: 'b', type: 'string' as const }];
-
-  it('parseLocalTables bounds the wire shape', () => {
-    expect(parseLocalTables({ t: [{ a: 1 }] })).toEqual({ t: [{ a: 1 }] });
-    expect(parseLocalTables({})).toEqual({});
-    for (const bad of [null, [], 'x', { t: 'rows' }, { t: Array(10_001).fill({}) }, Object.fromEntries(Array.from({ length: 65 }, (_, i) => [`t${i}`, []]))]) {
-      expect(() => parseLocalTables(bad), JSON.stringify(bad).slice(0, 40)).toThrow(LocalStateInputError);
-    }
-  });
-
-  it('checkedLocalRows types each row by the declared columns and refuses extra fields', () => {
-    expect(checkedLocalRows([{ a: 1 }, { b: 'é' }], columns)).toEqual([{ a: 1, b: null }, { a: null, b: 'é' }]);
-    expect(checkedLocalRows([], columns)).toEqual([]);
-    expect(() => checkedLocalRows([{ c: 1 }], columns)).toThrow('undeclared fields');
-    expect(() => checkedLocalRows([{ a: 'one' }], columns)).toThrow('Local field "a" has an invalid type');
-    expect(() => checkedLocalRows([[1]], columns)).toThrow(LocalStateInputError);
-    expect(() => checkedLocalRows('rows', columns)).toThrow(LocalStateInputError);
   });
 });
 

@@ -1,7 +1,7 @@
 # The data language
 
-`lib/dataflow` holds the pure half of a page's data: the `CompiledDataflow` record and the questions asked of
-it, built-ins, number formats, URL values and the `$name` SQL lexer.
+`lib/dataflow` holds the pure half of a page's data: row and column shapes, built-ins, parameter binding,
+number formats, image and URL values and the `$name` SQL lexer.
 It owns no database, access check or HTTP; those stay with its callers.
 
 ## Rules

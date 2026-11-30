@@ -287,7 +287,7 @@ const ARTIFACT_SHARES: Table = {
   primaryKey: ['artifact_id', 'email'],
   indexes: [
     // The primary key leads with artifact_id; the readers that start from a PERSON do not. By the resolved
-    // account, and by the ADDRESS: "shared with me" (lib/workspace listSharedWithEmail and the dashboard) matches
+    // account, and by the ADDRESS: "shared with me" (lib/workspace workspaceSharedFor, Home and the workspace API) matches
     // `email = $1` whatever `user_id` says, so the index is over every row — a partial `WHERE user_id IS NULL`
     // would serve only the invitations nobody has accepted and leave that listing a table scan.
     { name: 'idx_artifact_shares_user', columns: ['user_id'] },

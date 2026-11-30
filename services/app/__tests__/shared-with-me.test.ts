@@ -3,9 +3,9 @@
  *
  * A share used to grant DIRECT-LINK access only — lose the link and the
  * document was gone, because `artifact_shares` was consulted by nothing but
- * `canReadArtifact`. `listSharedWithEmail` is the rediscovery surface: every
- * artifact whose share list names the viewer's email, newest first, with the
- * owner's handle so the row can say who shared it.
+ * `canReadArtifact`. lib/workspace `workspaceSharedFor` (Home's "Shared with me" and
+ * /api/me/workspace) is the rediscovery surface: every artifact whose share list names
+ * the viewer's email, newest first, with the owner's handle so the row can say who shared it.
  *
  * Rules pinned here:
  *  - matching is by the invitee's EMAIL, case-insensitively (invites can
@@ -23,7 +23,7 @@ import { PUT as putSharingRoute } from '@/app/api/my/artifacts/[id]/sharing/rout
 import { mintAccountToken as mintToken, params } from '@/__tests__/harness';
 import { ensureUsername } from '@/lib/accounts';
 import { createUser, setUsername } from '@/lib/accounts/testing';
-import { listSharedWithEmail } from '@/lib/workspace';
+import { workspaceSharedFor } from '@/lib/workspace';
 import { useAppHarness, request, useSessionUser } from '@/__tests__/harness';
 
 useAppHarness();
@@ -60,7 +60,10 @@ beforeEach(async () => {
   sessionUser.email = '';
 });
 
-describe('listSharedWithEmail', () => {
+/** A viewer with no artifacts of their own (an empty id owns nothing), unless `viewerId` is given. */
+const sharedWith = (email: string, viewerId = '') => workspaceSharedFor(viewerId, email);
+
+describe('workspaceSharedFor', () => {
   it('lists a shared private document with the owner handle; unshared docs stay absent', async () => {
     const { owner, token } = await ownerFixture();
     const doc = await create(token, 'quarterly plan');
@@ -68,7 +71,7 @@ describe('listSharedWithEmail', () => {
     await create(token, 'not shared');
     await share(owner.id, doc.id, ['friend@example.com']);
 
-    const rows = await listSharedWithEmail('friend@example.com');
+    const rows = await sharedWith('friend@example.com');
     expect(rows.map((r) => r.id)).toEqual([doc.id]);
     expect(rows[0].title).toBe('quarterly plan');
     expect(rows[0].owner_username).toBe('shareowner');
@@ -78,15 +81,15 @@ describe('listSharedWithEmail', () => {
     const { owner, token } = await ownerFixture();
     const doc = await create(token, 'doc');
     await share(owner.id, doc.id, ['Friend@Example.com']);
-    expect((await listSharedWithEmail('friend@example.com')).map((r) => r.id)).toEqual([doc.id]);
-    expect((await listSharedWithEmail('FRIEND@example.com')).map((r) => r.id)).toEqual([doc.id]);
+    expect((await sharedWith('friend@example.com')).map((r) => r.id)).toEqual([doc.id]);
+    expect((await sharedWith('FRIEND@example.com')).map((r) => r.id)).toEqual([doc.id]);
   });
 
   it('never lists the viewer\'s own artifacts, even when their email is on the share list', async () => {
     const { owner, token } = await ownerFixture();
     const doc = await create(token, 'mine');
     await share(owner.id, doc.id, ['share-owner@example.com']);
-    expect(await listSharedWithEmail('share-owner@example.com', owner.id)).toEqual([]);
+    expect(await sharedWith('share-owner@example.com', owner.id)).toEqual([]);
   });
 
   it('unsharing removes the row; deleting the artifact leaves nothing dangling', async () => {
@@ -97,10 +100,10 @@ describe('listSharedWithEmail', () => {
     await share(owner.id, b.id, ['friend@example.com']);
 
     await share(owner.id, a.id, []); // full-replace: unshare a
-    expect((await listSharedWithEmail('friend@example.com')).map((r) => r.id)).toEqual([b.id]);
+    expect((await sharedWith('friend@example.com')).map((r) => r.id)).toEqual([b.id]);
 
     const del = await deleteArtifactRoute(request(`/api/artifacts/${b.id}`, { method: 'DELETE', token: token }), params({ id: b.id }));
     expect(del.status).toBe(200);
-    expect(await listSharedWithEmail('friend@example.com')).toEqual([]);
+    expect(await sharedWith('friend@example.com')).toEqual([]);
   });
 });

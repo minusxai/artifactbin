@@ -210,7 +210,7 @@ export const DEEP_MODULES = {
   'lib/dataflow': { entries: ['', 'server'], browserImporters: DATAFLOW_BROWSER_IMPORTERS, browserLeaves: DATAFLOW_BROWSER_LEAVES },
   'lib/document': { entries: DOCUMENT_ENTRIES, browserImporters: DOCUMENT_BROWSER_IMPORTERS, browserLeaves: DOCUMENT_BROWSER_LEAVES, browserLeavesOnly: true },
   'lib/page-styles': { entries: [''], browserImporters: PAGE_STYLES_BROWSER_IMPORTERS, browserLeaves: PAGE_STYLES_BROWSER_LEAVES },
-  'lib/accounts': { entries: ['', 'tokens'], testOnly: ['testing'] },
+  'lib/accounts': { entries: [''], downstream: ['tokens'], testOnly: ['testing'] },
   'lib/notifications': { entries: [''], serverOnly: [''] },
   // Infrastructure (config, db, schema, ids, events, request scope, services): its index only, and never in a browser bundle.
   'lib/platform': { entries: [''], downstream: ['config', 'db', 'services'], serverOnly: [''], testOnly: ['testing'] },
