@@ -34,6 +34,7 @@ function ThemeDot(props: { theme: StoryDesignName | null; colorMode?: 'light' | 
 /** The anchored panel, or a bottom sheet on a phone: the caller holds only `open`. */
 function AnchoredPanel(props: {
   label: string; open: boolean; onOpenChange: (open: boolean) => void;
+  /** Built once: the trigger reads `open` itself, so the sheet's focus return finds the same element. */
   trigger: (attrs: Partial<PopoverTriggerAttrs> & { onClick: () => void }) => JSX.Element;
   tooltip?: string; sheetHeader?: JSX.Element; class: string; children: JSX.Element;
 }): JSX.Element {
@@ -41,7 +42,7 @@ function AnchoredPanel(props: {
   const phone = isPhoneViewport();
   if (phone) {
     return <>
-      {props.trigger({ onClick: toggle, 'aria-haspopup': 'true', 'aria-expanded': props.open })}
+      {props.trigger({ onClick: toggle })}
       <Show when={props.open}>
         <MobileSheet label={props.label} onClose={() => props.onOpenChange(false)} header={props.sheetHeader}>
           <div class={props.class}>{props.children}</div>
