@@ -28,12 +28,12 @@ const install=(spec:unknown=harborSpec(),name?:string)=>{
  writeFileSync(path.join(dir,'harbor-sans.woff2'),readFileSync(path.join(HARBOR,'harbor-sans.woff2')));
  overrideConfig({},{APP__DESIGN_SYSTEM_DIR:dir,APP__DEFAULT_DESIGN_SYSTEM:name});installDesignSystemFromSettings();
 };
-const RULE=(slug:string)=>`If no starter fits, write the page yourself. Use this server's default design system, \`${slug}\` (marked in the table), unless the user names another: set the starter's \`<meta name="artifactbin:design-system" content="NAME">\` to it, or to the name they chose; the other systems stay available (the platform serves its stylesheet and fonts). Keep viewer-local`;
+const RULE=(slug:string)=>`If no starter fits, write the page yourself. Use this server's default design system, \`${slug}\` (marked in the table), unless the user names another: set the starter's \`<meta name="artifactbin:design-system" content="NAME">\` to it, or to the name they chose; the other systems stay available (the platform serves its stylesheet and fonts). Viewer-local`;
 const GRAPHITE='  | `graphite` | Quiet, Analytical | Analytics apps, internal apps and tools |\n';
 
 it('without the setting keeps the starter\'s system rule and the built-in table',()=>{
  const text=main();
- expect(text).toContain('If no starter fits, write the page yourself. Keep the starter\'s design system unless the user names one; then set its `<meta name="artifactbin:design-system" content="NAME">` to a name from the table (the platform serves its stylesheet and fonts). Keep viewer-local');
+ expect(text).toContain('If no starter fits, write the page yourself. Keep the starter\'s design system unless the user names one; then set its `<meta name="artifactbin:design-system" content="NAME">` to a name from the table (the platform serves its stylesheet and fonts). Viewer-local');
  expect(text).not.toContain('this server\'s default');
  expect(text).toContain('|---|---|---|\n  | `volta` |');
  expect(skillPackageFiles(tree(),BASE)).not.toHaveProperty('design-systems/harbor.css');
