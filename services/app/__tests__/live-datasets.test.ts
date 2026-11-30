@@ -223,8 +223,8 @@ it('runs a page\'s declared query for each reader its rules admit, with the serv
   expect((await getArtifactById(page))!.meta.htmlQueries).toEqual([{ name: 'mine', link: 'shop', sql: 'select id, item from sales.orders where owner_email = :viewer_email and amount >= :min order by id' }]);
   // No rule yet: only the owner (and editors) run it.
   expect(ok(await door(page, alice, { query: 'mine', params: { min: 0 } })).rows).toEqual([{ id: 1, item: 'tea' }, { id: 3, item: 'pie' }]);
-  // The answer says it was read live, and when.
-  expect(ok(await door(page, alice, { query: 'mine', params: { min: 0 } })).source).toEqual({ kind: 'live', at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
+  // The same read again is the kept answer (lib/query-results), saying when it was read live.
+  expect(ok(await door(page, alice, { query: 'mine', params: { min: 0 } })).source).toEqual({ kind: 'cached', at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
   expect((await door(page, bob, { query: 'mine', params: { min: 0 } })).status).toBe(403);
   await setRule(alice, id, 'signed_in');
   // Two readers, one query, each their own rows: the server bound :viewer_email.
@@ -532,6 +532,8 @@ it.each(['canonical', 'owner-host'] as const)('withholds live declared-query row
         return result;
       } };
     });
+    // The read must reach the connection, not the answer the first read kept (lib/query-results).
+    await (await getDb()).query('DELETE FROM live_query_results WHERE dataset_id = $1', [id]);
     try {
       const response = await read();
       expect(response.status, change).not.toBe(200);

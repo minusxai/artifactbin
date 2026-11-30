@@ -1489,41 +1489,24 @@ CREATE INDEX IF NOT EXISTS idx_prepared_page_format ON app.prepared_pages (page_
 
 CREATE INDEX IF NOT EXISTS idx_prepared_handover_contract ON app.prepared_pages (handover_contract);
 
-CREATE TABLE IF NOT EXISTS app.data_snapshots (
-  artifact_id TEXT NOT NULL,
-  slot TEXT NOT NULL,
-  plan_key TEXT NOT NULL,
-  inputs_key TEXT NOT NULL,
-  datasets TEXT[] NOT NULL DEFAULT '{}',
-  marks JSONB,
-  snapshot JSONB,
-  stale_at TIMESTAMPTZ,
-  computed_at TIMESTAMPTZ,
-  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-  PRIMARY KEY (artifact_id, slot, plan_key, inputs_key)
+CREATE TABLE IF NOT EXISTS app.live_query_results (
+  dataset_id TEXT NOT NULL,
+  query_key TEXT NOT NULL,
+  result JSONB NOT NULL,
+  computed_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  refreshing_since TIMESTAMPTZ,
+  PRIMARY KEY (dataset_id, query_key)
 );
 
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS artifact_id TEXT NOT NULL;
+ALTER TABLE app.live_query_results ADD COLUMN IF NOT EXISTS dataset_id TEXT NOT NULL;
 
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS slot TEXT NOT NULL;
+ALTER TABLE app.live_query_results ADD COLUMN IF NOT EXISTS query_key TEXT NOT NULL;
 
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS plan_key TEXT NOT NULL;
+ALTER TABLE app.live_query_results ADD COLUMN IF NOT EXISTS result JSONB NOT NULL;
 
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS inputs_key TEXT NOT NULL;
+ALTER TABLE app.live_query_results ADD COLUMN IF NOT EXISTS computed_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS datasets TEXT[] NOT NULL DEFAULT '{}';
-
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS marks JSONB;
-
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS snapshot JSONB;
-
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS stale_at TIMESTAMPTZ;
-
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS computed_at TIMESTAMPTZ;
-
-ALTER TABLE app.data_snapshots ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
-
-CREATE INDEX IF NOT EXISTS idx_data_snapshots_datasets ON app.data_snapshots USING gin (datasets);
+ALTER TABLE app.live_query_results ADD COLUMN IF NOT EXISTS refreshing_since TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS app.artifact_creation_operations (
   scope TEXT NOT NULL,
@@ -1625,6 +1608,8 @@ DROP TABLE IF EXISTS app.workload_publication_intents;
 DROP TABLE IF EXISTS app.workload_publication_audit;
 
 DROP TABLE IF EXISTS app.workload_publication_outputs;
+
+DROP TABLE IF EXISTS app.data_snapshots;
 
 -- schema "auth" — owned by the auth role; tables declared by the auth's schema module
 

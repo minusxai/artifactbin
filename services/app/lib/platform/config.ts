@@ -510,6 +510,20 @@ export function datasetsOwnConnections(): boolean {
 }
 
 /**
+ * DATASETS__LIVE_REFRESH_SECONDS: how old a kept live read (lib/query-results) may be before the next read of it starts
+ * one background refresh. The kept answer is served at once however old; this only says when to read it again.
+ * Whole seconds, 1 to 86400; unset, the default: 3600. Read at each use, so a test's `overrideConfig` applies; any
+ * other value refuses the boot (lib/deployment `validateDeploymentConfiguration`).
+ */
+env('DATASETS', 'LIVE_REFRESH_SECONDS');
+export function liveRefreshSeconds(): number {
+  const value = env('DATASETS', 'LIVE_REFRESH_SECONDS')?.trim() || '3600';
+  const seconds = Number(value);
+  if (!/^\d+$/.test(value) || seconds < 1 || seconds > 86400) throw new Error('DATASETS__LIVE_REFRESH_SECONDS must be whole seconds from 1 to 86400 (default 3600).');
+  return seconds;
+}
+
+/**
  * APP__SHELL_FILE: the path of one HTML file this process can read, served in place of the app's own screens
  * (server/custom-shell says which addresses, and what stays the app's), with the scripts and styles beside it that it
  * names as `/af/shell/<name>`. Unset, the default: the app's screens.

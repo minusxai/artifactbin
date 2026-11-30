@@ -46,13 +46,14 @@ const APP_OWNERS = {
   'object-store': ['object_writes'],
   platform: ['event_outbox', 'identity_settings'],
   publish: ['web_assets'],
+  'query-results': ['live_query_results'],
   'query-approvals': ['page_query_approvals'],
   social: ['relations'],
   trust: ['document_trust', 'group_trust'],
   'user-pages': ['user_site_roots'],
 };
 /** Still declared for existing installations; no in-tree serving writer. */
-const RETAINED_TABLES = ['analytics_events', 'artifact_view_totals', 'data_snapshots', 'mermaid_harvests', 'mermaid_images', 'native_identity_imports'];
+const RETAINED_TABLES = ['analytics_events', 'artifact_view_totals', 'mermaid_harvests', 'mermaid_images', 'native_identity_imports'];
 const appOwners = [
   ...Object.entries(APP_OWNERS).flatMap(([module, tables]) => tables.map(table => [table, APP_LIB + module + '/'])),
   ...RETAINED_TABLES.map(table => [table, null]),

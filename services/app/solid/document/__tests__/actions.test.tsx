@@ -69,3 +69,21 @@ it('offers a doc\'s editors "hand to an agent", and nobody else, and never on an
     like={{ liked: false, count: 0 }} accountSession onCommentsChange={() => {}} />);
   expect(page.queryByRole('button', { name: 'Hand to an agent' })).toBeNull();
 });
+
+it('offers Refresh data to a page\'s editors only when it links a live dataset, and posts to the page\'s refresh door', async () => {
+  const fetcher = vi.fn(async () => Response.json({ refreshed: ['shop'] }));
+  vi.stubGlobal('fetch', fetcher);
+  try {
+    const shown = (props: { canEdit: boolean; refreshesData?: boolean; archived?: boolean }) => render(() => <DocumentActions id="pg1" title="Report" version={1} owner={false} canAnnotate
+      like={{ liked: false, count: 0 }} accountSession onCommentsChange={() => {}} {...props} />);
+    for (const props of [{ canEdit: false, refreshesData: true }, { canEdit: true }, { canEdit: true, refreshesData: true, archived: true }]) {
+      const view = shown(props);
+      expect(view.queryByRole('button', { name: 'Refresh data' }), JSON.stringify(props)).toBeNull();
+      view.unmount();
+    }
+    const view = shown({ canEdit: true, refreshesData: true });
+    fireEvent.click(view.getByRole('button', { name: 'Refresh data' }));
+    await vi.waitFor(() => expect(view.getByRole('status', { name: 'Refresh data result' })).toHaveTextContent('reading the live data again'));
+    expect(fetcher).toHaveBeenCalledWith('/api/artifacts/pg1/data/refresh', expect.objectContaining({ method: 'POST', credentials: 'same-origin' }));
+  } finally { vi.unstubAllGlobals(); }
+});

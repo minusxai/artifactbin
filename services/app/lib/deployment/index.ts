@@ -6,7 +6,7 @@ import type {ArtifactDestination, DeploymentState, GroupSummary} from '@artifact
 import type {Queryable} from '@artifactbin/contracts/db';
 import { getDb, deploymentConfig, loginLink, embedTrustedOrigins, env, serviceAudiences, services } from '../platform';
 import {admissionPolicyOf} from '@artifactbin/auth';
-import {datasetsOwnConnections,groupTrustApprovalsEnabled} from '../platform';
+import {datasetsOwnConnections,groupTrustApprovalsEnabled,liveRefreshSeconds} from '../platform';
 interface State {owner_user_id:string|null;default_group_id:string|null;setup_complete:boolean}
 const ID='company';
 export class DeploymentError extends Error {constructor(public code:string,public status:number,message:string){super(message);}}
@@ -17,7 +17,7 @@ export function validateDeploymentConfiguration():void {
  validateDefaultConnection();
  const config=deploymentConfig(),policy=admissionPolicyOf({},(_source,key)=>{const [module,name]=key.split('__');return env(module!,name!);});
  if(config.mode==='company'&&!policy.matches(config.ownerEmail!))throw new Error('APP__DEPLOYMENT_OWNER_EMAIL must match AUTH__ALLOWED_EMAIL_PATTERNS.');
- groupTrustApprovalsEnabled();datasetsOwnConnections();
+ groupTrustApprovalsEnabled();datasetsOwnConnections();liveRefreshSeconds();
 }
 async function state(db:Queryable,lock=false):Promise<State> {
  await db.query('INSERT INTO deployment_state(id) VALUES ($1) ON CONFLICT DO NOTHING',[ID]);
