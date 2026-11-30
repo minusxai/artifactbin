@@ -28,12 +28,12 @@ Describe testing, build and permissions only from what `check` reported.
 Skill map:
 
 - `examples/`: deck.html (deck-steps.mjs); tracker.html (tracker-features, -steps, -guest,
-  -cleanup .mjs); csv-dashboard.html/.mjs, codebase-report.html (+ -steps.mjs); report.html;
-  gen-*.mjs sample data
+  -cleanup .mjs); csv-dashboard.html/.mjs, codebase-report.html/.mjs (+ -steps.mjs);
+  report.html; gen-*.mjs sample data
 - `scripts/`: publish, check, read, comment, events, doc, groups, sql, policy, export, auth,
   autofix, serve, new-app, new-page, new-codebase-report, update
-- `references/`: guides (read those you need): runtime, page-apps, datasets, permissions,
-  dataviz, diagrams, maps, groups, website, live-docs
+- `references/`: guides (read those you need): runtime, page-apps, page-speed, datasets,
+  permissions, dataviz, diagrams, maps, groups, website, live-docs
 - `components/`: `af-*` element sources (`head -30` each); `design-systems/`: CSS the platform
   serves (read only its header: the shared tokens)
 
@@ -88,7 +88,7 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
   the next step); `node scripts/new-app.mjs --kind list --title "NAME"` (a list people add
   themselves to and change only their own entry: sign-up sheet, RSVP, roster);
   `node scripts/new-page.mjs --data FILE.csv --title "NAME"` (a page that shows a CSV:
-  dashboard, report or chart; it links the CSV by its path and writes a DATA block over its
+  dashboard, report or chart; it links the CSV by its path and writes the page over its
   columns, and `--artifact ID` rebuilds an existing page);
   `node scripts/new-codebase-report.mjs --repo DIR --title "NAME"` (a report analysing the
   codebase you work in, DIR its repository: hotspots, who works where, how its areas import each
@@ -139,6 +139,10 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
   - Design: start from the reader's decision; give the opening a concrete point and let typography
     set the hierarchy (no identical cards for every paragraph). Use real data in charts, label
     assumptions, keep lines under about 80 characters and controls keyboard-usable.
+  - Speed: the words (title, lead, headings, findings) are HTML that paints before any script
+    or query; each data region keeps its size and fills on its own. Use the native components
+    for what they do, and import a heavy library where it is used. Images carry `width` and
+    `height`, and `loading="lazy"` below the first screen ([page speed](references/page-speed.md)).
   - Never put a bearer, refresh token or session cookie in HTML, state, scripts, examples or
     downloaded files, and never print or cat credential files (the scripts read them). Use
     authenticated account identity, never a name typed into a form, to authorize actions.
@@ -174,9 +178,9 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
   A page that shows a dataset links it (`<link rel="af-dataset">`), reads and writes its rows
   with `` sql`…` `` from `@afbin/apollo` (each table named by its link, every `${…}` a bound
   value; `sql.watch` for live updates) and computes every number (counts, totals, group by,
-  joins) in SQL, never by summing rows in script; it shows data with the platform's data
-  components over that SQL, charts as `<af-chart sql=…>` and rows as `<af-data-table sql=…>`,
-  never hand-built markup ([dataviz](references/dataviz.md)). For sample data copy
+  joins) in SQL, never by summing rows in script; charts are `<af-chart>` over SQL that
+  aggregates (never a point per row) and rows `<af-data-table>`, never hand-built markup
+  ([dataviz](references/dataviz.md)). For sample data copy
   `examples/gen-transactions.mjs`, change only its names (payers, categories, merchants) and run it
   once; label the data as sample. Who may see and change rows:
   [permissions](references/permissions.md) (read it before modeling identity or writes): the

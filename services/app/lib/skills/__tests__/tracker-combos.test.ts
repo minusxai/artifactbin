@@ -19,7 +19,7 @@ const NAMES = Object.keys(FEATURES);
 const AMBIENT = `declare module '@afbin/apollo'{export const sql:any,onResolverChange:any}
 declare module '@afbin/collab'{export const collab:any}
 declare module '@afbin/data-table'{}
-declare const page:any, step:any; interface Window{APP:any}`;
+declare const page:any, step:any;`;
 /** Diagnostics that mean trimming broke the code: syntax, a name used but not defined, a name defined twice. */
 const BROKEN = new Set([2304, 2552, 2448, 2451, 2300]);
 
@@ -33,8 +33,8 @@ function brokenNames(sets: Array<[string, Files]>): Map<string, string[]> {
   const files = new Map<string, string>([['/v/ambient.d.ts', AMBIENT]]);
   for (const [name, out] of sets) {
     const scripts = [...out['index.html']!.matchAll(/<script type="module"[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]!);
-    files.set(`/v/${name}/config.js`, scripts[0]!);
-    files.set(`/v/${name}/page.js`, scripts[1]!);
+    expect(scripts, name).toHaveLength(1);
+    files.set(`/v/${name}/page.js`, scripts[0]!);
     for (const steps of ['steps.mjs', 'guest.mjs', 'cleanup.mjs'])
       files.set(`/v/${name}/${steps.replace('.mjs', '.js')}`, `export async function run(){${out[steps]}\n}`);
   }
@@ -130,8 +130,8 @@ it('writes the preset\'s texts, and the columns and rules each feature needs', a
   const list = await trackerFiles(trackerFeatures({preset: 'list'}), {preset: 'list'});
   expect(Object.keys(list).sort()).toEqual(['cleanup.mjs', 'guest.mjs', 'index.html', 'steps.mjs']);
   for (const [from, to] of Object.entries(PRESETS.list.texts)) {
-    expect(list['index.html'], from).not.toContain(`'${from}'`);
-    expect(list['index.html'], to).toContain(`'${to}'`);
+    expect(list['index.html'], from).not.toContain(from);
+    expect(list['index.html'], to).toContain(`>${to}<`);
   }
   expect(columns(new Set(PRESETS.tasks.features))).toEqual(['name', 'grp', 'note', 'created_by', 'description']);
   const own = {table: {schema: 'public', name: 'rows'}, select_permissions: [],

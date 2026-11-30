@@ -1,12 +1,11 @@
 /**
  * The installed starters (skills/artifactbin/examples/*.html) run as pages: each imports only hosted `@afbin/<name>`
- * modules, and the data-driven ones, filled with the sample CSV (examples/gen-deliveries.mjs) through a stubbed
- * `@afbin/apollo` `sql` tag whose statements run on the real SQLite engine, build their queries from their DATA
- * block, take every number from SQL (never summing rows in script), hand
- * Vega-Lite (directly, or through an <af-chart> that runs the chart's query) a spec naming those values with titled
- * tooltips, and pass their own copy-unchanged steps files. jsdom runs the page scripts with the hosted modules stubbed
- * (an <af-chart> stand-in answers its query through the same stubbed `sql`); every spec is then compiled and rendered
- * headless by the pinned vega and vega-lite packages, an <af-chart> one through the element's own plan
+ * modules, a heavy one only where it is used; their words are HTML that stand before any answer; the data-driven ones,
+ * filled with the sample CSV (examples/gen-deliveries.mjs) through a stubbed `@afbin/apollo` `sql` tag whose
+ * statements run on the real SQLite engine, take every number from SQL (never summing rows in script, never reading
+ * every row for a chart), draw every chart with an <af-chart> (a stand-in answers its query through the same stubbed
+ * `sql`) whose spec names those values with titled tooltips, and pass their own copy-unchanged steps files. Every spec
+ * is then compiled and rendered headless by the pinned vega and vega-lite packages through the element's own plan
  * (lib/viz/chart-plan), as the page's no-eval interpreter would.
  */
 import {readFileSync} from 'node:fs';
@@ -45,11 +44,13 @@ const ROWS = LINES.map((line, index) => Object.fromEntries([['_id', 'r' + index]
 })])) as Array<{_id: string; date: string; hour: number; city: string; lat: number; lon: number; category: string;
   distance_km: number; minutes: number; amount: number}>;
 
-interface Page {dom: JSDOM; queries: string[]; variables: Array<Record<string, any>>; specs: Array<Record<string, any>>;
+interface Page {dom: JSDOM; queries: string[]; variables: Array<Record<string, any>>;
   charted: Array<{spec: Record<string, any>; rows: Array<Record<string, unknown>>}>;
-  writes: Array<{text: string; params: Record<string, unknown>}>;
+  writes: Array<{text: string; params: Record<string, unknown>}>; loaded: string[];
   watches: Array<() => Promise<unknown>>; error?: unknown; signIn?: (state: SignIn) => void; settled: Array<Promise<unknown>>;
-  clicks: Array<(event: unknown, item: unknown) => void>; decks: Array<Record<string, any>>; observers: Array<() => void>}
+  clicks: Map<string, (event: unknown, item: unknown) => void>; held: number}
+/** An answer that never comes: a dataset that never answers. */
+const NEVER = new Promise<never>(() => {});
 /** What the stubbed `sql` answers for one statement (its text with `$p0`… for each `${…}`, and those values): a read's
  *  rows, a write's {affected, returning}, or a throw (the page shows its message). */
 type Answer = (text: string, params: Record<string, unknown>) => unknown;
@@ -62,29 +63,25 @@ const inline = (html: string) => html.replace(/<script type="module" src="\.\/([
 /** Everything a starter runs: its HTML and its local modules. */
 const source = (name: string) => inline(read(name));
 
+type TrackerAccess = (ids: string[]) => {insert: string; rows: {update: string; delete: boolean}[]};
 /**
  * Loads a starter in jsdom: the module scripts (local ones inlined) run in order with `@afbin/*` imports replaced by
- * stubs. `answer` is what the stubbed `sql` returns for a statement and `signedIn` the reader's sign-in hint; each Vega view draws one bar path per
- * value it is given and keeps its click listener; a deck.gl map draws a canvas and keeps its props.
+ * stubs (a dynamic `import()` recorded in `loaded`). `answer` is what the stubbed `sql` returns for a statement and
+ * `signedIn` the reader's sign-in hint.
  */
-type View = {width: number; height: number; longitude: number; latitude: number; zoom: number};
-/** The stub deck.gl viewport's projection: equirectangular at deck.gl's scale, enough to place names on. */
-const project = ({width, height, longitude, latitude, zoom}: View, [lon, lat]: number[]) => {
-  const k = 512 * 2 ** zoom / 360;
-  return [width / 2 + (lon! - longitude) * k, height / 2 - (lat! - latitude) * k];
-};
-type TrackerAccess = (ids: string[]) => {insert: string; rows: {update: string; delete: boolean}[]};
 async function load(html: string, answer: Answer, signedIn: SignIn = 'signed-out', access: TrackerAccess =
   ids => ({insert: 'allowed', rows: ids.map(() => ({update: 'allowed', delete: true}))})): Promise<Page> {
   html = inline(html);
   const scripts = [...html.matchAll(/<script type="module"[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]!);
   const dom = new JSDOM(html.replace(/<script type="module"[\s\S]*?<\/script>/g, ''), {runScripts: 'outside-only', url: 'https://page.test/'});
-  const page: Page = {dom, queries: [], variables: [], specs: [], charted: [], writes: [], watches: [], settled: [], clicks: [], decks: [], observers: []};
+  const page: Page = {dom, queries: [], variables: [], charted: [], writes: [], watches: [], settled: [], clicks: new Map(), loaded: [], held: 0};
   // The sql tag as the runtime builds it: every value bound as $p0, $p1…; a statement runs each time it is awaited.
   const run = async (text: string, params: Record<string, unknown>) => {
     page.queries.push(text);page.variables.push(params);
     if (/^\s*(?:insert|update|delete)\b/i.test(text)) page.writes.push({text, params});
-    return answer(text, params);
+    const result = answer(text, params);
+    if (result === NEVER) page.held++;
+    return result;
   };
   const sql = Object.assign((strings: readonly string[], ...values: unknown[]) => {
     const params: Record<string, unknown> = {};
@@ -97,30 +94,47 @@ async function load(html: string, answer: Answer, signedIn: SignIn = 'signed-out
     // answer itself. `rerun` stands for a dataset change. The page's handler is awaited by `load` and `settle`.
     watch: (statement: {text: string; params: Record<string, unknown>}, next: (rows: unknown) => unknown, error?: (e: unknown) => unknown) => {
       const once = () => run(statement.text, statement.params).then(next, e => error?.(e));
-      page.watches.push(once);page.settled.push(once());
+      // An answer that never comes (NEVER) is not waited for: the page must stand without it.
+      const held = page.held, first = once();
+      page.watches.push(once);if (page.held === held) page.settled.push(first);
       return () => {};
     }});
   const store = (initial: Record<string, unknown>) => { let doc = initial; const listeners = new Set<(s: unknown) => void>();
     return {getState: () => doc, subscribe: (l: (s: unknown) => void) => { listeners.add(l); return () => listeners.delete(l); },
       setState: async (partial: unknown) => { doc = {...doc, ...(typeof partial === 'function' ? partial(doc) : partial)}; listeners.forEach(l => l(doc)); }}; };
-  // <af-chart> as its contract has it: setting `query` watches it through `sql` (a newer query's rows win), then the
-  // chart draws (one path per row), sets data-af-chart="ready" and sends af-chart-ready with its view and rows.
+  // <af-chart> as its contract has it: its spec is `chart` when set, else its JSON child; its rows come from `query`
+  // (set again to re-query; a newer query's rows win), its `sql` attribute or the spec's own values. It draws (a path
+  // per row), sets data-af-chart="ready" and sends af-chart-ready with its view and rows, its table listing them.
   class AfChart extends dom.window.HTMLElement {
-    chart: Record<string, any> = {}; drawn?: Record<string, any>; epoch = 0;
+    chartValue?: Record<string, any>; drawn?: Record<string, any>; epoch = 0; rows: Array<Record<string, unknown>> | null = null;
     statement: {text: string; params: Record<string, unknown>} | null = null;
+    get chart() { return this.chartValue ?? JSON.parse(this.querySelector('script[type="application/json"]')?.textContent || '{}'); }
+    set chart(spec: Record<string, any>) { this.chartValue = spec; if (this.rows) this.draw(this.rows); }
     get query() { return this.statement; }
     set query(statement: {text: string; params: Record<string, unknown>} | null) {
       if (!statement) return;
-      this.statement = statement; const mine = ++this.epoch; this.removeAttribute('data-af-chart');
+      this.statement = statement; const mine = ++this.epoch; this.removeAttribute('data-af-chart');this.setAttribute('aria-busy', 'true');
       sql.watch(statement, rows => { if (mine === this.epoch) this.draw(rows as Array<Record<string, unknown>>); },
         e => this.dispatchEvent(new dom.window.CustomEvent('af-chart-error', {detail: {message: (e as Error).message}})));
     }
+    connectedCallback() {
+      if (this.hasAttribute('sql')) sql.watch({text: this.getAttribute('sql')!, params: {}}, rows => this.draw(rows as never),
+        e => this.dispatchEvent(new dom.window.CustomEvent('af-chart-error', {detail: {message: (e as Error).message}})));
+      else if (this.chart.data?.values) queueMicrotask(() => this.draw(this.chart.data.values));
+    }
     draw(rows: Array<Record<string, unknown>>) {
+      // As the element does: an empty answer shows "No rows" and sends no event, only aria-busy cleared.
+      if (!rows.length) { this.rows = null;this.removeAttribute('data-af-chart');this.removeAttribute('aria-busy');return; }
+      this.rows = rows;this.removeAttribute('aria-busy');
       this.drawn = {...this.chart, data: {values: rows}};
-      page.specs.push(this.drawn);page.charted.push({spec: this.chart, rows});
-      this.innerHTML = `<svg><g class="mark-rect">${'<path></path>'.repeat(rows.length)}</g></svg>`;
+      page.charted.push({spec: this.chart, rows});
+      this.querySelectorAll('svg,.af-chart-values').forEach(n => n.remove());
+      const cells = (row: Record<string, unknown>) => Object.values(row).map(v => `<td>${v}</td>`).join('');
+      this.insertAdjacentHTML('beforeend', `<svg><g class="mark-rect">${'<path></path>'.repeat(rows.length)}</g></svg>` +
+        `<details class="af-chart-values"><table>${rows.map(row => `<tr>${cells(row)}</tr>`).join('')}</table></details>`);
       this.setAttribute('data-af-chart', 'ready');
-      const view = {addEventListener: (type: string, listener: (event: unknown, item: unknown) => void) => { if (type === 'click') page.clicks.push(listener); }};
+      const view = {addEventListener: (type: string, listener: (event: unknown, item: unknown) => void) => {
+        if (type === 'click') page.clicks.set(this.dataset.query ?? this.id, listener); }};
       this.dispatchEvent(new dom.window.CustomEvent('af-chart-ready', {detail: {view, rows}}));
     }
   }
@@ -128,38 +142,19 @@ async function load(html: string, answer: Answer, signedIn: SignIn = 'signed-out
   const stateBlock = dom.window.document.querySelector('[data-af="state"]')?.textContent;
   // No page code reaches the network here: a starter reads and writes only through `sql`.
   dom.window.fetch = (async () => { throw new TypeError('Failed to fetch'); }) as never;
-  // jsdom has no canvas (the page then reads tokens as grey) and no ResizeObserver.
-  dom.window.HTMLCanvasElement.prototype.getContext = (() => null) as never;
-  class Layer { constructor(public props: Record<string, any>) {} }
-  Object.assign(dom.window, {IntersectionObserver: class { observe() {} disconnect() {} },
-    ResizeObserver: class { constructor(callback: () => void) { page.observers.push(callback); } observe() {} disconnect() {} }, stubs: {
+  // A live text that opens synced and types nothing (collab's own tests drive real sessions).
+  const collab = {text: () => ({status: 'synced', on() {}, destroy() {}, bind: () => ({destroy() {}})})};
+  Object.assign(dom.window, {reportError: (e: unknown) => { page.error = e; }, stubs: {
     apollo: {sql, onResolverChange: () => ({unsubscribe() {}}),
       // As the runtime's: the current hint at once, then each change.
       watchUploadContext: (listener: (context: {state: SignIn; scope: string}) => void) => {
         page.signIn = state => listener({state, scope: state}); listener({state: signedIn, scope: signedIn}); return {unsubscribe() {}}; }},
     state: store(stateBlock ? JSON.parse(stateBlock) : {}),
-    compile: (spec: Record<string, unknown>) => { page.specs.push(spec); return {spec}; },
-    deck: {Deck: class { constructor(public props: Record<string, any>) { page.decks.push(props); props.parent.append(dom.window.document.createElement('canvas')); } finalize() {} },
-      MapView: class {}, ScatterplotLayer: Layer, TextLayer: Layer,
-      WebMercatorViewport: class { constructor(public props: View) {} project(at: number[]) { return project(this.props, at); }
-        fitBounds([[west, south], [east, north]]: number[][], {padding}: {padding: number}) { const {width, height} = this.props;
-          return {longitude: (west! + east!) / 2, latitude: (south! + north!) / 2,
-            zoom: Math.log2(Math.min((width - 2 * padding) / (east! - west!), (height - 2 * padding) / (north! - south!)) * 360 / 512)}; } }},
-    // A live text that opens synced and types nothing (collab's own tests drive real sessions).
-    collab: {text: () => ({status: 'synced', on() {}, destroy() {}, bind: () => ({destroy() {}})})},
-    vega: {parse: (spec: unknown) => spec, expressionInterpreter: {}, View: class {
-      constructor(private spec: {data?: {values?: unknown[]}}, private options: {container: Element}) {}
-      addEventListener(type: string, listener: (event: unknown, item: unknown) => void) { if (type === 'click') page.clicks.push(listener); }
-      async runAsync() {
-        const marks = '<path></path>'.repeat(this.spec.data?.values?.length ?? 1);
-        this.options.container.innerHTML = `<svg><g class="mark-rect">${marks}</g></svg>`;
-      }
-      finalize() {}
-    }}}});
+    load: async (name: string) => { page.loaded.push(name); return name === 'collab' ? {collab} : {}; }}});
   try {
     for (const script of scripts) {
-      const body = script.replace(/^import .*$/gm, '').replaceAll("import('@afbin/deck-gl')", 'Promise.resolve(stubs.deck)');
-      await dom.window.eval(`(async()=>{const vega=stubs.vega,{compile,collab,state}=stubs,{sql,onResolverChange,watchUploadContext}=stubs.apollo;${body}})()`);
+      const body = script.replace(/^import .*$/gm, '').replaceAll(/import\('@afbin\/([\w-]+)'\)/g, "stubs.load('$1')");
+      await dom.window.eval(`(async()=>{const {state}=stubs,{sql,onResolverChange,watchUploadContext}=stubs.apollo;${body}})()`);
     }
     await settle(page);
   } catch (error) {
@@ -182,6 +177,9 @@ async function steps(dom: JSDOM, source: string): Promise<{labels: string[]; fai
     textContent: async () => doc.querySelector(selector)?.textContent ?? '', waitFor: async () => {},
     click: async () => { const target = doc.querySelector(selector) as HTMLElement | null; if (!target) throw Error('no element ' + selector); target.click(); },
     fill: async (value: string) => { const target = doc.querySelector(selector) as HTMLInputElement | null; if (!target) throw Error('no element ' + selector); target.value = value; },
+    // As Playwright's: set the value, then the change event the page listens for.
+    selectOption: async (value: string) => { const target = doc.querySelector(selector) as HTMLSelectElement | null; if (!target) throw Error('no element ' + selector);
+      target.value = value; target.dispatchEvent(new dom.window.Event('change', {bubbles: true})); },
     allTextContents: async () => [...doc.querySelectorAll(selector)].map(n => n.textContent ?? ''),
     isVisible: async () => !!doc.querySelector(selector) && !(doc.querySelector(selector) as HTMLElement).hidden,
     locator: (inner: string) => locator(selector + ' ' + inner), first: () => locator(selector), nth: () => locator(selector)});
@@ -218,205 +216,142 @@ async function runSql(text: string, params: Record<string, unknown>, tables: Rec
 /** The page SQL door over the sample: the dataset `deliveries`, every `${…}` bound. */
 const sqlAnswer = (rows: ReadonlyArray<Record<string, unknown>> = ROWS): Answer => (text, params) =>
   runSql(text, params, {deliveries: {columns: COLUMNS, rows: rows as unknown[]}});
-/** The values the last N statements were sent with that are not null: the filters picked. */
-const picked = (page: Page, n: number) => new Set(page.variables.slice(-n).flatMap(v => Object.values(v)).filter(v => v !== null));
 /** Numbers as the page formats them in this locale. */
 const fmt = (n: number, digits = 0) => n.toLocaleString(undefined, {minimumFractionDigits: digits, maximumFractionDigits: digits});
 
-it('imports only hosted @afbin modules from every starter', () => {
+it('imports only hosted @afbin modules from every starter, a heavy one only where it is used', () => {
   for (const name of ['csv-dashboard.html', 'deck.html', 'report.html', 'tracker.html']) {
     const names = [...source(name).matchAll(/(?:from|import)\s*\(?\s*['"]@afbin\/([a-z0-9-]+)['"]/g)].map(m => m[1]!);
     expect(names.length, name).toBeGreaterThan(0);
     for (const imported of names) expect(HOSTED.has(imported), `${name} imports @afbin/${imported}`).toBe(true);
   }
-  expect(source('csv-dashboard.html')).toContain("import('@afbin/deck-gl')");
+  // Live typing loads when someone opens an entry; no starter loads a map library to draw a few dots.
+  expect(source('tracker.html')).toContain("await import('@afbin/collab')");
+  expect(source('tracker.html')).not.toMatch(/^import .*@afbin\/collab/m);
+  for (const name of ['csv-dashboard.html', 'deck.html']) expect(source(name), name).not.toMatch(/@afbin\/(?:deck-gl|vega|vega-lite)['"]/);
 });
 
-it('draws no hand-made SVG chart in any data starter: charts go through Vega-Lite or <af-chart>', () => {
-  expect(source('csv-dashboard.html')).toContain("import '@afbin/chart'");
-  expect(source('deck.html')).toContain("from '@afbin/vega-lite'");
+it('draws every chart with <af-chart> and the deck with <af-slide-deck>, never by hand', () => {
   for (const name of ['csv-dashboard.html', 'deck.html']) {
     const html = source(name);
-    expect(html, name).not.toMatch(/createElementNS\([^)]*\)[^;]*\b(?:rect|line)\b|['"]rect['"],\{x:/);
+    expect(html, name).toContain("import '@afbin/chart'");
+    expect(html, name).not.toMatch(/createElementNS|new vega\.View|IntersectionObserver|addEventListener\('keydown'/);
   }
+  expect(source('deck.html')).toContain("import '@afbin/slide-deck'");
 });
 
-type Chart = {id: string; mark: string; filter?: string; table?: boolean};
-const dataOf = (page: Page) => (page.dom.window as unknown as {DATA: {queries: Record<string, string>; charts: Chart[]}}).DATA;
-/** What chart `id`'s <af-chart> last drew: its spec with the rows its query answered as `data.values`. */
-const drawn = (page: Page, id: string) =>
-  (page.dom.window.document.querySelector(`[data-af-id="chart-${id}-plot"]`) as unknown as {drawn: Record<string, any>}).drawn;
-const total = (values: Array<Record<string, any>>, key = 'y') => values.reduce((sum, v) => sum + v[key], 0);
-/** A chart's rows add up its deliveries. */
-const orders = (values: Array<Record<string, any>>) => total(values, 'orders');
-const text = (page: Page, id: string) => page.dom.window.document.querySelector(`[data-af-id="${id}"]`)?.textContent;
+it('paints every starter\'s words before any script or query: title, headings and labels are HTML', async () => {
+  for (const name of ['csv-dashboard.html', 'deck.html', 'report.html', 'tracker.html']) {
+    const doc = new JSDOM(read(name)).window.document, h1 = doc.querySelector('h1')?.textContent ?? '';
+    expect(h1.trim(), name).not.toBe('');
+    // A tracker's groups are its rows' own headings; its labels and groups are HTML.
+    expect(doc.querySelectorAll(name === 'tracker.html' ? 'label span, option' : 'h2').length, name).toBeGreaterThan(0);
+  }
+  // A dashboard whose dataset never answers still shows its words, each number a placeholder holding its place.
+  const page = await load(read('csv-dashboard.html'), () => NEVER);
+  const doc = page.dom.window.document;
+  expect(doc.querySelector('h1')!.textContent).toBe('[Courier deliveries, December to May]');
+  expect([...doc.querySelectorAll('.stats dt')].map(dt => dt.textContent)).toEqual(['[Deliveries]', '[Order value, €]', '[Average minutes]', '[Within 45 minutes]']);
+  expect([...doc.querySelectorAll('[data-fill]')].every(el => el.getAttribute('aria-busy') === 'true')).toBe(true);
+});
+
+type Chart = HTMLElement & {drawn: Record<string, any>; query: {text: string; params: Record<string, unknown>}};
+const dataOf = (page: Page) => (page.dom.window as unknown as {DATA: {queries: Record<string, string>; texts: Record<string, unknown>}}).DATA;
+/** The <af-chart> over DATA query `name`, and what it last drew: its spec with its query's rows as `data.values`. */
+const chartOf = (page: Page, name: string) => page.dom.window.document.querySelector(`af-chart[data-query="${name}"]`) as unknown as Chart;
+const drawn = (page: Page, name: string) => chartOf(page, name).drawn;
+const total = (values: Array<Record<string, any>>, key = 'orders') => values.reduce((sum, v) => sum + v[key], 0);
+const text = (page: Page, name: string) => page.dom.window.document.querySelector(`[data-fill="${name}"]`)?.textContent;
 const countBy = (rows: typeof ROWS, key: 'category' | 'city') => {
   const counts = new Map<string, number>();
   for (const row of rows) counts.set(row[key], (counts.get(row[key]) ?? 0) + 1);
   return counts;
 };
+/** Picks `value` in the filter select `key`, as a reader would, and waits for the answers. */
+async function choose(page: Page, key: string, value: string) {
+  const select = page.dom.window.document.querySelector(`select[data-filter="${key}"]`) as HTMLSelectElement;
+  select.value = value;select.dispatchEvent(new page.dom.window.Event('change'));
+}
 
-it('fills the csv dashboard from its DATA queries, each one watched sql statement, the filters its bound values', async () => {
+it('fills the csv dashboard from its DATA queries, each one sql statement read once, every chart an aggregate', async () => {
   const page = await load(read('csv-dashboard.html').replace('ref:DATASET_ID', 'ref:Ab12Cd34'), sqlAnswer());
   expect(page.error).toBeUndefined();
   const doc = page.dom.window.document, data = dataOf(page);
-  // One watched statement per DATA query (a chart's run by its <af-chart>), its $filters bound values (never text); no
-  // row is paged into script.
-  const queryNames = Object.keys(data.queries);
-  expect([...page.queries].sort()).toEqual(queryNames.map(name => {let i = 0;return data.queries[name]!.replace(/\$[A-Za-z_]\w*/g, () => '$p' + i++);}).sort());
+  // One statement per DATA query (a chart's run by its <af-chart>), its $filters bound values (never text); no
+  // row is paged into script and no statement is read twice.
+  const names = Object.keys(data.queries);
+  expect([...page.queries].sort()).toEqual(names.map(name => {let i = 0;return data.queries[name]!.replace(/\$[A-Za-z_]\w*/g, () => '$p' + i++);}).sort());
   for (const query of page.queries) expect(query).not.toMatch(/offset|\$(?!p\d)/);
-  expect(picked(page, queryNames.length)).toEqual(new Set());
-  expect(doc.querySelector('#status')!.textContent).toBe(`Computed ${Object.keys(data.queries).length} queries from the linked dataset.`);
-  expect(text(page, 'filters-text')).toMatch(/^Showing everything/);
+  expect(page.variables.flatMap(v => Object.values(v)).every(v => v === null)).toBe(true);
+  expect(doc.querySelector('#status')!.textContent).toBe(`Computed ${names.length} queries from the linked dataset.`);
   // Every number on the page comes from the queries.
-  expect(doc.querySelector('#title')!.textContent).toBe('[Courier deliveries, December to May]');
   const onTime = ROWS.filter(row => row.minutes <= 45).length / ROWS.length * 100;
-  expect(doc.querySelector('#lead')!.textContent).toContain(`${fmt(ROWS.length)} deliveries; ${fmt(onTime)}%`);
-  expect(text(page, 'stat-orders-value')).toBe(fmt(ROWS.length));
-  expect(text(page, 'stat-on-time-value')).toBe(fmt(onTime) + '%');
+  expect(text(page, 'lead')).toContain(`${fmt(ROWS.length)} deliveries; ${fmt(onTime)}%`);
+  expect(text(page, 'orders')).toBe(fmt(ROWS.length));
+  expect(text(page, 'on_time')).toBe(fmt(onTime) + '%');
+  expect(text(page, 'reading')).toMatch(/^\[Each extra kilometre adds about 3\.\d minutes/);
   // A chart for each question: a weekly trend over 26 whole weeks...
   const weekly = drawn(page, 'weekly');
-  expect(weekly.mark.type).toBe('line');
-  expect(weekly.data.values).toHaveLength(26);
-  expect(weekly.data.values[0]).toMatchObject({week: '2025-12-01'});
-  expect(weekly.encoding.x.field).toBe('week');
-  expect(orders(weekly.data.values)).toBe(ROWS.length);
-  // ...a breakdown, largest first, that picks the category filter...
+  expect(weekly.mark).toBe('line');expect(weekly.data.values).toHaveLength(26);
+  expect(weekly.data.values[0]).toMatchObject({week: '2025-12-01'});expect(total(weekly.data.values)).toBe(ROWS.length);
+  // ...breakdowns largest first, each picking its filter with a pointer on its marks...
   const categories = [...countBy(ROWS, 'category')].sort((a, b) => b[1] - a[1]);
   expect(drawn(page, 'categories').data.values.map((v: {category: string; orders: number}) => [v.category, v.orders])).toEqual(categories);
-  expect(drawn(page, 'categories').mark.cursor).toBe('pointer');
-  // ...one small panel per city on a shared scale, a day-by-hour heatmap, bins of minutes and one point per delivery.
+  expect(drawn(page, 'categories').mark).toMatchObject({type: 'bar', cursor: 'pointer'});
+  expect(drawn(page, 'cities').data.values).toHaveLength(8);
+  // ...one small panel per city, a day-by-hour heatmap with every cell, and bins of minutes...
   const monthly = drawn(page, 'monthly');
-  expect(monthly.facet).toMatchObject({field: 'city'});expect(monthly.spec.mark.type).toBe('line');
-  expect(monthly.data.values).toHaveLength(8 * 6);expect(orders(monthly.data.values)).toBe(ROWS.length);
-  const hours = drawn(page, 'hours');
-  expect(hours.mark.type).toBe('rect');expect(hours.encoding.y.field).toBe('weekday');expect(hours.encoding.color.field).toBe('orders');
+  expect(monthly.facet).toMatchObject({field: 'city'});expect(monthly.data.values).toHaveLength(8 * 6);
+  const hours = drawn(page, 'hours'), hoursSeen = [...new Set(ROWS.map(row => row.hour))];
+  expect(hours.mark).toBe('rect');expect(hours.data.values).toHaveLength(hoursSeen.length * 7);
   expect([...new Set(hours.data.values.map((v: {weekday: string}) => v.weekday))]).toEqual(['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
-  expect(orders(hours.data.values)).toBe(ROWS.length);
-  // Every hour by every day, zero cells included, in hour order.
-  const hoursSeen = [...new Set(ROWS.map(row => row.hour))].sort((a, b) => a - b).map(String);
-  expect(hours.data.values).toHaveLength(hoursSeen.length * 7);
-  expect([...new Set(hours.data.values.map((v: {hour: number}) => String(v.hour)))]).toEqual(hoursSeen);
   const bins = drawn(page, 'minutes').data.values.map((v: {minutes_from: number}) => v.minutes_from);
-  expect(bins).toEqual([...bins].sort((a, b) => a - b));expect(orders(drawn(page, 'minutes').data.values)).toBe(ROWS.length);
-  const scatter = drawn(page, 'distance');
-  expect(scatter.mark.type).toBe('point');expect(scatter.encoding.x.type).toBe('quantitative');
-  expect(scatter.data.values.map((v: {distance_km: number}) => v.distance_km)).toEqual(ROWS.map(row => row.distance_km));
+  expect(bins).toEqual([...bins].sort((a, b) => a - b));expect(total(drawn(page, 'minutes').data.values)).toBe(ROWS.length);
+  // ...and two numbers per delivery as half-kilometre bins, never a point per row.
+  const distance = drawn(page, 'distance').data.values;
+  expect(distance.length).toBeLessThan(25);expect(total(distance)).toBe(ROWS.length);
   // Titled tooltips everywhere; the theme, sizes and container are <af-chart>'s, never the spec's.
-  for (const spec of page.specs) {
+  for (const {spec} of page.charted) {
     for (const field of spec.encoding?.tooltip ?? spec.spec.encoding.tooltip) expect(field.title, JSON.stringify(field)).toBeTruthy();
     expect(spec.config).toBeUndefined();expect(spec.width).toBeUndefined();
   }
-  // The map: one dot per city at its rows' mean position, sized by its deliveries, named, and a canvas in its host.
-  expect(page.decks).toHaveLength(1);
-  const [dots, names] = page.decks[0]!.layers as Array<{props: Record<string, any>}>;
-  expect(dots!.props.data).toHaveLength(8);expect(total(dots!.props.data)).toBe(ROWS.length);
-  const amsterdam = dots!.props.data.find((v: {x: string}) => v.x === 'Amsterdam');
-  expect(amsterdam.lat).toBeCloseTo(52.37, 1);expect(amsterdam.lon).toBeCloseTo(4.9, 1);
-  expect(names!.props.getText(amsterdam)).toBe('Amsterdam');
-  expect(doc.querySelector('[data-af-id="chart-cities-plot"] canvas')).not.toBeNull();
-  // Each chart's table lists its values; a picking chart's rows are buttons; the scatter has none.
-  const cells = [...doc.querySelectorAll('[data-af-id="chart-weekly-table"] td')].map(td => td.textContent);
-  expect(cells).toEqual(weekly.data.values.map((v: {orders: number}) => fmt(v.orders)));
-  const buttons = [...doc.querySelectorAll('[data-af-id="chart-categories-table"] button')];
-  expect(buttons.map(b => [b.textContent, b.getAttribute('aria-pressed')])).toEqual(categories.map(([name]) => [name, 'false']));
-  expect(doc.querySelector('[data-af-id="chart-distance-table"]')).toBeNull();
-  expect(text(page, 'section-reading-text')).toMatch(/^\[Each extra kilometre adds about 3\.\d minutes/);
-  // Script-made nodes carry unique data-af-ids.
-  const ids = [...doc.querySelectorAll('[data-af-id]')].map(node => node.getAttribute('data-af-id'));
-  expect(new Set(ids).size).toBe(ids.length);
+  // The filter selects list what their picking chart shows, so the keyboard picks what a click does.
+  expect([...doc.querySelectorAll('select[data-filter="category"] option')].map(o => o.textContent)).toEqual(['Every category', ...categories.map(([name]) => name)]);
 });
 
-it('links its charts: a picked category or city reruns every query with it as a bound value, and picking again clears it', async () => {
+it('links its charts: a pick reruns only the queries that read it, as a bound value, and picking again clears it', async () => {
   const page = await load(fill(read('csv-dashboard.html')), sqlAnswer());
-  const doc = page.dom.window.document, meals = ROWS.filter(row => row.category === 'Meals');
-  const n = Object.keys(dataOf(page).queries).length;
-  (doc.querySelector('[data-af-id="chart-categories-table-row-Meals-pick"]') as HTMLButtonElement).click();
+  const doc = page.dom.window.document, meals = ROWS.filter(row => row.category === 'Meals'), data = dataOf(page);
+  const before = page.queries.length;
+  await choose(page, 'category', 'Meals');
   expect(doc.querySelector('#status')!.textContent).toBe('Computing…');
   await settle(page);
-  expect(picked(page, n)).toEqual(new Set(['Meals']));
-  expect(text(page, 'stat-orders-value')).toBe(fmt(meals.length));
-  expect(orders(drawn(page, 'weekly').data.values)).toBe(meals.length);
-  expect(orders(drawn(page, 'hours').data.values)).toBe(meals.length);
-  // A filtered heatmap keeps its grid: the same cells in the same order, the empty ones zero.
-  const cell = (v: {hour: number; weekday: string}) => v.hour + v.weekday;
-  expect(drawn(page, 'hours').data.values.map(cell))
-    .toEqual(page.specs.find(spec => spec.mark?.type === 'rect')!.data.values.map(cell));
+  // Only the queries that read $category ran again, Meals bound; the picking chart's own query did not.
+  const reading = Object.keys(data.queries).filter(name => data.queries[name]!.includes('$category'));
+  expect(page.queries.length - before).toBe(reading.length);
+  expect(page.variables.slice(before).every(v => Object.values(v).includes('Meals'))).toBe(true);
+  expect(reading).not.toContain('categories');
+  expect(text(page, 'orders')).toBe(fmt(meals.length));
+  expect(total(drawn(page, 'weekly').data.values)).toBe(meals.length);
+  // A filtered heatmap keeps its grid, the empty cells zero.
   expect(drawn(page, 'hours').data.values.some((v: {orders: number}) => v.orders === 0)).toBe(true);
-  expect(total(page.decks.at(-1)!.layers[0].props.data)).toBe(meals.length);
-  // The picking chart still shows every category, the picked one highlighted, its button pressed.
+  // The picking chart still shows every category, the picked one highlighted.
   expect(drawn(page, 'categories').data.values).toHaveLength(4);
   expect(drawn(page, 'categories').encoding.opacity.condition.test).toBe('datum["category"]==="Meals"');
-  expect(doc.querySelector('[data-af-id="chart-categories-table-row-Meals-pick"]')!.getAttribute('aria-pressed')).toBe('true');
-  expect(text(page, 'filter-category')).toBe('Category: Meals ✕');
-  expect(doc.querySelector('[data-af-id="filter-category"]')!.getAttribute('aria-label')).toBe('Clear Category: Meals');
-  // A dot on the map picks its city as well: both filters apply, and the breakdown follows the city only.
-  page.decks.at(-1)!.onClick({object: {x: 'Utrecht'}});
+  // A click on a city bar picks its city as well: both filters apply, and the category breakdown follows the city.
+  page.clicks.get('cities')!(null, {datum: {city: 'Utrecht', orders: 1}});
   await settle(page);
-  expect(picked(page, n)).toEqual(new Set(['Utrecht', 'Meals']));
-  expect(text(page, 'stat-orders-value')).toBe(fmt(meals.filter(row => row.city === 'Utrecht').length));
+  expect((doc.querySelector('select[data-filter="city"]') as HTMLSelectElement).value).toBe('Utrecht');
+  expect(text(page, 'orders')).toBe(fmt(meals.filter(row => row.city === 'Utrecht').length));
   const utrecht = countBy(ROWS.filter(row => row.city === 'Utrecht'), 'category');
   expect(drawn(page, 'categories').data.values.map((v: {orders: number}) => v.orders).sort()).toEqual([...utrecht.values()].sort());
-  // Its chip clears the city; a click on the picked bar clears the category.
-  (doc.querySelector('[data-af-id="filter-city"]') as HTMLButtonElement).click();
+  // Every-city in the select clears the city; a click on the picked bar clears the category.
+  await choose(page, 'city', '');await settle(page);
+  page.clicks.get('categories')!(null, {datum: {category: 'Meals', orders: meals.length}});
   await settle(page);
-  expect(picked(page, n)).toEqual(new Set(['Meals']));
-  page.clicks.at(-1)!(null, {datum: {category: 'Meals', orders: meals.length}});
-  await settle(page);
-  expect(picked(page, n)).toEqual(new Set());
-  expect(text(page, 'stat-orders-value')).toBe(fmt(ROWS.length));
-  expect(doc.querySelector('[data-af-id^="filter-c"]')).toBeNull();
-});
-
-it('names a map place only where its name fits: no name covers another or comes near a dot, and a dropped one keeps its dot, tooltip and row', async () => {
-  type Place = {x: string; y: number; lon: number; lat: number; offset: number[]};
-  const named = (page: Page, picked?: string) => {
-    const deck = page.decks.at(-1)!, [dots, names] = deck.layers as Array<{props: Record<string, any>}>;
-    const view = {width: deck.width, height: deck.height, ...deck.initialViewState} as View;
-    // jsdom has no canvas, so the page measures a 12px name as 0.6em a character.
-    const box = (v: Place) => { const [x, y] = project(view, [v.lon, v.lat]), [dx, dy] = names!.props.getPixelOffset(v);
-      const half = v.x.length * 3.6 + 2;
-      return [x! + dx - half, y! + dy - 8, x! + dx + half, y! + dy + 8]; };
-    const dot = (v: Place) => { const [x, y] = project(view, [v.lon, v.lat]), s = dots!.props.getRadius(v) + 3;
-      return [x! - s, y! - s, x! + s, y! + s]; };
-    const hit = (a: number[], b: number[]) => a[0]! < b[2]! && b[0]! < a[2]! && a[1]! < b[3]! && b[1]! < a[3]!;
-    const list = names!.props.data as Place[];
-    for (const v of list) {
-      const own = box(v);
-      expect(own[0]! >= 0 && own[1]! >= 0 && own[2]! <= view.width && own[3]! <= view.height, v.x).toBe(true);
-      for (const other of list) if (other !== v) expect(hit(own, box(other)), `${v.x} over ${other.x}`).toBe(false);
-      // A picked place's name may cover the other dots, dimmed then.
-      if (v.x !== picked) for (const other of dots!.props.data as Place[]) if (other.x !== v.x) expect(hit(own, dot(other)), `${v.x} by ${other.x}'s dot`).toBe(false);
-    }
-    return {deck, dots: dots!.props.data as Place[], names: list.map(v => v.x)};
-  };
-  // The sample's Randstad cities sit too close to name them all on a narrow map: the biggest keeps its name.
-  const page = await load(fill(read('csv-dashboard.html')), sqlAnswer());
-  const {deck, dots, names} = named(page), doc = page.dom.window.document;
-  expect(dots).toHaveLength(8);
-  expect(names.length).toBeGreaterThan(0);expect(names.length).toBeLessThan(8);
-  expect(names).toContain([...countBy(ROWS, 'city')].sort((a, b) => b[1] - a[1])[0]![0]);
-  const dropped = dots.filter(v => !names.includes(v.x));
-  for (const v of dropped) {
-    expect(deck.getTooltip({object: v})).toContain(v.x);
-    expect(doc.querySelector(`[data-af-id="chart-cities-table-row-${v.x}-pick"]`)?.textContent).toBe(v.x);
-  }
-  // A picked place is named first, even under a bigger dot.
-  for (const v of dropped) {
-    deck.onClick({object: {x: v.x}});
-    await settle(page);
-    expect(named(page, v.x).names).toContain(v.x);
-    page.decks.at(-1)!.onClick({object: {x: v.x}});
-    await settle(page);
-  }
-  // Two places at one spot: only the bigger is named, until the other is picked.
-  const counts = countBy(ROWS, 'city'), [big, small] = ['Amsterdam', 'Utrecht'].sort((a, b) => counts.get(b)! - counts.get(a)!);
-  const stacked = await load(fill(read('csv-dashboard.html')), sqlAnswer(ROWS.map(row =>
-    row.city === big || row.city === small ? {...row, lat: 52.37, lon: 4.9} : row)));
-  expect(named(stacked).names).toContain(big);expect(named(stacked).names).not.toContain(small);
-  stacked.decks.at(-1)!.onClick({object: {x: small}});
-  await settle(stacked);
-  expect(named(stacked, small).names).toContain(small);
+  expect(text(page, 'orders')).toBe(fmt(ROWS.length));
+  expect(drawn(page, 'categories').encoding.opacity).toBeUndefined();
+  expect(doc.querySelector('#status')!.textContent).toMatch(/^Computed/);
 });
 
 it('drops a superseded answer: the last pick wins even when an earlier pick answers later', async () => {
@@ -428,34 +363,32 @@ it('drops a superseded answer: the last pick wins even when an earlier pick answ
     if (Object.values(params).includes('Meals')) await mealsHeld;
     return answer(text, params);
   });
-  const doc = page.dom.window.document;
-  (doc.querySelector('[data-af-id="chart-categories-table-row-Meals-pick"]') as HTMLButtonElement).click();
-  (doc.querySelector('[data-af-id="chart-categories-table-row-Groceries-pick"]') as HTMLButtonElement).click();
-  await vi.waitFor(() => expect(text(page, 'stat-orders-value')).toBe(fmt(ROWS.filter(row => row.category === 'Groceries').length)), { timeout: WAIT_MS });
+  await choose(page, 'category', 'Meals');await choose(page, 'category', 'Groceries');
+  const groceries = fmt(ROWS.filter(row => row.category === 'Groceries').length);
+  await vi.waitFor(() => expect(text(page, 'orders')).toBe(groceries), { timeout: WAIT_MS });
   releaseMeals();
   await settle(page);
-  expect(text(page, 'stat-orders-value')).toBe(fmt(ROWS.filter(row => row.category === 'Groceries').length));
-  expect(text(page, 'filter-category')).toBe('Category: Groceries ✕');
+  expect(text(page, 'orders')).toBe(groceries);
+  expect(total(drawn(page, 'weekly').data.values)).toBe(ROWS.filter(row => row.category === 'Groceries').length);
 });
 
-it('draws a chart from its query\'s rows as SQL grouped them, split by a series column', async () => {
-  const html = read('csv-dashboard.html').replace(/charts: \[[\s\S]*?\n {2}\],/, `charts: [
-    {id:'load', title:'Load', mark:'bar', query:'load', x:'category', y:'orders', series:'reach'},
-  ],`).replace('  queries: {', "  queries: {\n    load: \"select category, case when distance_km > 3 then 'far' else 'near' end as reach,\" +\n" +
-    "      \" count(*) as orders from deliveries group by category, reach order by category, reach\",");
-  const page = await load(html, sqlAnswer());
-  expect(page.error).toBeUndefined();
-  const expected = [...new Set(ROWS.map(row => row.category))].sort().flatMap(category => ['far', 'near'].map(reach => ({category,
-    reach, orders: ROWS.filter(row => row.category === category && (row.distance_km > 3 ? 'far' : 'near') === reach).length})));
-  expect([...page.specs[0]!.data.values]).toEqual(expected);
-  expect(page.specs[0]!.encoding.color.title).toBe('reach');
+it('finishes when a chart\'s query answers no rows: the chart says so and every other number still fills', async () => {
+  const empty = fill(read('csv-dashboard.html')).replace("group by week order by week", "having count(*) > 100000 order by week");
+  const page = await load(empty, sqlAnswer());
+  expect(chartOf(page, 'weekly').hasAttribute('data-af-chart')).toBe(false);
+  expect(page.dom.window.document.querySelector('#status')!.textContent).toBe(`Computed ${Object.keys(dataOf(page).queries).length} queries from the linked dataset.`);
+  expect(text(page, 'orders')).toBe(fmt(ROWS.length));
+  // A filter that empties a chart still finishes.
+  await choose(page, 'category', 'Meals');await settle(page);
+  expect(page.dom.window.document.querySelector('#status')!.textContent).toMatch(/^Computed/);
 });
 
-it('shows a dataset read failure in the status line instead of figures', async () => {
+it('shows a dataset read failure in the status line and a dash for its numbers, never figures', async () => {
   const page = await load(read('csv-dashboard.html'), () => { throw Object.assign(Error('Dataset not found'), {code: 'not_found'}); });
   expect(page.error).toBeUndefined();
   expect(page.dom.window.document.querySelector('#status')!.textContent).toBe('Dataset not found');
-  expect(page.specs).toHaveLength(0);
+  expect(text(page, 'orders')).toBe('—');
+  expect(page.charted).toHaveLength(0);
 });
 
 it('passes its own unchanged steps once filled, and names starter text, an empty chart and an unlinked filter', async () => {
@@ -464,61 +397,46 @@ it('passes its own unchanged steps once filled, and names starter text, an empty
   const page = await load(filled, sqlAnswer());
   const result = await steps(page.dom, source);
   expect(result.failure).toBeNull();
-  expect(result.labels).toEqual(['page computed its 9 queries from the dataset', 'every chart draws marks and lists its values in a table',
+  expect(result.labels).toEqual(['page computed its 9 queries from the dataset', 'every chart draws marks and every text states a number',
     'picking a City filters the other charts; clearing restores them', 'no [placeholders] or stray text left']);
   const template = await load(read('csv-dashboard.html'), sqlAnswer());
   expect((await steps(template.dom, source)).failure).toContain('replace every [bracketed] part');
-  const broken = await load(filled.replace("x:'week',\n      y:'orders'", "x:'week',\n      y:'done'"), sqlAnswer());
-  expect((await steps(broken.dom, source)).failure).toMatch(/charts with no data: weekly \(\d+ marks, 0 table rows\)/);
+  const empty = await load(filled.replace("group by week order by week", "having count(*) > 100000 order by week"), sqlAnswer());
+  expect((await steps(empty.dom, source)).failure).toMatch(/charts or texts with no data: weekly/);
   // Queries that ignore $city: picking a city changes nothing else, and the step says which parameter to read.
   const unlinked = await load(filled.replaceAll(/\(\$city is null or (d\.)?city = \$city\)/g, '($city is null or 1)'), sqlAnswer());
   expect((await steps(unlinked.dom, source)).failure).toBe('picking Amsterdam changed no other chart: do the other queries read $city?');
 });
 
-it('reads a linked dataset into deck chart slides before drawing, and its steps check it', async () => {
-  const withData = (html: string) => html.replace("window.DATA = {dataset: ''};", "window.DATA = {dataset: 'deliveries'};")
-    .replace("mark:'line', format:'.0f', yTitle:'Customers (cumulative)',\n    data:[{x:'Q1', y:2}, {x:'Q2', y:5}, {x:'Q3', y:9}, {x:'Q4', y:14}]}",
-      "mark:'line', format:'.0f', yTitle:'Customers (cumulative)', x:'hour', y:'minutes'}");
-  const html = withData(read('deck.html'));
-  expect(html).toContain("x:'hour', y:'minutes'}");
-  const page = await load(html, sqlAnswer());
-  expect(page.error).toBeUndefined();
-  // One statement: the column names quoted into its text (names cannot be bound), no value in it.
-  expect(page.queries).toEqual(['select "hour" as x, sum("minutes") as y0 from "deliveries" group by "hour" order by min("hour")']);
-  expect(page.variables).toEqual([{}]);
+it('draws a deck chart from its own values, or from a linked dataset through its sql', async () => {
+  // Without a dataset the deck sends no query: each chart draws the values in its JSON.
+  const plain = await load(read('deck.html'), sqlAnswer());
+  expect(plain.error).toBeUndefined();
+  expect(plain.queries).toEqual([]);
+  expect(plain.charted.map(c => c.rows.length)).toEqual([3, 4]);
+  // A chart that names a linked dataset's columns reads them with its sql, one aggregate statement.
+  const withData = read('deck.html').replace('<af-chart label="Customers by quarter, cumulative" height="230">',
+    '<af-chart label="Minutes by hour" height="230" sql="select hour as x, sum(minutes) as y from deliveries group by hour order by hour">');
+  const page = await load(withData, sqlAnswer());
+  expect(page.queries).toEqual(['select hour as x, sum(minutes) as y from deliveries group by hour order by hour']);
   const byHour = [...new Set(ROWS.map(row => row.hour))].sort((a, b) => a - b)
-    .map(hour => [String(hour), ROWS.filter(row => row.hour === hour).reduce((sum, row) => sum + row.minutes, 0)]);
-  const traction = page.specs.find(spec => spec.data.values[0]?.x === byHour[0]![0])!;
-  expect(traction.data.values.map((v: {x: string; y: number}) => [v.x, v.y])).toEqual(byHour);
-  // The ask's milestone starts from the dataset's last value, so the two slides agree.
-  const ask = page.dom.window.document.querySelector('[data-af-id="slide-ask-stat-1-value"]')!.textContent;
-  expect(ask).toBe(`${byHour.at(-1)![1]} → [100 customers]`);
-  const source = read('deck-steps.mjs').replace('PLACEHOLDERS_OK=false', 'PLACEHOLDERS_OK=true');
-  const passed = await steps(page.dom, source);
-  expect(passed.labels).toContain('1 chart slides read the linked dataset');
-  const failed = await load(html, () => { throw Object.assign(Error('no field week'), {code: 'validation_failed'}); });
-  expect(failed.dom.window.document.querySelector('[data-af-id="slide-traction-error"]')!.textContent).toBe('Traction: no field week');
-  expect((await steps(failed.dom, source)).failure).toContain('no dataset rows on Traction: no field week');
-  // Without a dataset the deck sends no query.
-  expect((await load(read('deck.html'), sqlAnswer())).queries).toEqual([]);
+    .map(hour => ({x: hour, y: ROWS.filter(row => row.hour === hour).reduce((sum, row) => sum + row.minutes, 0)}));
+  expect([...page.charted.at(-1)!.rows]).toEqual(byHour);
 });
 
 it('hands Vega-Lite specs that the pinned libraries compile and render with marks, in every data starter', async () => {
   const [dashboard, deck] = [await load(read('csv-dashboard.html'), sqlAnswer()), await load(read('deck.html'), sqlAnswer())];
-  expect(dashboard.charted).toHaveLength(6);
+  const charted = [...dashboard.charted, ...deck.charted];
+  expect(charted).toHaveLength(9);
   const engines = {compile, parse: vega.parse, View: vega.View, expressionInterpreter} as never;
-  const views = [...dashboard.charted.map(({spec, rows}) => {
-    const plan = planChart(engines, {spec, engine: 'vega-lite'}, rows as never, {width: 640, height: 320}, 'light');
-    return createChartView(engines, plan.vegaSpec, rows as never, {renderer: 'none', width: 640, height: 320,
+  for (const {spec, rows} of charted) {
+    const {data: _own, ...rest} = spec as {data?: unknown};
+    const plan = planChart(engines, {spec: rest, engine: 'vega-lite'}, rows as never, {width: 640, height: 320}, 'light');
+    const view = createChartView(engines, plan.vegaSpec, rows as never, {renderer: 'none', width: 640, height: 320,
       facetLayout: plan.facetLayout});
-  }), ...deck.specs.map(spec => new vega.View(vega.parse(compile(spec as never).spec, undefined, {ast: true}),
-    {renderer: 'none', expr: expressionInterpreter as never}))];
-  expect(views.length).toBeGreaterThanOrEqual(8);
-  for (const [i, view] of views.entries()) {
-    const spec = i < dashboard.charted.length ? dashboard.charted[i]!.spec : deck.specs[i - dashboard.charted.length]!;
     const svg = await view.toSVG();
     view.finalize();
-    expect(svg, JSON.stringify(spec.mark ?? spec.spec?.mark)).toMatch(/class="mark-(?:rect|line|symbol)[^"]*"[^>]*>\s*<path/);
+    expect(svg, JSON.stringify(spec.mark ?? spec.spec?.mark ?? spec.layer)).toMatch(/class="mark-(?:rect|line|symbol|text)[^"]*"[^>]*>\s*<path/);
   }
 });
 

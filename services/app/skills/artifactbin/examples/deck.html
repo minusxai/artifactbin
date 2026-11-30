@@ -1,200 +1,155 @@
 <!doctype html>
-<!-- Example: an eight-slide pitch deck. Usage: and Gotchas: are above SLIDES; keep this line. -->
+<!--
+Example: an eight-slide pitch deck, every slide plain HTML in the hosted <af-slide-deck>.
+Usage: cp examples/deck.html index.html && cp examples/deck-steps.mjs steps.mjs; edit <title>
+  and each <af-slide>'s text (replace every [bracketed] part), then node scripts/publish.mjs
+  index.html --create && node scripts/check.mjs index.html --steps steps.mjs (later publishes
+  drop --create). Restyle in <style>; the rail, keys, present and print are af-slide-deck's.
+Gotchas: the usual pitch order is problem, solution, how it works, market, traction, business
+  model, competition, ask; N topics means N slides, one idea each, titles of two lines at most.
+  Every slide is <af-slide data-af-slide> (check and export number them) and carries the
+  "Illustrative figures" badge until its numbers are real (then drop it: class="real"). A
+  chart is an <af-chart> whose JSON holds its few values; from a dataset, link it (<link
+  rel="af-dataset" data-af-name="sales" href="./sales.csv">) and give the chart sql="select
+  quarter as x, sum(customers) as y from sales group by quarter order by quarter" instead.
+  The platform serves each slide as an image (/a/ID/export?format=png&slide=N; check prints
+  the links).
+Built with: one HTML page of slides in af-slide-deck; af-chart for the market and traction charts.
+-->
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="artifactbin:design-system" content="redline">
 <title>[Company] pitch deck</title>
-<script type="module" id="slides-data">
-// Usage: cp examples/deck.html index.html && cp examples/deck-steps.mjs steps.mjs; edit <title>
-//   (the deck's name for the tab and link previews), DATA and SLIDES, and restyle in <style> when
-//   asked. Publish with node scripts/publish.mjs index.html --create (drop --create on update).
-//   Check with node scripts/check.mjs index.html --steps steps.mjs. For a CSV chart, link the CSV
-//   with rel="af-dataset", set DATA.dataset to its data-af-name, and add x and y columns.
-// Gotchas: the sample is the usual pitch order (8 slides: problem, solution, how it works, market,
-//   traction, business model, competition, ask); N topics means N slides. Types: cover is the
-//   problem slide {label "Problem · Company", title ≤40 characters (default: the <title>), text one
-//   line, stats≤3}, bullets {items≤3}, chart {mark bar|line, data [{x,y,series?}] or dataset
-//   columns x, y (summed per x by sql, in the order column's order, default x; y:['now','goal']
-//   and names {now:'Today'} compare series), format ".1f", unit "$#B"}, flow
-//   {steps≤4}, matrix {x,y axis names, points [{label,x,y}] in 0..1}, ask {title,contact,unit, from
-//   (traction chart id), milestone (target only; shown as "last traction value → target"), items≤3
-//   [{label,amount} or {label,pct}]} (a funding ask: sum, shares; any other ask is bullets).
-//   Titles ≤2 lines. Unique ids key data-af-id. Every slide shows "Illustrative figures"; real:true
-//   removes it. The platform already serves each slide as an image
-//   (/a/ID/export?format=png&slide=N; check prints the links), so slides need no export code.
-window.DATA = {dataset: ''}; // a linked dataset's data-af-name, or '' when charts carry their data
-window.SLIDES = [
-  {id:'problem', type:'cover', label:'Problem · [Company]', title:'[Problem: a cost, ≤40 chars]',
-    text:'[Who pays it, in one line.]',
-    stats:[{value:'[41%]', label:'[of something lost]'}, {value:'[$2.6B]', label:'[yearly cost]'}]},
-  {id:'solution', type:'bullets', label:'Solution', title:'[What the product does, in one line]',
-    items:['[What it replaces]', '[What changes for the buyer]', '[Why now]']},
-  {id:'how', type:'flow', label:'How it works', title:'[How it works, in one line]',
-    steps:['[Input]', '[Product]', '[Outcome]']},
-  {id:'market', type:'chart', label:'Market', title:'[Market size in one sentence]',
-    mark:'bar', format:'.1f', unit:'$#B', yTitle:'US$ billions',
-    data:[{x:'Total', y:4.2}, {x:'Serviceable', y:1.1}, {x:'Obtainable', y:0.12}]},
-  {id:'traction', type:'chart', label:'Traction', title:'[The strongest proof that it works]',
-    mark:'line', format:'.0f', yTitle:'Customers (cumulative)',
-    data:[{x:'Q1', y:2}, {x:'Q2', y:5}, {x:'Q3', y:9}, {x:'Q4', y:14}]},
-  {id:'model', type:'bullets', label:'Business model', title:'[How it makes money]',
-    items:['[Price per unit, seat or month]', '[Who signs and why]', '[Cost to serve one]']},
-  {id:'competition', type:'matrix', label:'Competition', title:'[Why we win]',
-    x:'[Coverage]', y:'[Speed]', points:[{label:'[Us]', x:0.8, y:0.85},
-      {label:'[Incumbent]', x:0.3, y:0.3}, {label:'[Alternative]', x:0.7, y:0.25}]},
-  {id:'ask', type:'ask', label:'The ask', title:'[The milestone this round reaches]', unit:'$#M',
-    contact:'[name@company.com]', items:[{label:'[Product]',amount:1.5},{label:'[Sales]',amount:1}],
-    from:'traction', milestone:'[100 customers]'},
-];
-</script>
 <style>
-*{box-sizing:border-box}html{scroll-snap-type:y mandatory}
-body{margin:0;background:var(--background);color:var(--foreground)}
-[data-af-slide]{height:100vh;min-height:560px;scroll-snap-align:start;display:flex;
-  flex-direction:column;gap:18px;padding:44px 64px 84px;overflow:hidden}
-[data-af-slide] h1,[data-af-slide] h2,[data-af-slide] p{margin:0}[data-af-slide] h2{max-width:22ch}
-.red{background:var(--primary);color:var(--primary-foreground)}
-.soft{color:var(--deck-soft,var(--muted-foreground))}
+/* The deck's own layout (its rail's column, then the slides) until its script registers it, so
+   nothing moves when it does; print and present stay the deck's. */
+af-slide-deck:not(:defined){display:grid;grid-template-columns:190px minmax(0,1fr)}
+af-slide-deck:not(:defined)>af-slide{grid-column:2;display:flex;flex-direction:column;
+  min-height:100svh}
+/* Under af-slide-deck, so these win over the deck's own stylesheet, which loads after. */
+af-slide-deck>af-slide{justify-content:center;gap:clamp(14px,2.4vh,24px);
+  padding:clamp(28px,7vh,72px) clamp(20px,6vw,88px) 88px;background:var(--background)}
+af-slide-deck>af-slide>*{margin:0}af-slide-deck>af-slide>h2{max-width:18ch}
+/* Three surfaces give the deck its rhythm: the red cover, paper slides and the ink ask. */
+af-slide-deck>af-slide.red{background:var(--primary);color:var(--primary-foreground)}
+af-slide-deck>af-slide.ink{background:var(--deck-ink-bg,var(--secondary));
+  color:var(--deck-ink-fg,var(--secondary-foreground))}
 :root[data-af-design-system="nocturne"]:not([data-af-dark="true"]){
-  /* The light secondary is close to the page ground, and muted text is too faint. */
-  --deck-soft:var(--foreground);--deck-ask-bg:var(--foreground);--deck-ask-fg:var(--background)}
-.ink{background:var(--deck-ask-bg,var(--secondary));
-  color:var(--deck-ask-fg,var(--secondary-foreground))}
-.red .soft,.ink .soft{color:inherit}
-.cover{justify-content:center}.cover h1{max-width:13ch}.stats{display:flex;gap:56px}
-.items{list-style:none;margin:0;padding:0;display:grid;gap:16px;max-width:52ch}
-.items li{border-top:2px solid currentColor;padding-top:10px}.chart{width:100%;height:280px}
-.figure{height:300px;max-height:300px;min-width:0;flex:none}.figure svg{width:100%;height:100%}
-.illustrative{align-self:flex-start;border:1px solid currentColor;padding:2px 8px}
-nav[data-af-deck-chrome]{position:fixed;right:24px;bottom:18px;display:flex;align-items:center;
-  gap:10px;padding:6px 10px;background:var(--card);color:var(--card-foreground);
-  border:1px solid var(--border);z-index:2}
-nav button{font:inherit;color:inherit;background:none;border:1px solid currentColor;
-  padding:4px 10px;cursor:pointer}nav button:disabled{opacity:.4;cursor:default}nav .dot{width:12px;
-  height:12px;padding:0;border-radius:50%}nav .dot[aria-current=true]{background:var(--primary)}
-button:focus-visible{outline:3px solid var(--ring);outline-offset:2px}
-@media(max-width:720px){[data-af-slide]{padding:28px 20px 84px;height:auto;min-height:100vh}}
-</style></head><body><main id="deck"></main>
-<nav data-af-deck-chrome aria-label="Slides">
-<button id="prev" type="button" aria-label="Previous slide">←</button><span id="dots"></span>
-<button id="next" type="button" aria-label="Next slide">→</button>
-<span id="count" class="t-mono" aria-live="polite">01 / 01</span></nav>
+  /* Nocturne's light secondary is close to its ground, and muted text is too faint. */
+  --deck-soft:var(--foreground);--deck-ink-bg:var(--foreground);--deck-ink-fg:var(--background)}
+.soft{color:var(--deck-soft,var(--muted-foreground))}:is(.red,.ink) .soft{color:inherit;opacity:.8}
+.red h1{max-width:15ch}.lede{max-width:36ch}
+.stats{display:flex;flex-wrap:wrap;gap:clamp(24px,5vw,64px)}.stats dd{margin:6px 0 0}
+.items{list-style:none;padding:0;display:grid;gap:14px;max-width:46ch;counter-reset:item}
+.items li{border-top:2px solid currentColor;padding-top:10px;counter-increment:item;
+  display:grid;grid-template-columns:3ch 1fr;gap:12px}
+.items li::before{content:counter(item,decimal-leading-zero);font-family:var(--font-mono)}
+/* How it works: steps that wrap on a phone; the middle step is the product, in red. */
+.flow{list-style:none;padding:0;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;
+  gap:clamp(12px,3vw,40px);max-width:960px}
+.flow li{border:2px solid currentColor;padding:clamp(14px,2vw,24px);min-height:96px;
+  display:flex;align-items:center;justify-content:center;text-align:center;position:relative}
+.flow li+li::before{content:'→';position:absolute;right:calc(100% + clamp(0px,.4vw,8px));
+  font-family:var(--font-mono)}
+.flow .here{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+/* Competition: each company at --x (right: more) and --y (up: more), both 0..1. */
+.matrix{position:relative;height:min(46vh,320px);max-width:900px;
+  border-left:2px solid;border-bottom:2px solid;margin:8px 0 28px 0}
+.matrix .axis{position:absolute;font-family:var(--font-mono);font-size:13px}
+.matrix .axis-x{right:0;bottom:-26px}.matrix .axis-y{left:10px;top:0}
+.matrix li{--x:0;--y:0;position:absolute;left:calc(var(--x)*100%);bottom:calc(var(--y)*100%);
+  display:flex;align-items:center;gap:8px;transform:translate(-7px,7px);white-space:nowrap}
+.matrix li::before{content:'';width:14px;height:14px;border-radius:50%;background:currentColor}
+.matrix li.us::before{background:var(--primary)}.matrix ul{list-style:none;margin:0;padding:0}
+af-chart{display:block;width:100%;max-width:960px;min-height:230px}
+.badge{align-self:flex-start;border:1px solid currentColor;padding:2px 8px}
+@media(max-width:720px){af-slide-deck:not(:defined){grid-template-columns:minmax(0,1fr)}
+  af-slide-deck:not(:defined)>af-slide{grid-column:1}.flow{grid-auto-flow:row}
+  .flow li+li::before{content:'↓';right:auto;left:50%;top:-22px}.matrix{height:260px}}
+</style></head><body>
+<af-slide-deck label="[Company] pitch deck">
+
+<af-slide data-af-slide id="problem" class="red" title="Problem">
+<p class="t-label">Problem · [Company]</p>
+<h1 class="t-display-l">[A cost the buyer pays today]</h1>
+<p class="t-body-l lede">[Who pays it, in one line.]</p>
+<dl class="stats">
+<div><dt class="t-numeral">[41%]</dt><dd class="t-body-s">[of something lost]</dd></div>
+<div><dt class="t-numeral">[$2.6B]</dt><dd class="t-body-s">[lost every year]</dd></div></dl>
+<p class="t-label badge">Illustrative figures</p></af-slide>
+
+<af-slide data-af-slide id="solution" title="Solution">
+<p class="t-label soft">02 · Solution</p>
+<h2 class="t-display-l">[What the product does, in one line]</h2>
+<ol class="items t-body-l"><li>[What it replaces]</li><li>[What changes for the buyer]</li>
+<li>[Why now]</li></ol>
+<p class="t-label badge">Illustrative figures</p></af-slide>
+
+<af-slide data-af-slide id="how" title="How it works">
+<p class="t-label soft">03 · How it works</p>
+<h2 class="t-display-l">[How it works, in one line]</h2>
+<ol class="flow t-title"><li>[Input]</li><li class="here">[Product]</li><li>[Outcome]</li></ol>
+<p class="t-label badge">Illustrative figures</p></af-slide>
+
+<af-slide data-af-slide id="market" title="Market">
+<p class="t-label soft">04 · Market</p>
+<h2 class="t-display-l">[Market size in one sentence]</h2>
+<af-chart label="Market size, US$ billions" height="230"><script type="application/json">
+{"layer":[{"mark":{"type":"bar","cornerRadiusEnd":2}},
+  {"mark":{"type":"text","dy":-10,"fontSize":15},"encoding":{"text":{"field":"label"}}}],
+ "encoding":{"x":{"field":"x","type":"ordinal","sort":null,"title":null,"axis":{"labelAngle":0}},
+  "y":{"field":"y","type":"quantitative","title":"US$ billions"},
+  "tooltip":[{"field":"x","title":"Market"},{"field":"label","title":"Size"}]},
+ "data":{"values":[{"x":"Total","y":4.2,"label":"$4.2B"},
+  {"x":"Serviceable","y":1.1,"label":"$1.1B"},{"x":"Obtainable","y":0.12,"label":"$0.12B"}]}}
+</script></af-chart>
+<p class="t-label badge">Illustrative figures</p></af-slide>
+
+<af-slide data-af-slide id="traction" title="Traction">
+<p class="t-label soft">05 · Traction</p>
+<h2 class="t-display-l">[The strongest proof that it works]</h2>
+<af-chart label="Customers by quarter, cumulative" height="230"><script type="application/json">
+{"layer":[{"mark":{"type":"line","point":true,"strokeWidth":3}},
+  {"mark":{"type":"text","dy":-14,"fontSize":15},"encoding":{"text":{"field":"y"}}}],
+ "encoding":{"x":{"field":"x","type":"ordinal","sort":null,"title":null,"axis":{"labelAngle":0}},
+  "y":{"field":"y","type":"quantitative","title":"Customers (cumulative)"},
+  "tooltip":[{"field":"x","title":"Quarter"},
+   {"field":"y","type":"quantitative","title":"Customers"}]},
+ "data":{"values":[{"x":"Q1","y":2},{"x":"Q2","y":5},{"x":"Q3","y":9},{"x":"Q4","y":14}]}}
+</script></af-chart>
+<p class="t-label badge">Illustrative figures</p></af-slide>
+
+<af-slide data-af-slide id="model" title="Business model">
+<p class="t-label soft">06 · Business model</p>
+<h2 class="t-display-l">[How it makes money]</h2>
+<ol class="items t-body-l"><li>[Price per unit, seat or month]</li><li>[Who signs and why]</li>
+<li>[Cost to serve one]</li></ol>
+<p class="t-label badge">Illustrative figures</p></af-slide>
+
+<af-slide data-af-slide id="competition" title="Competition">
+<p class="t-label soft">07 · Competition</p>
+<h2 class="t-display-l">[Why we win]</h2>
+<div class="matrix" role="img" aria-label="[Coverage] against [Speed]; positions are illustrative">
+<span class="axis axis-x">[Coverage] →</span><span class="axis axis-y">↑ [Speed]</span>
+<ul class="t-body"><li class="us" style="--x:.8;--y:.85">[Us]</li>
+<li style="--x:.3;--y:.3">[Incumbent]</li><li style="--x:.65;--y:.25">[Alternative]</li></ul></div>
+<p class="t-label badge">Illustrative figures</p></af-slide>
+
+<af-slide data-af-slide id="ask" class="ink" title="The ask">
+<p class="t-label soft">08 · The ask</p>
+<h2 class="t-display-l">[The milestone this round reaches]</h2>
+<dl class="stats">
+<div><dt class="t-numeral">[$2.5M]</dt><dd class="t-body-s">Raising</dd></div>
+<div><dt class="t-numeral">[14 → 100]</dt>
+<dd class="t-body-s">[Customers today → at the milestone]</dd></div></dl>
+<ol class="items t-body-l"><li>[Product: $1.5M · 60%]</li><li>[Sales: $1M · 40%]</li></ol>
+<p class="t-body-l">[name@company.com]</p>
+<p class="t-label badge">Illustrative figures</p></af-slide>
+
+</af-slide-deck>
 <script type="module">
-import * as vega from '@afbin/vega';import {compile} from '@afbin/vega-lite';
-import {sql} from '@afbin/apollo';
-const SLIDES=window.SLIDES,deck=document.querySelector('#deck'),pad=n=>String(n).padStart(2,'0');
-// Chart slides naming dataset columns ask sql for y summed per x, in the order column's order.
-// Column names cannot be bound values: the SQL text quotes them and the tag runs it as written.
-const DATASET=window.DATA?.dataset,sqlName=n=>'"'+String(n).replaceAll('"','""')+'"';
-const run=text=>sql(Object.assign([text],{raw:[text]}));
-for(const s of DATASET?SLIDES.filter(s=>s.type==='chart'&&s.y&&!s.data):[])try{ // y: 1+ columns
-  const ys=[s.y].flat(),rows=await run(`select ${sqlName(s.x)}`+
-    ` as x, ${ys.map((y,i)=>`sum(${sqlName(y)}) as y${i}`).join(', ')} from ${sqlName(DATASET)}`+
-    ` group by ${sqlName(s.x)} order by min(${sqlName(s.order??s.x)})`);
-  s.data=rows.flatMap(row=>ys.map((c,i)=>({x:String(row.x),y:row['y'+i],...ys[1]?
-    {series:s.names?.[c]??c}:{}}))).filter(d=>Number.isFinite(d.y));}
-  catch(e){s.data=[];s.error=s.label+': '+e.message;}
-const make=(node,attrs,text)=>{for(const [k,v] of Object.entries(attrs))node.setAttribute(k,v);
-  if(text!==undefined)node.textContent=text;return node;};
-const el=(tag,id,attrs={},text)=>make(document.createElement(tag),{...attrs,'data-af-id':id},text);
-const svgEl=(t,a,x)=>make(document.createElementNS('http://www.w3.org/2000/svg',t),a,x);
-const list=(id,items)=>{const ul=el('ul',id,{class:'items t-body'});
-  items.slice(0,3).forEach((item,n)=>ul.append(el('li',`${id}-${n}`,{},item)));return ul;};
-function flow(s){const steps=s.steps.slice(0,4),w=900/steps.length;
-  const svg=svgEl('svg',{viewBox:'0 0 900 220',role:'img','aria-label':steps.join(' to ')});
-  steps.forEach((step,n)=>{
-    const x=n*w+10,mid=n===Math.floor(steps.length/2);
-    const ink=mid?'var(--primary-foreground)':'currentColor';
-    svg.append(svgEl('rect',{x,y:60,width:w-70,height:100,fill:mid?'var(--primary)':'none',
-      stroke:'currentColor','stroke-width':2}));
-    const lines=[],max=Math.floor((w-82)/11);for(const word of step.split(' '))lines.length&&
-      (lines.at(-1)+' '+word).length<=max?lines.push(lines.pop()+' '+word):lines.push(word);
-    const text=svgEl('text',{y:116-(lines.length-1)*11,'text-anchor':'middle','font-size':18,
-      fill:ink,'font-family':'var(--font-mono)'});svg.append(text);
-    lines.forEach((line,k)=>text.append(svgEl('tspan',{x:x+(w-70)/2,dy:k?22:0},line)));
-    if(n<steps.length-1)svg.append(svgEl('path',{d:`M${x+w-56} 110h40m-10-8 10 8-10 8`,fill:'none',
-      stroke:'currentColor','stroke-width':2}));});return svg;}
-function matrix(s){const ink={fill:'currentColor'},svg=svgEl('svg',{viewBox:'0 0 900 300',
-  role:'img','aria-label':`${s.x} by ${s.y}`});
-  svg.append(svgEl('path',{d:'M450 10v260M200 140h500',stroke:'currentColor','stroke-width':2}),
-    svgEl('text',{x:700,y:165,'text-anchor':'end','font-size':15,...ink},`${s.x} →`),
-    svgEl('text',{x:460,y:26,'font-size':15,...ink},`↑ ${s.y}`),svgEl('text',{x:890,y:296,
-      'text-anchor':'end','font-size':13,...ink},'Positions are illustrative'));
-  s.points.forEach((p,n)=>{const cx=200+p.x*500,cy=270-p.y*260;svg.append(svgEl('circle',{cx,cy,
-    r:9,fill:n===0?'var(--primary)':'currentColor'}),svgEl('text',{x:cx+14,y:cy+5,'font-size':16,
-    ...ink},p.label));});return svg;}
-const surface={cover:'red cover',ask:'ink'},charts=[],badge='Illustrative figures';
-SLIDES.forEach((s,n)=>{
-  const id='slide-'+s.id,section=el('section',id,{'data-af-slide':'',class:surface[s.type]??'',
-    'aria-label':`Slide ${n+1}: ${s.label}`});
-  section.append(el('p',id+'-label',{class:'t-label soft'},n?`${pad(n+1)} · ${s.label}`:s.label));
-  section.append(el(n?'h2':'h1',id+'-title',{class:n?'t-display-m':'t-display-l'},
-    s.title??document.title));
-  if(s.type==='ask'){const parts=s.items??[],v=p=>p.amount??p.pct??0,fmt=x=>s.unit.replace('#',
-      +x.toFixed(2)),total=parts.reduce((t,p)=>t+v(p),0),raw=parts.map(p=>v(p)/total*100);
-    const c=SLIDES.find(x=>x.id===s.from),y=c?.data.at(-1)?.y,from=y==null?'':(c.unit??'#')
-      .replace('#',y.toFixed(+(c.format?.match(/\.(\d)/)?.[1]??0)))+' → ';
-    const pct=raw.map(Math.floor);raw.map((r,i)=>[r-pct[i],i]).sort((a,b)=>b[0]-a[0])
-      .slice(0,100-pct.reduce((a,b)=>a+b,0)).forEach(([,i])=>pct[i]++);
-    s.stats=[...parts[0]?.amount!=null?[{value:fmt(total),label:'Raising'}]:[],...s.milestone?
-      [{value:from+s.milestone,label:'Milestone'}]:[]];s.text=s.contact;
-    s.items=parts.map((p,i)=>`${p.label}: ${p.amount!=null?fmt(p.amount)+' · ':''}${pct[i]}%`);}
-  if(s.text)section.append(el('p',id+'-text',{class:'t-body-l'},s.text));
-  if(s.stats){const row=section.appendChild(el('div',id+'-stats',{class:'stats'}));
-    s.stats.slice(0,3).forEach((stat,k)=>row.appendChild(el('div',`${id}-stat-${k}`)).append(
-      el('p',`${id}-stat-${k}-value`,{class:'t-numeral'},stat.value),
-      el('p',`${id}-stat-${k}-label`,{class:'t-body-s soft'},stat.label)));}
-  if(s.items)section.append(list(id+'-items',s.items));
-  if(s.type==='flow'||s.type==='matrix')section.appendChild(el('div',id+'-figure',
-    {class:'figure'})).append(s.type==='flow'?flow(s):matrix(s));
-  if(s.type==='chart')charts.push({s,host:section.appendChild(el('div',id+'-chart',{class:'chart',
-    role:'img','aria-label':s.title}))});
-  if(s.error)section.append(el('p',id+'-error',{class:'t-body',role:'status'},s.error));
-  if(!s.real)section.append(el('p',id+'-badge',{class:'t-label illustrative'},badge));
-  deck.append(section);
-  document.querySelector('#dots').append(el('button','dot-'+s.id,{class:'dot',type:'button',
-    'data-dot':n,'aria-label':`Slide ${n+1}`}));
-});
-const slides=[...deck.children],dots=[...document.querySelectorAll('.dot')];
-let index=0,prev=document.querySelector('#prev'),next=document.querySelector('#next');
-function show(i){index=Math.max(0,Math.min(slides.length-1,i));
-  document.querySelector('#count').textContent=`${pad(index+1)} / ${pad(slides.length)}`;
-  dots.forEach((dot,n)=>dot.setAttribute('aria-current',String(n===index)));
-  prev.disabled=index===0;next.disabled=index===slides.length-1;}
-function go(i){show(i);slides[index].scrollIntoView({behavior:'auto',block:'start'});} // not smooth
-prev.onclick=()=>go(index-1);next.onclick=()=>go(index+1);dots.forEach(dot=>dot.onclick=()=>
-  go(Number(dot.dataset.dot)));
-document.addEventListener('keydown',event=>{
-  const to={ArrowRight:index+1,PageDown:index+1,ArrowLeft:index-1,PageUp:index-1,Home:0,
-    End:slides.length-1}[event.key];
-  if(to!==undefined&&!event.target.closest?.('input,select')){event.preventDefault();go(to);}});
-const sync=()=>{const i=slides.findIndex(slide=>{const box=slide.getBoundingClientRect();
-  return box.top<=innerHeight/2&&box.bottom>innerHeight/2;});if(i>=0)show(i);};show(0);
-const seen=new IntersectionObserver(sync,{threshold:.6});slides.forEach(slide=>seen.observe(slide));
-const token=v=>getComputedStyle(document.documentElement).getPropertyValue(v).trim();let views=[];
-async function drawCharts(){views.forEach(view=>view.finalize());
-  const ink=token('--foreground'),font=token('--font-body');
-  const series=['--chart-1','--chart-2'].map(token);
-  views=await Promise.all(charts.map(async({s,host})=>{
-    const dp=+(s.format?.match(/\.(\d)/)?.[1]??0),line=s.mark==='line',end=s.data.length-1,num=y=>
-      Math.abs(y)<1&&y?String(+y.toPrecision(2)):y.toFixed(dp),values=s.data.map((d,i)=>({...d,
-        label:!line||!i||i===end||d.series?(s.unit??'#').replace('#',num(d.y)):''}));
-    const multi=values.some(d=>d.series),hue=multi?{}:{color:series[0]};
-    const spec=compile({width:'container',
-      height:240,autosize:{type:'fit',contains:'padding'},background:'transparent',data:{values},
-      layer:[{mark:line?{type:'line',point:true,strokeWidth:3,...hue}:{type:'bar',cornerRadiusEnd:2,
-        ...hue}},{mark:{type:'text',dy:-10,color:ink,fontSize:14},encoding:{text:{field:'label'}}}],
-      encoding:{...multi?{color:{field:'series',type:'nominal',sort:null,scale:{range:series},
-        legend:{orient:'top',title:null}},...line?{}:{xOffset:{field:'series',sort:null}}}:{},
-        x:{field:'x',type:'ordinal',sort:null,title:null,axis:{labelAngle:0}},
-        y:{field:'y',type:'quantitative',title:s.yTitle??null,axis:{format:s.format}},
-        tooltip:[{field:'x',type:'nominal',title:s.label},{field:'y',type:'quantitative',
-          title:s.yTitle,format:s.format}]},
-      config:{view:{stroke:null},axis:{labelColor:ink,titleColor:ink,domainColor:ink,tickColor:ink,
-        gridColor:token('--border'),labelFont:font,titleFont:font,titleLimit:210}}}).spec;
-    const view=new vega.View(vega.parse(spec,undefined,{ast:true}),{container:host,renderer:'svg',
-      expr:vega.expressionInterpreter});await view.runAsync();return view;}));}
-await drawCharts();const theme=new MutationObserver(drawCharts);
-theme.observe(document.documentElement,{attributes:true,attributeFilter:['data-af-dark']});
-addEventListener('pagehide',()=>{theme.disconnect();seen.disconnect();views.map(v=>v.finalize());});
-</script></body></html>
+// The deck pages itself (rail, arrows, Home/End, present, print); each chart draws its own JSON.
+import '@afbin/slide-deck';
+import '@afbin/chart';
+</script>
+</body></html>

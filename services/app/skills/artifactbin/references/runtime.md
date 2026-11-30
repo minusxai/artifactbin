@@ -116,5 +116,5 @@ An authorized reader can download `/a/ID/download` as one offline HTML file. For
 
 Use a real admitted image ID. Download packs readable PNG, JPEG, GIF, WebP and AVIF references in `img/src`, `source/src` and `video/poster` into data URLs. Both the page version's original admission and the downloading reader's current image access are required. Unavailable images refuse the download; unsupported referenced image types return `unsupported_image` (415), and files over 25 MiB return `too_large` (413).
 
-Data images and inline SVG stay intact. External URLs, CSS images and `srcset` are not packed; do not promise them offline.
+Data images and inline SVG stay intact. External URLs, CSS images and `srcset` are not packed; do not promise them offline. Size and load images as [page speed](page-speed.md#images) says.
 

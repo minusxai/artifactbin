@@ -9,30 +9,23 @@ filter each other. Usage: and Gotchas: are above DATA; keep this line. -->
 <link rel="af-dataset" data-af-name="deliveries" href="./deliveries.csv">
 <script type="module" id="page-data">
 // Usage: node scripts/new-page.mjs --data FILE.csv --title NAME copies the CSV beside this page,
-//   links it by its path (publishing the page creates its dataset, and updates it when the CSV
-//   changes) and copies this page with a simple DATA for that CSV, its renderer csv-dashboard.mjs
-//   (leave it as is) and its steps file (sample: node examples/gen-deliveries.mjs >
-//   deliveries.csv). Copy chart kinds and linked filters from this DATA. Edit only DATA and
-//   <title>; then the publish and check commands new-page printed (a first publish: --create).
-// Gotchas: pick the chart for the question, one chart per question asked: change over time: line;
-//   a breakdown by category: bar; a distribution: bar over bins made in SQL; two numbers per row:
-//   point (table:false, and say the relationship in a text); two categories or day by hour: rect
-//   (a heatmap: series is its rows, y its colour); the same trend per group: series with
-//   multiples:true; places: map (lat, lon; x names the place, y sizes it). Delete charts and
-//   queries no question needs. Every number comes from DATA.queries, each a SQLite SELECT over
-//   the linked datasets (the table is the data-af-name) run as the reader with sql and rerun
-//   when the data changes (sql.watch). A text is a function of h: h.one(name) is a query's
-//   first row, h.rows(name) all its rows, h.fmt(n, digits) formats. A chart draws one query's
-//   rows: x, y and an optional series, as SQL computed them (GROUP BY in SQL, never in script);
-//   its values open in a table under it (table:false hides it). filters: {param: label}; a chart
-//   with filter:'city' sets $city to the x a reader picks (a mark or its table button; again
-//   clears it) and reruns every query: each says which filters it obeys with ($city is null or
-//   city = $city), and the picking chart's own query leaves its filter out. labels names columns
-//   for readers. ids are unique keys.
-// Built with: one HTML page; a published CSV dataset; every number computed by sql (sql.watch
-//   keeps them live); <af-chart> charts (deck.gl for a map), each with a table of its values.
+//   links it by its path (publishing creates its dataset, and updates it when the CSV changes)
+//   and writes this page for that CSV with its renderer csv-dashboard.mjs (leave it as is) and
+//   its steps file (sample: node examples/gen-deliveries.mjs > deliveries.csv). Write the
+//   [bracketed] words in the HTML and DATA.texts; then the publish and check new-page printed.
+// Gotchas: the words are HTML and paint at once; each number fills in when its own query
+//   answers. A chart is <af-chart data-query="NAME"> over DATA.queries.NAME with its Vega-Lite
+//   JSON inside; one chart per question: time: line; categories: bar; a distribution: bars of
+//   bins made in SQL; two numbers: points of bins or groups, never one per row; day by hour:
+//   rect. Every number is a SQLite SELECT over the linked datasets (the table is the
+//   data-af-name), rerun when the data changes; GROUP BY in SQL, never in script. A text is a
+//   function of h: h.one(name) a query's first row, h.rows(name) its rows, h.fmt(n, digits).
+//   Filters: a <select data-filter="city"> and a chart with data-filter="city" (its city column
+//   picks it, by click or the select) set $city; each query obeys a filter with ($city is null
+//   or city = $city), and the picking chart's own query leaves its filter out.
+// Built with: one HTML page; a published CSV dataset; every number computed by sql and kept
+//   live; af-chart charts that filter each other, each listing its values.
 window.DATA = {
-  filters: {city:'City', category:'Category'},
   queries: {
     totals: `select count(*) as orders, sum(amount) as revenue, avg(minutes) as minutes,
       avg(minutes <= 45) * 100 as on_time from deliveries
@@ -40,7 +33,7 @@ window.DATA = {
     weekly: `select date(date, '-6 days', 'weekday 1') as week, count(*) as orders from deliveries
       where ($city is null or city = $city) and ($category is null or category = $category)
       group by week order by week`,
-    cities: `select city, avg(lat) as lat, avg(lon) as lon, count(*) as orders from deliveries
+    cities: `select city, count(*) as orders from deliveries
       where ($category is null or category = $category) group by city order by orders desc`,
     categories: `select category, count(*) as orders from deliveries
       where ($city is null or city = $city) group by category order by orders desc`,
@@ -57,77 +50,137 @@ window.DATA = {
       from deliveries
       where ($city is null or city = $city) and ($category is null or category = $category)
       group by minutes_from order by minutes_from`,
-    distance: `select distance_km, minutes from deliveries
-      where ($city is null or city = $city) and ($category is null or category = $category)`,
+    // Two numbers per delivery: half-kilometre bins, their average and how many, not every row.
+    distance: `select round(distance_km * 2) / 2 as distance_km, avg(minutes) as minutes,
+      count(*) as orders from deliveries
+      where ($city is null or city = $city) and ($category is null or category = $category)
+      group by 1 order by 1`,
     per_km: `select (count(*) * sum(distance_km * minutes) - sum(distance_km) * sum(minutes)) /
       (count(*) * sum(distance_km * distance_km) - sum(distance_km) * sum(distance_km)) as minutes
       from deliveries
       where ($city is null or city = $city) and ($category is null or category = $category)`,
   },
-  labels: {week:'Week of', orders:'Deliveries', city:'City', category:'Category', month:'Month',
-    hour:'Hour', weekday:'Day', minutes_from:'Minutes (5-minute bins)',
-    distance_km:'Distance (km)', minutes:'Minutes to deliver'},
-  kicker: '[Courier operations] · sample data',
-  lead: h => `[${h.fmt(h.one('totals').orders)} deliveries; ${h.fmt(h.one('totals').on_time)}%`+
-    ` arrived within 45 minutes.]`,
-  stats: [
-    {id:'orders', label:'[Deliveries]', value: h => h.fmt(h.one('totals').orders)},
-    {id:'revenue', label:'[Order value, €]', value: h => h.fmt(h.one('totals').revenue)},
-    {id:'minutes', label:'[Average minutes]', value: h => h.fmt(h.one('totals').minutes, 1)},
-    {id:'on-time', label:'[Within 45 minutes]', value: h => h.fmt(h.one('totals').on_time)+'%'},
-  ],
-  charts: [
-    {id:'weekly', title:'[Deliveries per week]', mark:'line', query:'weekly', x:'week',
-      y:'orders', wide:true},
-    {id:'cities', title:'[Deliveries by city]', mark:'map', query:'cities', x:'city', y:'orders',
-      lat:'lat', lon:'lon', filter:'city'},
-    {id:'categories', title:'[Deliveries by category]', mark:'bar', query:'categories',
-      x:'category', y:'orders', filter:'category'},
-    {id:'monthly', title:'[Deliveries per month, by city]', mark:'line', query:'monthly',
-      x:'month', y:'orders', series:'city', multiples:true, wide:true},
-    {id:'hours', title:'[When orders come in]', mark:'rect', query:'hours', x:'hour', y:'orders',
-      series:'weekday', wide:true},
-    {id:'minutes', title:'[How long a delivery takes]', mark:'bar', query:'minutes',
-      x:'minutes_from', y:'orders'},
-    {id:'distance', title:'[Distance against minutes]', mark:'point', query:'distance',
-      x:'distance_km', y:'minutes', table:false},
-  ],
-  sections: [
-    {id:'reading', title:'[How to read this]', text: h => `[Each extra kilometre adds about `+
-      `${h.fmt(h.one('per_km').minutes, 1)} minutes; pick a city or a category to compare.]`},
-  ],
+  texts: {
+    lead: h => `[${h.fmt(h.one('totals').orders)} deliveries; ${h.fmt(h.one('totals').on_time)}%`+
+      ' arrived within 45 minutes.]',
+    orders: h => h.fmt(h.one('totals').orders),
+    revenue: h => h.fmt(h.one('totals').revenue),
+    minutes: h => h.fmt(h.one('totals').minutes, 1),
+    on_time: h => h.fmt(h.one('totals').on_time) + '%',
+    reading: h => `[Each extra kilometre adds about ${h.fmt(h.one('per_km').minutes, 1)} minutes;`+
+      ' pick a city or a category to compare.]',
+  },
 };
 </script>
 <style>
-*{box-sizing:border-box}body{line-height:1.6}
-main{max-width:1180px;margin:auto;padding:clamp(24px,5vw,72px)}h1{max-width:20ch;margin:12px 0 24px}
-p{max-width:68ch}.muted{opacity:.72}.lead{font-size:clamp(19px,3vw,26px);line-height:1.5}
-.number{font-variant-numeric:tabular-nums}[role=status]{min-height:1.6em}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:16px;margin:24px 0}
-.stats div{border-top:2px solid currentColor;padding-top:8px}.stats b{display:block;font-size:30px}
-.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,420px),1fr));
-  gap:clamp(24px,5vw,56px)}.charts>.wide{grid-column:1/-1}
-.charts>*,.sections>*{min-width:0}.rule{border-top:1px solid var(--border);padding-top:24px}
-.map{position:relative;height:360px;border:1px solid var(--border);background:var(--muted)}
-.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;min-height:2.4em}
-button{font:inherit;color:inherit;background:transparent;border:1px solid var(--border);
-  border-radius:var(--radius);padding:2px 10px;cursor:pointer}
-button[aria-pressed=true],.filters button{background:var(--primary);color:var(--primary-foreground)}
-summary{cursor:pointer;margin-top:12px}.scroll{overflow-x:auto}
-table{border-collapse:collapse;width:100%;margin-top:12px}
-td,th{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left}td{text-align:right}
-@media(max-width:640px){h1{font-size:38px!important}main{padding:24px}}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+body{line-height:1.6}main{max-width:1200px;margin:auto;padding:clamp(20px,4vw,56px)}
+h1{max-width:22ch;margin:10px 0 16px}p{max-width:68ch}.muted{color:var(--muted-foreground)}
+.lead{min-height:1.5em;margin:0}
+.bar{display:flex;flex-wrap:wrap;gap:8px 20px;align-items:center;margin:28px 0 0;padding:12px 0;
+  border-block:1px solid var(--border)}
+.bar label{display:flex;gap:8px;align-items:center}
+.bar select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--input);
+  border-radius:var(--radius);padding:4px 8px}
+.bar select:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+#status{margin:0 0 0 auto}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr));gap:1px;
+  margin:24px 0;background:var(--border);border:1px solid var(--border)}
+.stats div{background:var(--background);padding:16px 18px}.stats dd{margin:6px 0 0;min-height:1.1em}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));
+  gap:clamp(28px,4vw,48px) clamp(24px,4vw,40px)}.charts>*{min-width:0}.wide{grid-column:1/-1}
+.charts h2{margin:0 0 12px}section.note{margin-top:48px;border-top:1px solid var(--border)}
+/* Reserved space: each chart holds its height (plot and values line) before it draws. */
+af-chart{display:block;min-height:calc(var(--h,320px) + 52px)}
+af-chart[height="300"]{--h:300px}
+[data-fill][aria-busy=true]{color:transparent;border-radius:var(--radius);
+  background:linear-gradient(90deg,var(--muted) 30%,var(--card) 50%,var(--muted) 70%) 0 0/300%;
+  animation:wait 1.6s linear infinite}
+@keyframes wait{to{background-position:-300% 0}}
+@media(prefers-reduced-motion:reduce){[data-fill][aria-busy=true]{animation:none}}
 </style>
 </head><body><main>
-<p id="kicker" class="muted"></p>
-<h1 id="title" class="t-display-xl"></h1>
-<p id="lead" class="lead number"></p>
-<p id="status" role="status" aria-live="polite">Loading the linked dataset…</p>
-<div id="filters" class="filters"></div>
-<div id="stats" class="stats number"></div>
-<div id="charts" class="charts"></div>
-<div id="sections" class="sections"></div>
+<p class="t-label muted">[Courier operations] · sample data</p>
+<h1 class="t-display-l">[Courier deliveries, December to May]</h1>
+<p class="lead t-body-l" data-fill="lead" aria-busy="true">Counting deliveries…</p>
+
+<div class="bar t-body-s" role="group" aria-label="Filters">
+<label>City <select data-filter="city"><option value="">Every city</option></select></label>
+<label>Category <select data-filter="category"><option value="">Every category</option>
+</select></label>
+<p id="status" class="muted" role="status" aria-live="polite">Loading the linked dataset…</p>
+</div>
+
+<dl class="stats">
+<div><dt class="t-label muted">[Deliveries]</dt>
+<dd class="t-numeral" data-fill="orders" aria-busy="true">…</dd></div>
+<div><dt class="t-label muted">[Order value, €]</dt>
+<dd class="t-numeral" data-fill="revenue" aria-busy="true">…</dd></div>
+<div><dt class="t-label muted">[Average minutes]</dt>
+<dd class="t-numeral" data-fill="minutes" aria-busy="true">…</dd></div>
+<div><dt class="t-label muted">[Within 45 minutes]</dt>
+<dd class="t-numeral" data-fill="on_time" aria-busy="true">…</dd></div></dl>
+
+<div class="charts">
+<section class="wide"><h2 class="t-title">[Deliveries per week]</h2>
+<af-chart data-query="weekly" label="Deliveries per week"><script type="application/json">
+{"mark":"line","encoding":{"x":{"field":"week","type":"temporal","title":"Week of"},
+ "y":{"field":"orders","type":"quantitative","title":"Deliveries"},"tooltip":[
+ {"field":"week","type":"temporal","title":"Week of"},{"field":"orders","title":"Deliveries"}]}}
+</script></af-chart></section>
+<section><h2 class="t-title">[Deliveries by city]</h2>
+<af-chart data-query="cities" data-filter="city" label="Deliveries by city">
+<script type="application/json">{"mark":"bar","encoding":{
+ "y":{"field":"city","type":"nominal","sort":null,"title":null},
+ "x":{"field":"orders","type":"quantitative","title":"Deliveries"},"tooltip":[
+ {"field":"city","title":"City"},{"field":"orders","title":"Deliveries"}]}}
+</script></af-chart></section>
+<section><h2 class="t-title">[Deliveries by category]</h2>
+<af-chart data-query="categories" data-filter="category" label="Deliveries by category">
+<script type="application/json">{"mark":"bar","encoding":{
+ "y":{"field":"category","type":"nominal","sort":null,"title":null},
+ "x":{"field":"orders","type":"quantitative","title":"Deliveries"},"tooltip":[
+ {"field":"category","title":"Category"},{"field":"orders","title":"Deliveries"}]}}
+</script></af-chart></section>
+<section class="wide"><h2 class="t-title">[Deliveries per month, by city]</h2>
+<af-chart data-query="monthly" label="Deliveries per month, by city" height="300">
+<script type="application/json">{"facet":{"field":"city","type":"nominal","title":null},
+ "columns":4,"spec":{"height":90,"mark":"line","encoding":{
+ "x":{"field":"month","type":"ordinal","title":null},
+ "y":{"field":"orders","type":"quantitative","title":"Deliveries"},"tooltip":[
+ {"field":"city","title":"City"},{"field":"month","title":"Month"},
+ {"field":"orders","title":"Deliveries"}]}}}
+</script></af-chart></section>
+<section class="wide"><h2 class="t-title">[When orders come in]</h2>
+<af-chart data-query="hours" label="Deliveries by weekday and hour" height="300">
+<script type="application/json">{"mark":"rect","encoding":{
+ "x":{"field":"hour","type":"ordinal","title":"Hour"},
+ "y":{"field":"weekday","type":"ordinal","sort":null,"title":null},
+ "color":{"field":"orders","type":"quantitative","title":"Deliveries"},"tooltip":[
+ {"field":"weekday","title":"Day"},{"field":"hour","title":"Hour"},
+ {"field":"orders","title":"Deliveries"}]}}
+</script></af-chart></section>
+<section><h2 class="t-title">[How long a delivery takes]</h2>
+<af-chart data-query="minutes" label="Deliveries by minutes taken"><script type="application/json">
+{"mark":"bar","encoding":{
+ "x":{"field":"minutes_from","type":"ordinal","title":"Minutes (5-minute bins)"},
+ "y":{"field":"orders","type":"quantitative","title":"Deliveries"},"tooltip":[
+ {"field":"minutes_from","title":"From minute"},{"field":"orders","title":"Deliveries"}]}}
+</script></af-chart></section>
+<section><h2 class="t-title">[Distance against minutes]</h2>
+<af-chart data-query="distance" label="Average minutes by distance"><script type="application/json">
+{"mark":{"type":"point","filled":true},"encoding":{
+ "x":{"field":"distance_km","type":"quantitative","title":"Distance (km)",
+  "axis":{"format":".1~f"}},
+ "y":{"field":"minutes","type":"quantitative","title":"Average minutes","scale":{"zero":false}},
+ "tooltip":[
+ {"field":"distance_km","title":"Distance (km)"},
+ {"field":"minutes","title":"Average minutes","format":".1f"},
+ {"field":"orders","title":"Deliveries"}]}}
+</script></af-chart></section>
+</div>
+
+<section class="note"><h2 class="t-title">[How to read this]</h2>
+<p data-fill="reading" aria-busy="true">…</p></section>
 </main>
 <script type="module" src="./csv-dashboard.mjs"></script>
 </body></html>
