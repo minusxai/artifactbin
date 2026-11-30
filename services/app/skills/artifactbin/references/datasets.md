@@ -69,7 +69,7 @@ There is no upsert: read the row, then update or insert. Non-deterministic funct
 ## Rows people change
 
 1. Run `node scripts/publish.mjs entries.csv --create` once; the reply has the dataset ID.
-2. Set `<link rel="af-dataset" data-af-name="entries" href="ref:ID">` and keep it on republish.
+2. Link a dataset with `<link rel="af-dataset" data-af-name="entries" href="/a/ID">` and keep it on republish.
 3. Change rows with [SQL](#write), never by republishing the CSV. In the page, write to `entries`.
    Owners and editors can also run `node scripts/sql.mjs query ID '…'` on the table `rows`.
 

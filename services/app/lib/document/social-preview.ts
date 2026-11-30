@@ -1,4 +1,5 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 const SOCIAL_PREVIEW_IMAGE_CROP_META = 'artifactbin:og-image-crop';
 const SOCIAL_PREVIEW_IMAGE_META = 'artifactbin:og-image';
@@ -124,13 +125,14 @@ export function socialPreviewImage(source: string): string | null {
 
 export function socialPreviewImageDetails(source: string | DefaultTreeAdapterMap['document']): {value: string | null; id: string | null} {
   const value = socialPreviewImageValue(source);
-  return {value, id: value && /^ref:[A-Za-z0-9_-]+$/.test(value) ? value.slice(4) : null};
+  return {value, id: value ? parseArtifactReference(value, 'bytes')?.id ?? null : null};
 }
 
 export function writeSocialPreviewImage(source: string, id: string | null): string {
-  if (id !== null && !/^[A-Za-z0-9_-]+$/.test(id)) throw new Error('Invalid image reference');
+  let address: string | null = null;
+  try { address = id === null ? null : artifactAddress(id, 'bytes'); } catch { throw new Error('Invalid image reference'); }
   return writePreviewMeta(source, SOCIAL_PREVIEW_IMAGE_META,
-    id === null ? null : `<meta name="${SOCIAL_PREVIEW_IMAGE_META}" content="ref:${id}" />`);
+    address === null ? null : `<meta name="${SOCIAL_PREVIEW_IMAGE_META}" content="${address}" />`);
 }
 
 /** Image coordinates use the original image scaled to 1600px wide. */

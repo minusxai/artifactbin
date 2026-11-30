@@ -147,7 +147,7 @@ it('uploads an asset before saving its head reference and retains the crop', asy
   expect(close).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText('save preview'));
   await waitFor(() => expect(close).toHaveBeenCalled());
-  expect(fetchMock.savedSource()).toContain('name="artifactbin:og-image" content="ref:image1"');
+  expect(fetchMock.savedSource()).toContain('name="artifactbin:og-image" content="/a/image1/raw"');
   expect(fetchMock.savedSource()).toContain('x=20;y=30;width=600');
 });
 
@@ -226,6 +226,6 @@ it('starts a replacement image with fresh centered framing', async () => {
   fireEvent.click(screen.getByText('save preview'));
   await waitFor(() => expect(fetchMock.savedSource()).toBeDefined());
   const saved = fetchMock.savedSource();
-  expect(saved).toContain('content="ref:image2"');
+  expect(saved).toContain('content="/a/image2/raw"');
   expect(saved).toContain('content="x=700;y=0;width=200"');
 });

@@ -53,6 +53,6 @@ describe('cli-capabilities', () => {
    expect(body.graphql).toBeUndefined();
    expect(body.dataset).toEqual({createField:'dataset',linkRel:'af-dataset',namespaceAttribute:'data-af-name',modes:['live','pinned']});
    expect(body.skill).toEqual({name:'artifactbin',archive:'/skills/artifactbin.zip',guide:'/llms.txt'});
-   expect(body.reference).toBe('ref:<id>');expect(body).not.toHaveProperty('allowlists');expect(body).not.toHaveProperty('protocol');
+   expect(body.reference).toBe('/a/<id>');expect(body).not.toHaveProperty('allowlists');expect(body).not.toHaveProperty('protocol');
   });
 });

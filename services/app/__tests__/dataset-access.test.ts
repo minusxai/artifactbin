@@ -51,7 +51,7 @@ describe('access on the bearer API', () => {
     expect(res.status).toBe(201);
     const body = (await res.json()) as { id: string; access: string; ref: string };
     expect(body.access).toBe('readwrite');
-    expect(body.ref).toBe(`ref:${body.id}`);
+    expect(body.ref).toBe(`/a/${body.id}`);
     expect(body).not.toHaveProperty('usage');
     expect(body).not.toHaveProperty('writes');
     expect((await getArtifactById(body.id))!.access).toBe('readwrite');

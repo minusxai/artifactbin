@@ -211,6 +211,16 @@ it('refuses inbound dependency representations without materializing unrelated a
  expect((await f.move(id,{type:'group',id:'grp_ownership'})).status).toBe(200);
 });
 
+it('refuses moving a document a dataset draws people from (memberOf, by its address or the alias) without that dataset',async()=>{
+ const f=await fixture();
+ for(const named of [(id:string)=>`/a/${id}`,(id:string)=>`ref:${id}`]){
+  const id=await f.make({html:nativeHtml('<p>The team</p>')});
+  await f.make({dataset:[{who:null}],columns:[{name:'who',type:'user',constraints:{memberOf:[named(id)]}}]});
+  expect((await f.move(id,{type:'group',id:'grp_ownership'})).status,named(id)).toBe(409);
+  expect((await getArtifactById(id))?.user_id).toBe(f.creator.id);
+ }
+});
+
 it('preserves the twelve-character truncation of legacy ref tokens',async()=>{
  const f=await fixture(),generated=await f.make({format:'folder',title:'Twelve character target'}),id='Abcdef123456';
  await setArtifact(f.db, generated, { id });

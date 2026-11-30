@@ -40,7 +40,7 @@ const MAX_FOLDER_DEPTH = 6;
 /** How many days of history the children table's sparkline covers. */
 const SPARKLINE_DAYS = 14;
 
-/** The fixed shape of a folder's children table: `<import>.rows` of an `<Import src="ref:<folderId>">`. */
+/** The fixed shape of a folder's children table: `<import>.rows` of an `<Import src="/a/<folderId>">`. */
 const CHILDREN_COLUMNS: DatasetColumn[] = [
   { name: 'id', type: 'string' }, { name: 'title', type: 'string' }, { name: 'format', type: 'string' },
   { name: 'level', type: 'number' }, { name: 'visibility', type: 'string' }, { name: 'updated_at', type: 'string' },
@@ -277,7 +277,7 @@ interface ChildRow {
 }
 
 /**
- * The children VIRTUAL TABLE for a folder (`<name>.rows` of an `<Import src="ref:<folderId>">`),
+ * The children VIRTUAL TABLE for a folder (`<name>.rows` of an `<Import src="/a/<folderId>">`),
  * computed for ONE viewer on the server and never filtered on the client.
  *
  * A PROJECTION over `selectChildren`, which owns who is listed and who is told

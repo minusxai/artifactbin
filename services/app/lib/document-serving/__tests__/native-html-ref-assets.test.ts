@@ -53,3 +53,19 @@ describe('a page that names thirty ref: images', () => {
     expect(value).toContain('No images');
   });
 });
+
+describe('a page that names its images by their bytes address, /a/<id>/raw', () => {
+  it('stamps the current version server-side, replacing any written v and keeping w, as the ref: alias is', async () => {
+    const row = await seed();
+    const one = imageId(1), two = imageId(2), version = (i: number) => i % 4 + 1;
+    const source = `<img src="/a/${one}/raw"><img src="/a/${one}/raw?v=999&amp;w=320"><img src="ref:${one}"><img src="/a/${two}/raw?w=640#x"><img src="/a/refloose1/raw"><img src="/a/${one}">`;
+    const { value, stats } = await measureQueries(() => nativeHtmlAssets({ ...row, source }));
+    expect(stats.count).toBe(1);
+    expect(srcs(value)).toEqual([
+      `/a/${one}/raw?v=${version(1)}`, `/a/${one}/raw?v=${version(1)}&w=320`, `/a/${one}/raw?v=${version(1)}`,
+      `/a/${two}/raw?v=${version(2)}&w=640#x`,
+      // Not admitted, and a page address: left as written.
+      '/a/refloose1/raw', `/a/${one}`,
+    ]);
+  });
+});

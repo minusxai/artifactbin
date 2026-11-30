@@ -35,6 +35,7 @@ import { ASSETS_ORIGIN } from '@/lib/platform';
 import { verifyExportKey } from '@/lib/export';
 import { publicRefAsset } from '@/lib/document-serving';
 import { json } from '@/lib/http';
+import { looksLikeArtifactReference, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 /** `page`: the row an in-process door (server/user-host) already read for this request, so it is read once; every
  * access decision below still runs on it. */
@@ -75,14 +76,18 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
   const wantsJson = (request.headers.get('accept') ?? '').includes('application/json');
   if (managed && (!wantsJson || params.getAll('kind').length !== 1 || !WEB_ASSET_KINDS.includes(kind as WebAssetKind))) return reply({error:'invalid_asset_kind'},400);
   if (managed && !ASSETS_ORIGIN) return reply({error:'assets_origin_required'},503);
-  if(!managed && url.startsWith('ref:')) {
+  // An artifact's bytes (`/a/<id>/raw`, the one reference parser) are never fetched as a URL: they resolve here, with
+  // the reader's own access.
+  const upload=parseArtifactReference(url,'bytes');
+  if(!upload&&looksLikeArtifactReference(url))return missing();
+  if(!managed && upload) {
     // A document export key admits the document only, never a private image.
     const image=await resolveImageReference(url,actor,!!key);
     if(!image)return missing();
     return wantsJson ? reply({url:image.url,image},200) : new Response(null,{status:302,headers:{...headers,Location:image.url}});
   }
-  if(managed && url.startsWith('ref:')) {
-    const row=await publicRefAsset(url.slice(4),kind as WebAssetKind);
+  if(managed && upload) {
+    const row=await publicRefAsset(upload.id,kind as WebAssetKind);
     return row ? reply({url:ASSETS_ORIGIN+'/assets/ref/'+row.id},200) : missing();
   }
 

@@ -69,7 +69,7 @@ export function invitationEmail(value){
  return email;
 }
 /** share/unshare --datasets: reads the page's source first (no write on a refusal), then sends
- * the page at ROLE and each dataset it links (rel="af-dataset" href="ref:ID") at viewer, so the
+ * the page at ROLE and each dataset it links (rel="af-dataset" href="/a/ID") at viewer, so the
  * dataset's rules judge every write. Each dataset reports its own result; a failure keeps the
  * earlier successes and is reported, never retried. ROLE undefined: unshare. */
 export async function withDatasets(client,page,role,send){

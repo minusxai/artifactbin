@@ -60,10 +60,13 @@ describe('social preview', () => {
   });
 
   it('reads the uploaded image value raw, and its id only when it is a reference', () => {
-    const source = writeSocialPreviewImage('<Helmet><title>t</title></Helmet><p>x</p>', 'img_1-A');
-    expect(socialPreviewImageValue(source)).toBe('ref:img_1-A');
-    expect(socialPreviewImage(source)).toBe('img_1-A');
-    const raw = source.replace('ref:img_1-A', 'https://x.test/a.png');
+    const source = writeSocialPreviewImage('<Helmet><title>t</title></Helmet><p>x</p>', 'img1Ab');
+    expect(socialPreviewImageValue(source)).toBe('/a/img1Ab/raw');
+    expect(socialPreviewImage(source)).toBe('img1Ab');
+    // The deprecated alias an older page holds reads the same.
+    expect(socialPreviewImage(source.replace('/a/img1Ab/raw', 'ref:img1Ab'))).toBe('img1Ab');
+    expect(() => writeSocialPreviewImage(source, 'img_1-A')).toThrow('Invalid image reference');
+    const raw = source.replace('/a/img1Ab/raw', 'https://x.test/a.png');
     expect(socialPreviewImageValue(raw)).toBe('https://x.test/a.png');
     expect(socialPreviewImage(raw)).toBeNull();
     expect(socialPreviewImageValue('<p>none</p>')).toBeNull();

@@ -1,6 +1,7 @@
 /** Anonymous default hosts: typed owners, eligible HTML, native read doors only. */
 import type { Context, MiddlewareHandler } from 'hono';
 import { artifactIdFromSegment } from '@artifactbin/utils/artifact-reference';
+import { parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import { ACTOR_HEADER } from '@artifactbin/contracts/actor';
 import { ownerDocumentDoor, ownerSqlArtifactId } from '@artifactbin/contracts/owner-host';
 import { ownerHostServes } from '@artifactbin/contracts/url-space';
@@ -153,17 +154,17 @@ async function documentRoute(request: Request, id: string, route: string, owner:
     case 'events/frame': return get ? call(eventsFrameGet, await asGuest(request), id) : notFound();
     case 'resolve': {
       if(!get && method!=='HEAD')return notFound();
-      const ref=new URL(request.url).searchParams.get('ref')??'';
-      const target=ref.startsWith('ref:')&&ID_RE.test(ref.slice(4))?await getArtifactById(ref.slice(4)):null;
+      const named=parseArtifactReference(new URL(request.url).searchParams.get('ref')??'','bytes')?.id;
+      const target=named?await getArtifactById(named):null;
       return target&&await servesEmbeddedArtifact(owner,target)?call(resolveGet,await asGuest(request),id):notFound();
     }
     case 'assets': {
       if (!get) return notFound();
       const params = new URL(request.url).searchParams;
       if (params.has('key')) return notFound();
-      const ref = params.get('u');
-      if (owner.folderId !== undefined && ref?.startsWith('ref:')) {
-        const target = await getArtifactById(ref.slice(4));
+      const upload = parseArtifactReference(params.get('u') ?? '', 'bytes')?.id;
+      if (owner.folderId !== undefined && upload) {
+        const target = await getArtifactById(upload);
         if (!target || !inSiteScope(owner,target) || !await hasPublicSiteAncestors(owner,target)) return notFound();
       }
       return call(assetsGet, await asGuest(request), id, row);

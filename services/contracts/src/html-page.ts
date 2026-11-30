@@ -13,7 +13,7 @@ export type HtmlDatasetLink = { kind: 'dataset'; name: string; datasetId: string
 export interface HtmlDefaultConnectionLink { kind: 'default-connection'; name: string; namespace: string }
 /**
  * A LIVE DATASET (a dataset whose content is a database connection), linked like any dataset,
- * `<link rel="af-dataset" data-af-name="NAME" href="ref:ID">`: publish records it as this kind, always live (a
+ * `<link rel="af-dataset" data-af-name="NAME" href="/a/ID">`: publish records it as this kind, always live (a
  * connection has no row revisions to pin).
  */
 export interface HtmlLiveDatasetLink { kind: 'live-dataset'; name: string; datasetId: string }

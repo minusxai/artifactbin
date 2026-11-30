@@ -1,4 +1,5 @@
 import { escapeSourceAttribute } from '@artifactbin/utils/escape';
+import { artifactReferenceProblem, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import {isRuntimeCoreSrc,RUNTIME_CORE_PATH} from './core-script.ts';
 // Types only: the skill's scripts run this module's parsers under plain Node, where the contracts index cannot load.
 import type {HtmlDatasetLink, HtmlDeclaredQuery, HtmlDefaultConnectionLink, HtmlQueryParam, HtmlQueryParams} from '@artifactbin/contracts/html-page';
@@ -325,12 +326,12 @@ function declarationsIn(document:HtmlPageShape):HtmlPageDeclarations{
    if(attribute(element,'data-af-mode')!==null||attribute(element,'data-af-revision')!==null)throw new Error('The default connection is always live: it has no mode or revision');
    connections.push({kind:'default-connection',name,namespace:fallback[1]!});continue;
   }
-  const match=/^ref:([A-Za-z0-9]{6,128})$/.exec(attribute(element,'href')??'');
-  if(!match)throw new Error('Dataset href must name an artifact as ref:<id>, or the default connection as default:');
+  const href=attribute(element,'href')??'',datasetId=parseArtifactReference(href,'dataset')?.id;
+  if(!datasetId)throw new Error(artifactReferenceProblem(href,'dataset')??'Dataset href must name a dataset by its address, /a/<id>, or the default connection as default:');
   const mode=attribute(element,'data-af-mode')??'live';
   const revision=attribute(element,'data-af-revision');
-  if(mode==='live'&&revision===null)datasets.push({kind:'dataset',name,datasetId:match[1]!,mode:'live'});
-  else if(mode==='pinned'&&revision&&/^[1-9]\d*$/.test(revision)&&Number.isSafeInteger(Number(revision)))datasets.push({kind:'dataset',name,datasetId:match[1]!,mode:'pinned',revision});
+  if(mode==='live'&&revision===null)datasets.push({kind:'dataset',name,datasetId,mode:'live'});
+  else if(mode==='pinned'&&revision&&/^[1-9]\d*$/.test(revision)&&Number.isSafeInteger(Number(revision)))datasets.push({kind:'dataset',name,datasetId,mode:'pinned',revision});
   else throw new Error('Dataset link requires live mode or pinned mode with a valid revision');
  }
  return {datasets,connections,queries};
@@ -364,7 +365,7 @@ function pwaIn({head,elements}:SourceDocument):HtmlPwaSettings {
   const name=attribute(element,'name'),value=attribute(element,'content');if(!name?.startsWith('artifactbin:pwa-')||value===null)continue;
   const field=fields[name.slice('artifactbin:pwa-'.length) as keyof typeof fields];if(!field)continue;
   if(field==='enabled'){if(value==='true'||value==='false')settings.enabled=value==='true';}
-  else if(field==='icon'){if(/^ref:[a-zA-Z0-9]{6,12}$/.test(value))settings.icon=value.slice(4);}
+  else if(field==='icon'){const icon=parseArtifactReference(value,'bytes');if(icon)settings.icon=icon.id;}
   else if(field==='themeColor'||field==='backgroundColor'){if(/^#[0-9a-fA-F]{6}$/.test(value))settings[field]=value;}
   else if(value.trim()&&value.length<=(field==='shortName'?30:100))settings[field]=value;
  }
@@ -372,24 +373,48 @@ function pwaIn({head,elements}:SourceDocument):HtmlPwaSettings {
 }
 
 const assetAttributes=(element:import('./html-source').Element):string[]=>element.tagName==='img'||element.tagName==='source'?['src']:element.tagName==='video'?['poster']:element.tagName==='a'?['href']:[];
-/** Only byte-bearing HTML attributes are asset references; links and script text are excluded. */
+/**
+ * Only byte-bearing HTML attributes are asset references; script text is excluded. An artifact's bytes are named
+ * `/a/<id>/raw` (the one parser, @artifactbin/utils/artifact-address). Where a page LOADS them (`img`/`source` src,
+ * `video` poster) they are `refs`, admitted at publish or refused. A hyperlink to them is `linkRefs`: admitted when
+ * it names bytes the publisher may read, else left a plain link. `<a href="/a/<id>">` is navigation, never either.
+ * `misaddressed` says how to fix a loaded value that names an artifact the wrong way (its page address).
+ */
 export function htmlAssetLinks(html:string|Pick<SourceDocument,'elements'>):HtmlAssetLinks {
- const refs=new Set<string>(),imageUrls=new Set<string>();
+ const refs=new Set<string>(),linkRefs=new Set<string>(),imageUrls=new Set<string>(),misaddressed=new Set<string>();
  const document=typeof html==='string'?parseSource(html):html;
  for(const element of document.elements)for(const name of assetAttributes(element)){
   const value=attribute(element,name);if(!value)continue;
-  if(/^ref:[a-zA-Z0-9]{6,12}$/.test(value))refs.add(value.slice(4));
-  else if(element.tagName!=='a'&&/^https?:\/\//.test(value))imageUrls.add(value);
+  const reference=parseArtifactReference(value,'bytes'),hyperlink=element.tagName==='a';
+  if(reference)(hyperlink?linkRefs:refs).add(reference.id);
+  else if(hyperlink)continue;
+  else if(/^https?:\/\//.test(value))imageUrls.add(value);
+  else{const problem=artifactReferenceProblem(value,'bytes');if(problem)misaddressed.add(problem);}
  }
- return {refs:[...refs],imageUrls:[...imageUrls]};
+ for(const id of refs)linkRefs.delete(id);
+ return {refs:[...refs],linkRefs:[...linkRefs],imageUrls:[...imageUrls],misaddressed:[...misaddressed]};
 }
-/** Presentation-only URL changes leave saved source, identities and downloaded files untouched. */
-export function rewriteHtmlAssetUrls(html:string,replacements:ReadonlyMap<string,string>):string {
- if(!replacements.size)return html;
+/** A served page's dataset links at their canonical address, `/a/<id>`, however they were written (a slug, a handle,
+ * the deprecated alias): presentation only, so whatever reads the served page sees one form. */
+export function canonicalDatasetLinks(html:string):string {
+ if(!html.includes('af-dataset'))return html;
+ const edits:import('./html-source').Edit[]=[];
+ for(const element of parseSource(html).elements){
+  if(element.tagName!=='link'||!(attribute(element,'rel')??'').split(/\s+/).includes('af-dataset'))continue;
+  const href=attribute(element,'href'),id=href?parseArtifactReference(href,'dataset')?.id:undefined,location=element.sourceCodeLocation?.attrs?.href;
+  if(id&&location&&href!==`/a/${id}`)edits.push({start:location.startOffset,end:location.endOffset,text:`href="/a/${id}"`});
+ }
+ return applyEdits(html,edits);
+}
+/** Presentation-only URL changes leave saved source, identities and downloaded files untouched. `replacement` gives an
+ * asset attribute's served value from its written one, or undefined to keep it. */
+export function rewriteHtmlAssetUrls(html:string,replacement:ReadonlyMap<string,string>|((value:string)=>string|undefined)):string {
+ const next=typeof replacement==='function'?replacement:(value:string)=>replacement.get(value);
+ if(typeof replacement!=='function'&&!replacement.size)return html;
  const edits:import('./html-source').Edit[]=[];
  for(const element of parseSource(html).elements)for(const name of assetAttributes(element)){
-  const value=attribute(element,name),next=value&&replacements.get(value),location=element.sourceCodeLocation?.attrs?.[name];
-  if(next&&location)edits.push({start:location.startOffset,end:location.endOffset,text:`${name}="${escapeSourceAttribute(next)}"`});
+  const value=attribute(element,name),served=value?next(value):undefined,location=element.sourceCodeLocation?.attrs?.[name];
+  if(served!==undefined&&served!==value&&location)edits.push({start:location.startOffset,end:location.endOffset,text:`${name}="${escapeSourceAttribute(served)}"`});
  }
  return applyEdits(html,edits);
 }

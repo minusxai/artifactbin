@@ -2,12 +2,12 @@
 const attr=(value:string)=>value.replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;');
 /** Stored datasets are linked by ID; the link's `data-af-name` is the dataset's table name in the page's sql. */
 export function datasetQuerySnippet(id:string,name='data'):string {
- return `<link rel="af-dataset" data-af-name="${attr(name)}" href="ref:${attr(id)}">`;
+ return `<link rel="af-dataset" data-af-name="${attr(name)}" href="/a/${attr(id)}">`;
 }
-/** Create-response contract: a dataset's shape and the ref a page links it by. */
+/** Create-response contract: a dataset's shape and the address a page links it by (`ref`, `/a/<id>`). */
 export function datasetCreateFields(id:string,columns:unknown,rowCount:unknown,meta?:{totalRows?:number;truncated?:boolean},access:'read'|'readwrite'='read') {
  return {columns,rowCount,access,
   ...(meta?.truncated?{totalRows:meta.totalRows,truncated:true,note:`Source had ${meta.totalRows} rows; the first ${rowCount} were kept.`}:{}),
-  ref:`ref:${id}`,
+  ref:`/a/${id}`,
  };
 }

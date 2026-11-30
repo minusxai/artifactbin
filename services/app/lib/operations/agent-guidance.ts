@@ -28,7 +28,7 @@ export const COMPUTED_FIGURE_RULE =
 export const DATASET_FIELD_GUIDANCE =
   'dataset tier: one flat table. Accepts a JSON array of flat objects, OR raw CSV text ' +
   '(types are inferred per column — leading zeros stay text, so zip codes survive). ' +
-  'For a public Google Sheet use `sheetUrl` instead. Returns an artifact id to reference as ref:<id>.';
+  'For a public Google Sheet use `sheetUrl` instead. Returns an artifact id; link it as /a/<id>.';
 
 export const SHEET_URL_FIELD_GUIDANCE =
   'A PUBLIC Google Sheets link ("anyone with the link can view"). ' +
@@ -49,7 +49,7 @@ export const IMAGE_URL_FIELD_GUIDANCE =
   'YOU DO NOT NEED TO DOWNLOAD IT — pass the URL and artifactbin fetches it server-side, ' +
   'stores a copy, and serves it from its own origin (the document never hotlinks). ' +
   'You can also just write <img src="https://…"> in markup: publish imports a copy and ' +
-  'LEAVES YOUR URL in the document. Returns an artifact id to reference as ref:<id>.';
+  'LEAVES YOUR URL in the document. Returns an artifact id; its bytes are /a/<id>/raw.';
 
 /**
  * The PDF tier's two shapes. Same lesson as the two above — an agent that
@@ -61,15 +61,15 @@ export const IMAGE_URL_FIELD_GUIDANCE =
 export const PDF_FIELD_GUIDANCE =
   'pdf tier: a base64 data: URL (data:application/pdf;base64,…). Stored as-is, never re-encoded, '
   + 'and served inline so a reader opens it in their browser\'s own viewer. '
-  + 'Link it from a document with <File src="ref:<id>" /> — a card showing the name, size and page count. '
-  + 'Returns an artifact id to reference as ref:<id>.';
+  + 'Link it from a document with <File src="/a/<id>/raw" /> — a card showing the name, size and page count. '
+  + 'Returns an artifact id; its bytes are /a/<id>/raw.';
 
 export const PDF_URL_FIELD_GUIDANCE =
   'pdf tier from a URL: any public PDF on the web. '
   + 'YOU DO NOT NEED TO DOWNLOAD IT — pass the URL and artifactbin fetches it server-side, '
   + 'stores a copy, and serves it from its own origin (the card never links the original host). '
   + 'You can also just write <File src="https://…/paper.pdf" /> in markup: publish imports it and '
-  + 'LEAVES YOUR URL in the document. Returns an artifact id to reference as ref:<id>.';
+  + 'LEAVES YOUR URL in the document. Returns an artifact id; its bytes are /a/<id>/raw.';
 
 export const CSV_URL_FIELD_GUIDANCE =
   'dataset tier from a URL: any PUBLIC CSV link (S3, raw GitHub, a data portal — not only Google Sheets). ' +
@@ -81,7 +81,7 @@ export const MARKUP_FIELD_GUIDANCE = [
   MARKUP_STYLE_RULE,
   'Start with <div data-design="tw" className="@container …">. Use theme tokens, e.g. bg-muted.',
   'onClick= is rejected; inline style= is allowed. ONE <Helmet> holds <style> and a <script>: an ES module in the document, declared names bound as Solid signals with signal/query/mutation from page.',
-  'Data: <Import name="d" src="ref:<id>" /><Query name="q">{`select … from d.rows`}</Query> (SQLite) in Helmet, then <Chart data="$q" viz={{kind:"vega-lite",spec:{…}}} />.',
+  'Data: <Import name="d" src="/a/<id>" /><Query name="q">{`select … from d.rows`}</Query> (SQLite) in Helmet, then <Chart data="$q" viz={{kind:"vega-lite",spec:{…}}} />.',
   'Filters: <Value name="x" /> in Helmet, <select value="$x" options="$q" /> in the body; $x in SQL.',
   COMPUTED_FIGURE_RULE,
 ].join(' ');

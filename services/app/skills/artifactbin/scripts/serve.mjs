@@ -16,8 +16,8 @@ Gotchas:
   - The preview adds the core runtime and serves it, the @afbin/ libraries and components, the
     platform stylesheet and fonts from its own origin, fetched once from the server (so it needs
     the network). A restrictive CSP blocks other remote subresources, connections, frames and
-    workers; ref: assets need local files. It is not a sandbox for hostile pages (use OS
-    isolation) and does not run publication validation.
+    workers; uploaded /a/ID/raw files need local copies. It is not a sandbox for hostile pages
+    (use OS isolation) and does not run publication validation.
   - Edits on disk show "File changed - Reload" (the project is polled every 1.5 s); the running
     page is never patched.
   - sql runs only in the published page: here it rejects with unavailable; publish, then check

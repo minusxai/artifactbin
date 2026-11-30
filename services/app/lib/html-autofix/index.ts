@@ -29,6 +29,7 @@ import {parse as parseJs} from 'acorn';
 import {initSync,parse as parseImports} from 'es-module-lexer';
 // Explicit .ts specifiers: the skill scripts load this module directly under Node in a source checkout (preview-html.mjs).
 import {sha256Hex} from '@artifactbin/utils/sha256';
+import {parseArtifactReference} from '@artifactbin/utils/artifact-address';
 import {applyEdits,atHeadStart,attribute,parseSource,type Element,type SourceDocument} from '../html-page/html-source.ts';
 import {repairCoreScript} from '../html-page/index.ts';
 import {normalizeDesignSelection} from '../html-page/design-system.ts';
@@ -230,7 +231,7 @@ function findProblems(html: string, options: AutofixOptions = {}): AutofixProble
 /** Why an install-metadata value would be ignored, or undefined when it is valid (the same limits as htmlPwaSettings). */
 function pwaMetaProblem(field: string, value: string): string | undefined {
   if (field === 'enabled') return value === 'true' || value === 'false' ? undefined : 'content must be true or false';
-  if (field === 'icon') return /^ref:[a-zA-Z0-9]{6,12}$/.test(value) ? undefined : 'content must be ref:ID of a readable image artifact (6-12 letters or digits)';
+  if (field === 'icon') return parseArtifactReference(value, 'bytes') ? undefined : 'content must be /a/ID/raw, the address of a readable image artifact';
   if (field === 'theme-color' || field === 'background-color') return /^#[0-9a-fA-F]{6}$/.test(value) ? undefined : 'content must be a six-digit hex color such as #234b35';
   if (field === 'name' || field === 'short-name') {
     const max = field === 'name' ? 100 : 30;

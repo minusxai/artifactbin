@@ -1,5 +1,6 @@
 import {z} from 'zod';
 import type { DatasetColumn, ColumnType } from '@artifactbin/contracts/sql';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 /** One schema parser for imports, catalog definitions and author declarations. */
 export function parseDatasetColumn(raw: unknown): DatasetColumn {
@@ -18,8 +19,10 @@ export function parseDatasetColumn(raw: unknown): DatasetColumn {
     if (Object.keys(constraints).some(k => !['memberOf','self'].includes(k))) throw new Error('Unknown user constraint');
     if (constraints.self !== undefined && typeof constraints.self !== 'boolean') throw new Error('self must be boolean');
     const scopes = constraints.memberOf;
-    if (scopes !== undefined && (!Array.isArray(scopes) || !scopes.length || scopes.some(s => typeof s !== 'string' || (s !== 'current' && !/^ref:[A-Za-z0-9]{6,12}$/.test(s))) || new Set(scopes).size !== scopes.length)) throw new Error('memberOf must be a nonempty array of unique document references or current');
-    column.constraints = {...(scopes !== undefined ? {memberOf:[...(scopes as string[])]} : {}), ...(constraints.self !== undefined ? {self:constraints.self as boolean} : {})};
+    // A document is named by its address (`/a/<id>`, the one reference parser) and stored that way, or `current`.
+    const memberOf = Array.isArray(scopes) ? scopes.map(scope => scope === 'current' ? scope : typeof scope === 'string' ? parseArtifactReference(scope, 'dataset')?.id ?? null : null) : undefined;
+    if (scopes !== undefined && (!memberOf || !memberOf.length || memberOf.some(scope => scope === null) || new Set(memberOf).size !== memberOf.length)) throw new Error('memberOf must be a nonempty array of unique document addresses (/a/<id>) or current');
+    column.constraints = {...(memberOf !== undefined ? {memberOf:memberOf.map(scope => scope === 'current' ? scope : artifactAddress(scope!, 'dataset'))} : {}), ...(constraints.self !== undefined ? {self:constraints.self as boolean} : {})};
   }
   return column;
 }

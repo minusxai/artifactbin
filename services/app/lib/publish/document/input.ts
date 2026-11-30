@@ -53,7 +53,7 @@ export interface ContentInputCtx {
    * one-of refusal for a body carrying no content.
    */
   creating?: boolean;
-  /** Resolve a `ref:<id>` against the caller's own artifacts. Absent ⇒ ref checks skipped (preview). */
+  /** Resolve an artifact reference (`/a/<id>`) against the caller's own artifacts. Absent ⇒ ref checks skipped (preview). */
   loadRef?: import('@/lib/datasets').ServerRefLoader;
   /**
    * "Is the caller already over their stored-byte quota?" — asked BEFORE a
@@ -113,8 +113,11 @@ export async function parseContentInput(body: Record<string, unknown>, ctx: Cont
         refs.push({id:imageId,kind:'image'});
       }
       if(pwa.icon&&ctx.loadRef){const icon=await ctx.loadRef(pwa.icon);if(icon?.format!=='image')return reply({error:'invalid_refs'},400);if(!refs.some(ref=>ref.id===pwa.icon))refs.push({id:pwa.icon,kind:'image'});}
-      if(assets.refs.length>128)return reply({error:'invalid_refs'},400);
+      if(assets.misaddressed.length)return reply({error:'invalid_refs',details:assets.misaddressed},400);
+      if(assets.refs.length+assets.linkRefs.length>128)return reply({error:'invalid_refs'},400);
       for(const id of assets.refs){if(refs.some(ref=>ref.id===id))continue;const asset=await ctx.loadRef?.(id);if(ctx.loadRef&&(!asset||!['image','file','pdf'].includes(asset.format)))return reply({error:'invalid_refs'},400);if(asset)refs.push({id,kind:asset.format});}
+      // A hyperlink to bytes is admitted when the publisher may read them; any other target stays a plain link.
+      for(const id of assets.linkRefs){if(refs.some(ref=>ref.id===id))continue;const asset=await ctx.loadRef?.(id);if(asset&&['image','file','pdf'].includes(asset.format))refs.push({id,kind:asset.format});}
       // The page's starter kind (`doc`: a page that is one editable region, opened for its editors on load). A replace
       // carries the stored one unless the body names another (lib/publish requests), so an agent's write keeps a doc a doc.
       const template=(STORY_TEMPLATE_NAMES as readonly unknown[]).includes(body.template)?{template:body.template as string}:{};

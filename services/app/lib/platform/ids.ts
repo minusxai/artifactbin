@@ -2,7 +2,7 @@
  * Identifiers.
  *
  * A FILE ID is the one identifier an artifact has: 6 chars of [a-zA-Z0-9],
- * serving as the API handle, the `ref:<id>` target, and the URL address
+ * serving as the API handle, the `/a/<id>` reference target, and the URL address
  * (/a/<id>) all at once. It is an ADDRESS, not a secret — read access is
  * decided by the visibility ACL (lib/artifacts.ts), never by id entropy.
  * Uniqueness comes from the primary key: at 62^6 (~57B) birthday collisions

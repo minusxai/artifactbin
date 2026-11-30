@@ -48,10 +48,10 @@ export interface ForkOverrides {
  * title would be a second write, rotating the `edit_id` the create reply just handed back.
  *
  * FORKING AN APP. A page that WRITES a dataset may only be published by someone who owns that
- * dataset (lib/dataflow/refs `validateRefs`), so a fork that kept the original's `ref:` was refused
+ * dataset (lib/dataflow/refs `validateRefs`), so a fork that kept the original's link was refused
  * for everyone but its owner — an app could not be forked at all. So the fork COPIES each dataset
  * the page writes and cannot write as the forker, under the forker's account, and repoints every
- * `ref:` to the copy (`writtenDatasetForkPlan`). Datasets the page only READS keep their id: a read
+ * link to the copy (`writtenDatasetForkPlan`). Datasets the page only READS keep their id: a read
  * is already permitted, and copying a live source would freeze it at the moment of the fork.
  */
 export async function forkArtifact(
@@ -199,7 +199,7 @@ export function forkRefusal(source: ArtifactRow): Reply | null {
   return null;
 }
 
-/** What one fork made: the copy, and a copied dataset per `ref:` it had to repoint. */
+/** What one fork made: the copy, and a copied dataset per link it had to repoint. */
 interface ForkResult {
   artifact: ArtifactRow;
   /** Empty for everything but an app — `forked_from` is the ORIGINAL dataset this copy was taken from. */

@@ -102,9 +102,13 @@ const staticallyImportedBy = (id: string, getModuleInfo: ModuleInfoOf, reaches: 
  * measured). One chunk holds them.
  */
 const ENTRY_HTTP = /[\\/]services[\\/]app[\\/]lib[\\/]http[\\/](?:live-stream|retry-lazily)\.ts$|vite[\\/]preload-helper/;
+const REFERENCE_GRAMMAR = /services\/(?:utils\/src\/artifact-address|contracts\/src\/legacy-ref-alias|app\/lib\/markdown\/href)\.ts$/;
 export const uiChunkName = (id: string, ctx: { getModuleInfo: ModuleInfoOf }): string | null => {
   const getModuleInfo: ModuleInfoOf = (module) => ctx.getModuleInfo(module);
   const info = getModuleInfo(id);
+  // The one artifact-reference grammar travels with lib/markdown's address rules, which load wherever a reference is
+  // read: a chunk the shell's preload table already names, never one more (scripts/__tests__/shell-size.test.mjs).
+  if (REFERENCE_GRAMMAR.test(id)) return 'href';
   if (ENTRY_HTTP.test(id) && staticallyImportedBy(id, getModuleInfo, (_, isEntry) => isEntry)) return 'http';
   // Every static reader dependency was already required before its frame. Keep those
   // shared leaves together rather than one compressed stream per local/hosted importer.

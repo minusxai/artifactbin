@@ -91,7 +91,7 @@ export interface ObjectStore {
  * Every key this app reads is IMMUTABLE: content-addressed (`kind/sha256` for
  * datasets and ref images) or version-addressed
  * (export objects use allocated immutable IDs). So caching at the STORE serves every reader —
- * the document build, `/query`, mutate, the `ref:` image route —
+ * the document build, `/query`, mutate, the `/a/<id>/raw` image route —
  * instead of one cache per caller, which is how a
  * dataset-only cache becomes four caches nobody can reason about.
  *

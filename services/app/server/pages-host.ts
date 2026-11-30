@@ -11,7 +11,7 @@
  *  2. HOST `<hex(id)>.<pages host>`: that document and nothing else — its standalone page at `/` (the
  *     `/raw` page under the document CSP, reader chrome off), its own doors (`/a/<id>/events`,
  *     `/events/frame`, …) and the public static runtime directories; and, anonymously, another artifact's
- *     `/a/<other>/raw` bytes the document embeds (a `ref:` image). Everything else is 404.
+ *     `/a/<other>/raw` bytes the document embeds (an `/a/<id>/raw` image). Everything else is 404.
  *     THE PAGE IS WHERE THE READER ARRIVES. The app page's frame is `https://<hex>.<pages host>/?…&_pt=<ticket>`:
  *     the ticket is spent here, before any byte of the document is produced, and the response that serves
  *     the document sets this document's own HOST-ONLY cookie (`__Host-afbin_pages` on https). Three cases:
@@ -226,7 +226,7 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
       if (origin !== null && originId !== hostId) return forbidden(origin, `may not call the document at ${pagesOriginFor(hostId, site)}`);
       if (pathname === '/') return page(request, hostId);
       if (doorOf(pathname, hostId)) return door(c, next, hostId, origin);
-      // The one exception: ANOTHER artifact's bytes a document embeds (`ref:` images and PDF cards,
+      // The one exception: ANOTHER artifact's bytes a document embeds (`/a/<id>/raw` images and PDF cards,
       // lib/dataflow/ref-data `/a/<id>/raw?v=`), answered to nobody — what anyone with the link may fetch,
       // never with this document's reader.
       const embedded = /^\/a\/([^/]+)\/raw$/.exec(pathname)?.[1];

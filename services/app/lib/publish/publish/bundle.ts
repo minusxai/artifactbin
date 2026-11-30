@@ -1,5 +1,6 @@
 import {parseHtml,type ParsedHtml} from '@/lib/html-page/html-source';
 import {createHash} from 'node:crypto';
+import {artifactAddress} from '@artifactbin/utils/artifact-address';
 import type { PublicationActor } from '@/lib/accounts';
 import {getArtifactById,getArtifactFor,recoverCreationIds,reserveIds} from '@/lib/artifacts';
 import {Reply,reply,thrownMessage} from '@/lib/http';
@@ -93,13 +94,13 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
    const row=reusable(path,mapping)?await getArtifactById(mapping.id):await getArtifactFor(actor,mapping.id);
    if(!row&&!reusable(path,mapping))throw new BundleFileRefusal('bundle_file_not_editable',path);
    // An unchanged file keeps what it published. An asset is served at its exact revision, so it must still be that
-   // one. A dataset is linked live (`ref:ID`) and is written to after publish (the page's sql):
+   // one. A dataset is linked live (`/a/ID`) and is written to after publish (the page's sql):
    // its head moving past the recorded revision is the dataset being used, not a conflict, and an unchanged CSV is
    // never re-imported over those rows. A CHANGED CSV takes `update`: a conditional replace of the recorded revision,
    // refused when a newer one exists (the content write's expectedVersion/expectedState), so newer rows are never overwritten.
    const moved=mapping.kind==='dataset'?!!row&&row.version<Number(mapping.revision):!!row&&String(row.version)!==mapping.revision;
    if(!row||moved||mapping.kind==='dataset'&&row.format!=='dataset'||mapping.kind==='asset'&&!['image','file','pdf'].includes(row.format))throw Error('Dependency mapping ownership or revision conflict');
-   return mapping.kind==='dataset'?'ref:'+row.id:assetAddress(row.id,String(row.version));
+   return mapping.kind==='dataset'?artifactAddress(row.id,'dataset'):assetAddress(row.id,String(row.version));
   },
   async update(input,mapping){
    const row=await getArtifactFor(actor,mapping.id);if(!row)throw new BundleFileRefusal('bundle_file_not_editable',input.path);
@@ -108,7 +109,7 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
    wrote.add(input.path);
    const updated=await update(mapping.id,payload,createHash('sha256').update(input.key+'_update').digest('hex'));const saved=updated.body;
    if(!ok(updated)||typeof saved.id!=='string')throw Error(typeof saved.error==='string'?saved.error:'Dependency update failed');
-   const revision=String(saved.version);return {id:saved.id,revision,state:typeof saved.state==='string'?saved.state:undefined,address:input.kind==='dataset'?'ref:'+saved.id:assetAddress(saved.id,revision)};
+   const revision=String(saved.version);return {id:saved.id,revision,state:typeof saved.state==='string'?saved.state:undefined,address:input.kind==='dataset'?artifactAddress(saved.id,'dataset'):assetAddress(saved.id,revision)};
   },
   async create(input){
    const requestKey=createHash('sha256').update(input.key).digest('hex');
@@ -116,7 +117,7 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
    wrote.add(input.path);
    const created=await create(dependencyBody,{idempotencyKey:requestKey,account});
    const saved=created.body;if(!ok(created)||typeof saved.id!=='string')throw Error(saved.error==='unsupported_file_type'?unsupportedFile(input.path):typeof saved.error==='string'?saved.error:'Dependency publication failed');
-   const revision=String(saved.version??1);return {id:saved.id,revision,state:typeof saved.state==='string'?saved.state:undefined,address:input.kind==='dataset'?'ref:'+saved.id:assetAddress(saved.id,revision)};
+   const revision=String(saved.version??1);return {id:saved.id,revision,state:typeof saved.state==='string'?saved.state:undefined,address:input.kind==='dataset'?artifactAddress(saved.id,'dataset'):assetAddress(saved.id,revision)};
   },
  },mappings,written);
  // A file this save wrote names this page; one it reused keeps what its recorded receipt says; a request names none.

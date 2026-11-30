@@ -24,11 +24,11 @@ export function builtWith(html) {
   return text || null;
 }
 
-/** Each <link rel="af-dataset" href="ref:ID" data-af-name="NAME"> of the page. */
+/** Each <link rel="af-dataset" href="/a/ID" data-af-name="NAME"> of the page. */
 export function datasetLinks(html) {
   return [...String(html ?? '').matchAll(/<link\b[^>]*>/gi)].flatMap(([tag]) => {
     if (!/\brel\s*=\s*["'][^"']*\baf-dataset\b/i.test(tag)) return [];
-    const id = /\bhref\s*=\s*["']ref:([A-Za-z0-9]{6,12})["']/i.exec(tag)?.[1];
+    const id = /\bhref\s*=\s*["']\/a\/([A-Za-z0-9]{6,12})(?:-[^"'/?#]*)?["']/i.exec(tag)?.[1];
     const name = /\bdata-af-name\s*=\s*["']([^"']+)["']/i.exec(tag)?.[1];
     return id ? [{id, name: name ?? id}] : [];
   });

@@ -59,17 +59,17 @@ const at = (source, offset) => {
   const before = source.slice(0, offset);
   return {line: before.split('\n').length, column: offset - before.lastIndexOf('\n')};
 };
-/** Starter placeholders still in the page, as autofix problems: a ref: link with no real ID, and
+/** Starter placeholders still in the page, as autofix problems: an /a/ link with no real ID, and
  * bracketed text from the starter it was copied from. */
 export function placeholderProblems(source, texts = pagePlaceholders(source)) {
   const problems = [];
-  // A ref: in a tag the page renders; one in a comment (a starter's own usage line) is not a link.
+  // An /a/ link in a tag the page renders; one in a comment (a starter's usage line) is not.
   const code = source.replace(/<!--[\s\S]*?-->|^[ \t]*\/\/.*$/gm, m => ' '.repeat(m.length));
-  for (const match of code.matchAll(/\b(?:href|src)\s*=\s*["']ref:([^"']*)["']/gi))
+  for (const match of code.matchAll(/\b(?:href|src)\s*=\s*["']\/a\/([^"'/?#-]*)[^"']*["']/gi))
     if (!/^[A-Za-z0-9]{6,12}$/.test(match[1]))
       problems.push({rule: 'starter-placeholder', ...at(source, match.index), snippet: match[0],
-        message: `ref:${match[1]} is a starter placeholder: link the data file by its path ` +
-          '(href="./FILE.csv") or put a real ID after ref:'});
+        message: `/a/${match[1]} is a starter placeholder: link the data file by its path ` +
+          '(href="./FILE.csv") or put a real ID after /a/'});
   for (const text of texts) {
     const offset = source.indexOf(text);
     if (offset >= 0) problems.push({rule: 'starter-placeholder', ...at(source, offset),

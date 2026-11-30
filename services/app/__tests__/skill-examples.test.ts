@@ -54,11 +54,11 @@ describe('installed native author examples',()=>{
    const first=await publishCommand({values:{server,create:true},positionals:[source]},options);
    const page=await get(first.id),byPath=Object.fromEntries(page.dependencyReceipts.map((r:any)=>[r.path,r]));
    expect(byPath['deliveries.csv']).toMatchObject({kind:'dataset',revision:'1'});expect(byPath['notes.csv']).toMatchObject({kind:'dataset',revision:'1'});
-   expect(page.html).toContain('ref:'+byPath['deliveries.csv'].id);
+   expect(page.html).toContain('/a/'+byPath['deliveries.csv'].id);
    // Each dataset is named by its file: the name its page links it by, and its title.
    for(const [file,name] of [['deliveries.csv','deliveries'],['notes.csv','notes']]){
     const id=byPath[file].id,dataset=await get(id);expect(dataset.title).toBe(file);
-    expect(page.html).toContain(`data-af-name="${name}" href="ref:${id}"`);
+    expect(page.html).toContain(`data-af-name="${name}" href="/a/${id}"`);
     const result=await pageSql(request(`/api/artifacts/${first.id}/sql`,{method:'POST',token:owner.token,json:{revision:'1',sql:`select count(*) as n from ${name}`}}),params(first.id));
     expect(result.status,await result.clone().text()).toBe(200);
     expect((await result.json()).rows).toEqual([{n:dataset.rowCount}]);

@@ -3,7 +3,8 @@ export const DESCRIPTION = `Set up a shared-app starter in one call: files, data
 --kind tracker (default) writes examples/tracker.html as index.html with only the chosen
   features, plus steps.mjs, guest.mjs and cleanup.mjs (its checks); publishes an empty entries
   dataset (name, grp, note, created_by; description with collab) with the rules the features
-  need, and fills its ref: id and title into index.html. --kind list is the tracker's list preset.
+  need, and fills its /a/ID link and title into index.html. --kind list is the tracker's list
+  preset.
 Tracker features: own-rows (signed-in people add entries and change or remove only their own);
   team (needs own-rows: a group the page is shared with by groups.mjs share PAGE --group GROUP
   --datasets changes every entry; a page share alone lets members change only theirs); collab
@@ -22,7 +23,7 @@ Examples:
   node scripts/new-app.mjs --title "Workshop seats" --without team,collab,table
 Gotchas: an unknown feature, or one whose requirement you drop, is refused (exit 2) with the fix.
   A rerun is safe: an existing file is kept (and listed as kept), never overwritten, and the
-  dataset the kept index.html links (its ref:) is reused, so nothing is created twice. The steps,
+  dataset the kept index.html links (its /a/ID) is reused, so nothing is created twice. The steps,
   guest and cleanup files need no reading or editing. Who may do what lives in the dataset's
   rules (node scripts/policy.mjs explain ID), and only there: the page shows its controls to a
   signed-in reader and reports a write the rules refuse. Rules decide who may write which rows;

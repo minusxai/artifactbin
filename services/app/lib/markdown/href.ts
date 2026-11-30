@@ -6,9 +6,9 @@
  *
  * - Links: http, https, mailto, tel, or relative (no scheme). Protocol-relative `//host` is another host, not a
  *   relative address, so it is refused.
- * - Images: https, relative (not `//host`), or an upload `ref:<id>`.
+ * - Images: https, relative (not `//host`), or an upload's bytes, `/a/<id>/raw` (the one reference parser).
  */
-import { ARTIFACT_REFERENCE_PATTERN } from '@artifactbin/contracts/artifact-reference';
+import { parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 const HIDDEN = /[\x00-\x20\x7f]|%(?:[01][0-9a-f]|20|7f)/gi;
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;
@@ -24,7 +24,7 @@ export function linkAllowed(href: string): boolean {
 }
 
 export function imageAllowed(src: string): boolean {
-  if (ARTIFACT_REFERENCE_PATTERN.test(src)) return true;
+  if (parseArtifactReference(src, 'bytes')) return true;
   const clean = src.replace(HIDDEN, '');
   const name = scheme(clean);
   return name ? name === 'https' : !PROTOCOL_RELATIVE.test(clean);

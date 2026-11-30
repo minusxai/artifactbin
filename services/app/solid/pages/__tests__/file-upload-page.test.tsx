@@ -63,7 +63,7 @@ describe('the file upload page', () => {
     expect(String(body.image).startsWith('data:image/png;base64,')).toBe(true);
     expect(body.title).toBe('logo');
     expect(body.parent_id).toBe('fold01');
-    expect(screen.getByLabelText('Copy file reference')).toHaveTextContent('ref:art_1');
+    expect(screen.getByLabelText('Copy file reference')).toHaveTextContent('/a/art_1/raw');
   });
 
   it('hands a glb to the 3D viewer and uploads it as a file with its model content type', async () => {

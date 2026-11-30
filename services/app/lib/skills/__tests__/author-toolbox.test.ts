@@ -236,7 +236,7 @@ it('summarizes a saved check per viewport so the file need not be reopened',asyn
  expect(bare).toContain('\nTested: 390x844: the page loads without errors\n');expect(bare).not.toMatch(/Tested: \n/);
  // Several linked datasets each name themselves before their read-back lines.
  const two=checkDigest({ok:true,smokePassed:true,reply:{...reply,permissions:[...reply.permissions,{id:'DATA34',name:'rows',lines:['Table public.rows']}]},checks:[{viewport,...clean,overflow:{viewport:390,content:390,fits:true},contrast:{checked:1,belowAA:0,unreadable:0,low:[]},steps:true,verified:['a']}]});
- expect(two).toContain('Who can do what:\ntargets (ref:DATA12):\nTable public.targets\n- Owner, editors: see and change everything.\nrows (ref:DATA34):\nTable public.rows\n\nNext, ');expect(two).toContain('check completed: smoke passed\n');
+ expect(two).toContain('Who can do what:\ntargets (/a/DATA12):\nTable public.targets\n- Owner, editors: see and change everything.\nrows (/a/DATA34):\nTable public.rows\n\nNext, ');expect(two).toContain('check completed: smoke passed\n');
  // A failed or flawed run points at the summary itself, as a pass does.
  expect(failed).toContain('fix what is named above, then run the check again.');expect(passed).not.toContain('fix what is named');
  // An overflow names the element that sticks out.
@@ -544,7 +544,7 @@ it('reads Built with from the page starter comment, and only datasets with a sto
  expect(builtWith(app)).toMatch(/^one HTML page; .* read and written with sql\.$/);expect(builtWith(app)).not.toContain('//');
  expect(builtWith('<!-- Example: x.\nBuilt with: one HTML page and\n  a CSV dataset. -->\n<p>x</p>')).toBe('one HTML page and a CSV dataset.');
  expect(builtWith('<p>no starter</p>')).toBeNull();
- const html='<link rel="af-dataset" data-af-name="targets" href="ref:DATA12"><link href="ref:DATA34" rel="af-dataset" data-af-name="rows"><link rel="stylesheet" href="ref:CSS123">';
+ const html='<link rel="af-dataset" data-af-name="targets" href="/a/DATA12"><link href="/a/DATA34" rel="af-dataset" data-af-name="rows"><link rel="stylesheet" href="ref:CSS123">';
  expect(datasetLinks(html)).toEqual([{id:'DATA12',name:'targets'},{id:'DATA34',name:'rows'}]);
  const client={request:async(route:string)=>route.endsWith('DATA12/policy')?{source:'v3',readBack:'Table public.targets\n- Owner, editors: see and change everything.\n'}:{source:'none',readBack:'Table public.rows\n- Owner, editors: see and change everything.'}};
  expect(await replyFacts(client,'https://h.test','PAGE12',html)).toEqual({id:'PAGE12',link:'https://h.test/a/PAGE12',permissions:[{id:'DATA12',name:'targets',lines:['Table public.targets','- Owner, editors: see and change everything.']}]});
@@ -552,7 +552,7 @@ it('reads Built with from the page starter comment, and only datasets with a sto
 it('checks a deck at deck viewports without --viewport and attaches the reply facts to a passing run',async()=>{
  const {checkCommand}=await import('../../../skills/artifactbin/scripts/check.mjs');
  const root=await tempDir('check-deck-',onTestFinished);
- const html='<link rel="af-dataset" data-af-name="sales" href="ref:DATA12"><script>// Built with: one HTML page from a SLIDES data block\n</script><section data-af-slide>One</section>';
+ const html='<link rel="af-dataset" data-af-name="sales" href="/a/DATA12"><script>// Built with: one HTML page from a SLIDES data block\n</script><section data-af-slide>One</section>';
  const sizes:string[]=[];
  const fetcher=async(input:any,init:any)=>{const url=new URL(String(input));
   if(url.pathname==='/a/PAGE12/raw')return new Response(html);
@@ -583,7 +583,7 @@ it('fails a published page that links a dataset but never reads it, and passes o
  const {checkCommand}=await import('../../../skills/artifactbin/scripts/check.mjs');
  const {checkDigest,toolFailure}=await import('../../../skills/artifactbin/scripts/toolbox-client.mjs');
  const root=await tempDir('check-unread-',onTestFinished);
- const html='<link rel="af-dataset" data-af-name="sales" href="ref:DATA12"><main>Total $1,240</main>';
+ const html='<link rel="af-dataset" data-af-name="sales" href="/a/DATA12"><main>Total $1,240</main>';
  let reads:Record<string,number>={};
  const fetcher=async(input:any,init:any)=>{const url=new URL(String(input));
   if(url.pathname==='/a/PAGE12/raw')return new Response(html);
@@ -675,19 +675,19 @@ it('publish refuses an empty page and starter placeholders by line, and drops ha
    await writeFile(file,empty);
    await expect(publishCommand({values:{create:true},positionals:[file]},options)).rejects.toMatchObject({code:'empty_page',exit:2,recovery:expect.stringContaining('Write the page into index.html')});
   }
-  await writeFile(file,'<!doctype html>\n<title>[Tracker name]</title>\n<link rel="af-dataset" data-af-name="t" href="ref:DATASET_ID">\n<p>Hi</p>');
+  await writeFile(file,'<!doctype html>\n<title>[Tracker name]</title>\n<link rel="af-dataset" data-af-name="t" href="/a/DATASET_ID">\n<p>Hi</p>');
   const refused=await publishCommand({values:{create:true},positionals:[file]},options).catch((error:any)=>error);
   expect(refused).toMatchObject({code:'autofix_refused'});
   expect(refused.details.autofix.problems.map((p:any)=>[p.rule,p.line])).toEqual([['starter-placeholder',2],['starter-placeholder',3]]);
-  expect(refused.details.autofix.report).toContain('ref:DATASET_ID is a starter placeholder: link the data file by its path (href="./FILE.csv") or put a real ID after ref:');
+  expect(refused.details.autofix.report).toContain('/a/DATASET_ID is a starter placeholder: link the data file by its path (href="./FILE.csv") or put a real ID after /a/');
   expect(refused.details.autofix.report).toContain('starter placeholder [Tracker name] is still in the page');
   expect(sent).toEqual([]);
-  // A starter's own code and comments are not placeholders: an index expression, a ref: in a comment.
+  // A starter's own code and comments are not placeholders: an index expression, an /a/ link in a comment.
   const {placeholderProblems}=await import('../../../skills/artifactbin/scripts/toolbox-publish-guard.mjs');
   const deck=await readFile(new URL('../../../skills/artifactbin/examples/deck.html',import.meta.url),'utf8');
   expect(placeholderProblems(deck).map((p:any)=>p.snippet)).not.toContain('[DATASET]');
   expect(placeholderProblems(deck).filter((p:any)=>p.snippet.startsWith('href'))).toEqual([]);
-  expect(placeholderProblems('<script>\n// add <link href="ref:ID">\n</script><!-- <link href="ref:ID"> --><p>x</p>',new Set())).toEqual([]);
+  expect(placeholderProblems('<script>\n// add <link href="/a/ID">\n</script><!-- <link href="/a/ID"> --><p>x</p>',new Set())).toEqual([]);
   // A CSV with a header and no rows is an empty table: its columns are declared, so the server accepts it.
   const {emptyTable}=await import('../../../skills/artifactbin/scripts/toolbox-publish-guard.mjs');
   expect(emptyTable('.csv','deal_id,"note, text",created_by\n')).toEqual({columns:[{name:'deal_id',type:'string'},{name:'note, text',type:'string'},{name:'created_by',type:'string'}]});

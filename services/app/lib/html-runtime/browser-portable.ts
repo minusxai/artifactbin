@@ -1,6 +1,7 @@
 import {isRuntimeCoreSrc} from '../html-page/core-script';
 import {admitInitialInlineScripts,INLINE_SCRIPT_POLICY} from './inline-scripts';
 import {sha256Hex} from '@artifactbin/utils/sha256';
+import {parseArtifactReference} from '@artifactbin/utils/artifact-address';
 import { recoverPortableSource,recoverPortableRendering,portableRenderedDigest } from './portable-source';
 import { portableScript } from './portable';
 import type { PortableCopyOptions } from './portable-contract';
@@ -43,7 +44,7 @@ export function serializePortableCopy(options: PortableCopyOptions): string {
    if(portable.identity){config.pageId=portable.identity.artifactId;config.revision=portable.identity.baseRevision;}
    config.savedNodeIds=[...target.querySelectorAll('[data-af-id]')].map(node=>node.getAttribute('data-af-id'));
    config.backends=[...target.querySelectorAll('link[data-af-name]')].filter(node=>(node.getAttribute('rel')??'').split(/\s+/).includes('af-dataset')).map(node=>node.getAttribute('data-af-name'));
-   config.bindings=Object.fromEntries([...target.querySelectorAll('link[data-af-name][href^="ref:"]')].map(node=>[node.getAttribute('data-af-name'),node.getAttribute('href')!.slice(4)]));
+   config.bindings=Object.fromEntries([...target.querySelectorAll('link[data-af-name][href]')].flatMap(node=>{const id=parseArtifactReference(node.getAttribute('href')!,'dataset')?.id;return id?[[node.getAttribute('data-af-name'),id]]:[];}));
    if(options.privateState)config.initialState=options.privateState;
    copy.textContent=JSON.stringify(config).replace(/</g,'\\u003c');
   }

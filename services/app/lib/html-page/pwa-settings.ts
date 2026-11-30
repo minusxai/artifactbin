@@ -15,7 +15,7 @@ export function readPwaSettings(source:string):PwaSettings{return htmlPwaSetting
 export function writePwaSettings(source:string,settings:PwaSettings):string{
  for(const key of keys)if(settings[key]!==undefined&&!valid(key,settings[key]!))throw Error(`Invalid PWA ${key}`);
  const document=parseSource(source);
- const tags=keys.filter(key=>settings[key]!==undefined).map(key=>`<meta name="${metaName(key)}" content="${escapeHtml((key==='icon'?'ref:':'')+settings[key]!)}">`);
+ const tags=keys.filter(key=>settings[key]!==undefined).map(key=>`<meta name="${metaName(key)}" content="${escapeHtml(key==='icon'?`/a/${settings[key]}/raw`:String(settings[key]))}">`);
  const obsolete=document.elements.filter(element=>element.parentNode===document.head&&element.tagName==='meta'&&keys.some(key=>attribute(element,'name')===metaName(key)));
  return applyEdits(source,[...obsolete.map(element=>removeElement(source,element)),...(tags.length?[atHeadStart(document,tags)]:[])]);
 }

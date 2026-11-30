@@ -1,6 +1,6 @@
 /**
  * Internal: what new-app.mjs's starters share (files copied without overwriting, a dataset
- * published once and reused through the ref: the kept page links it by, the page's placeholders
+ * published once and reused through the /a/ID link the kept page has, the page's placeholders
  * filled, the publish step). The tracker's trimming is toolbox-tracker.mjs.
  * Used by: new-app.mjs.
  */
@@ -26,13 +26,13 @@ export async function create(file, bytes) {
     throw error;
   }
 }
-/** The dataset the page links as `extra.name` (its ref:, kept from an earlier run), or a new one
+/** The dataset the page links as `extra.name` (its /a/ID, kept from an earlier run), or a new one
  * published from FILE (extra: publish flags). People write its rows, so it is linked by id, never
  * by path: a page publish must not replace them. */
 export async function dataset(page, file, title, server, options, extra) {
   const html = String(await optionalFile(page) ?? '');
   for (const [tag] of html.matchAll(/<link\b[^>]*>/gi)) {
-    const id = /\shref\s*=\s*["']ref:([A-Za-z0-9]{6,12})["']/i.exec(tag)?.[1];
+    const id = /\shref\s*=\s*["']\/a\/([A-Za-z0-9]{6,12})["']/i.exec(tag)?.[1];
     if (id && new RegExp(`\\sdata-af-name\\s*=\\s*["']${extra.name}["']`, 'i').test(tag))
       return {id, reused: true};
   }
@@ -43,7 +43,7 @@ export async function dataset(page, file, title, server, options, extra) {
 /** index.html with the starter's placeholders that are still there replaced. */
 export function fill(html, starter, {title, ids}) {
   const placeholder = /<title>(\[[^\]<]+\])<\/title>/.exec(starter)?.[1];
-  const out = html.replaceAll('ref:DATASET_ID', 'ref:' + ids.own);
+  const out = html.replaceAll('/a/DATASET_ID', '/a/' + ids.own);
   // The name is the <title> and the page's heading, both painted before any script runs.
   return placeholder ? out.replaceAll(placeholder, htmlText(title)) : out;
 }

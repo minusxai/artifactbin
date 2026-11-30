@@ -7,11 +7,11 @@
  * Comment rules on top of the module's: person and agent-session mention links are classified (`data-mx-link`
  * `person` / `session`) so the thread hydrates them into its mention components; an image is shown through the
  * document's first-view asset route (`/a/<document>/assets?u=<src>`, same-origin, read access checked there), an
- * upload `ref:<id>` at `/a/<id>/raw`. Without a document to route through, image syntax shows as typed.
+ * upload at its own bytes address, `/a/<id>/raw`. Without a document to route through, image syntax shows as typed.
  */
 import { createContext, createSignal } from 'solid-js';
 import type * as Display from '@/lib/markdown/display';
-import { ARTIFACT_REFERENCE_PATTERN } from '@artifactbin/contracts/artifact-reference';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import { isSessionMentionHref } from '@/lib/annotations/session-mentions';
 import { isPersonMentionHref } from '@/lib/document/person-mentions';
 
@@ -43,10 +43,10 @@ export function commentDisplay(): DisplayModule | undefined {
 const classifyCommentLink = (href: string): 'person' | 'session' | null =>
   isPersonMentionHref(href) ? 'person' : isSessionMentionHref(href) ? 'session' : null;
 
-/** An upload's own address (`ref:<id>` → `/a/<id>/raw`), or null for any other source. */
+/** An upload's own address (`/a/<id>/raw`, its query kept), or null for any other source. */
 export const uploadAddress = (src: string): string | null => {
-  const upload = ARTIFACT_REFERENCE_PATTERN.exec(src)?.[1];
-  return upload ? `/a/${upload}/raw` : null;
+  const upload = parseArtifactReference(src, 'bytes');
+  return upload ? `${artifactAddress(upload.id, 'bytes')}${upload.search ? `?${upload.search}` : ''}${upload.hash}` : null;
 };
 /** Where a comment image's source is shown from, for the document `artifactId`. */
 export const commentImageAddress = (artifactId: string) => (src: string): string =>

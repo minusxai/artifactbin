@@ -11,7 +11,7 @@
  *    hold (lib/live-regions/href, the editor's and the server's own rule), then applied to the selection, the link at
  *    the caret, or inserted as linked text.
  *  - the IMAGE dialog (the toolbar's Image, or the slash menu's): an image address and its alt text, refused here unless
- *    it is one a document may hold (lib/markdown imageAllowed: https, a path on this site or an upload `ref:<id>`; an
+ *    it is one a document may hold (lib/markdown imageAllowed: https, a path on this site or an upload's `/a/<id>/raw`; an
  *    address typed without a scheme, `host.example/x.png`, is read as https), then inserted at the caret. No uploads.
  *  - the SLASH MENU, opened by `/` at an empty block's start, at the caret: the focus moves to its filter, typing
  *    narrows it, arrows and Enter choose, Escape closes it and leaves the `/` where it is; choosing removes the `/`
@@ -142,7 +142,7 @@ function ImageControl(props: { ui: RegionUi; asked?: Accessor<number> }): JSX.El
   };
   const apply = () => {
     const source = imageSource(src());
-    if (!source) { setError('Use an https image address or an upload (ref:…).'); return; }
+    if (!source) { setError('Use an https image address or an upload (/a/…/raw).'); return; }
     leaveSlash();
     props.ui.command('image', { src: source, alt: alt().trim() });
     close(true);

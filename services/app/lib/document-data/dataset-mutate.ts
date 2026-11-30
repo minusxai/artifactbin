@@ -2,7 +2,7 @@ import { assertWriteCommit, datasetWriteAccess, tableMutationPolicy, type Datase
 import { artifactState, completeMutationReceipt, type MutationReceipt, commitDatasetWrite, type ArtifactRow, mutationInvocation } from '@/lib/artifacts';
 import { artifactQuery } from '@/lib/artifacts/table';
 import { LIVE_ARTIFACT_SQL } from '@/lib/artifact-access';
-import {validateUserWrites, DatasetError, throttlePublicMutation, catalogOf, loadDatasetRows, storeDatasetRows} from '@/lib/datasets';
+import {validateUserWrites, memberOfDocumentIds, DatasetError, throttlePublicMutation, catalogOf, loadDatasetRows, storeDatasetRows} from '@/lib/datasets';
 import { recheckMutation } from './dataset-policy';
 import {SIGN_IN_REQUIRED} from '@artifactbin/contracts/sign-in-required';
 import {analyzeSql} from '@artifactbin/sql/core';
@@ -289,9 +289,9 @@ export async function mutateDataset(
   }
 }
 
-/** The documents a table's user columns name in memberOf (`doc:<id>`): their membership is read at commit, so they are locked first. */
+/** The documents a table's user columns name in memberOf (`/a/<id>`): their membership is read at commit, so they are locked first. */
 function memberOfDocuments(columns:readonly import('@artifactbin/contracts/sql').DatasetColumn[]):string[]{
- return [...new Set(columns.filter(c=>c.type==='user').flatMap(c=>c.constraints?.memberOf??[]).filter(ref=>ref!=='current').map(ref=>ref.slice(4)))];
+ return [...new Set(memberOfDocumentIds(columns.filter(c=>c.type==='user').flatMap(c=>c.constraints?.memberOf??[])))];
 }
 
 /** The one stored table a direct write names, by SQLite's own analysis of it over the dataset's catalog. */

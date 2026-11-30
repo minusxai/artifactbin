@@ -8,7 +8,7 @@
  *   optional adapter.fileUrl resolves previews.
  * Events: af-change (cancelable) with detail {value, reason: 'upload'|'remove'}.
  * Examples:
- *   <link rel="af-dataset" data-af-name="attachments" href="ref:DATASET_ID" data-af-mode="live">
+ *   <link rel="af-dataset" data-af-name="attachments" href="/a/DATASET_ID" data-af-mode="live">
  *   <af-file-upload dataset="attachments" multiple accept="text/plain"></af-file-upload>
  *   import {bindFileUpload} from '@afbin/apollo';
  *   const binding=bindFileUpload(document.querySelector('af-file-upload'),

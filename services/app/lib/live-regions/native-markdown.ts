@@ -5,7 +5,7 @@
  *
  * The shared rules apply as everywhere (lib/markdown/display.ts): a single newline is a line break, bare addresses
  * link only with a scheme or `www.`, raw HTML is text. The fit, for what the document schema cannot hold:
- * - an image (the shared rule's sources: https, relative or an upload `ref:<id>`; any other stays the text it was typed
+ * - an image (the shared rule's sources: https, relative or an upload's `/a/<id>/raw`; any other stays the text it was typed
  *   as) is kept with its alt and title, but no mark: a document's image carries none (native-schema.ts), so one inside
  *   a link or bold is kept alone;
  * - a mark the schema lacks (strikethrough) is dropped and its text kept;

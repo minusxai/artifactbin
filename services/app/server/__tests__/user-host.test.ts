@@ -158,6 +158,14 @@ it('serves referenced public/unlisted image bytes on raw and native resolve, and
  await setVisibility(linked.id, 'private');
  expect((await server.request(`${base}/a/${image.id}/raw`,{headers:{authorization:`Bearer ${user.token}`}})).status).toBe(404);
 });
+it('serves bytes a page names by their address, /a/<id>/raw, as it does the ref: alias; a link to a page address admits nothing',async()=>{
+ const user=await owner(),png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64');
+ const upload=async()=>{const response=await publish(request('/api/artifacts?visibility=unlisted', {method:'POST',headers:{'content-type':'image/png',authorization:`Bearer ${user.token}`},body:new Uint8Array(png)}));expect(response.status).toBe(201);return (await response.json()).id as string;};
+ const shown=await upload(),linked=await upload(),navigated=await upload(),server=app();
+ await page(user.token,'unlisted',{html:`<h1>Bytes by address</h1><img src="/a/${shown}/raw?w=320"><a href="/a/${linked}/raw">file</a><a href="/a/${navigated}">its page</a>`});
+ for(const path of [`/a/${shown}/raw`,`/a/${linked}/raw`]){const response=await server.request(base+path);expect(response.status,path).toBe(200);await response.body?.cancel();}
+ expect((await server.request(`${base}/a/${navigated}/raw`)).status).toBe(404);
+});
 it('exposes the same eligible public-view URL on reads, replacements and the app bootstrap',async()=>{
  const user=await owner(),post=await page(user.token),server=app();
  const headResponse=await server.request(`https://app.example.test/api/artifacts/${post.id}`,{headers:{authorization:`Bearer ${user.token}`}});

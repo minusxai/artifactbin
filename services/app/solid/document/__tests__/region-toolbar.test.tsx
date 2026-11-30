@@ -192,7 +192,7 @@ describe('the image dialog', () => {
     for (const unsafe of ['javascript:alert(1)', 'data:image/png;base64,AA', 'http://i.example/p.png', '//host.example/p.png', '   ']) {
       fireEvent.input(field, { target: { value: unsafe } });
       fireEvent.click(screen.getByRole('button', { name: 'Insert image' }));
-      expect(screen.getByText('Use an https image address or an upload (ref:…).')).toBeVisible();
+      expect(screen.getByText('Use an https image address or an upload (/a/…/raw).')).toBeVisible();
     }
     expect(page.commands).toEqual([]);
     fireEvent.input(field, { target: { value: ' https://i.example/c.png ' } });
