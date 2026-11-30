@@ -7,7 +7,7 @@
  * Postgres engine on a loopback socket (test-support pglite-wire), so every connector run is a Parse message on the
  * wire, counted by the statement's text.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { artifactChannel } from '@artifactbin/contracts/live-channels';
 import { startPgliteWire, type PgliteWire } from '@artifactbin/test-support/pglite-wire';
 import { overrideConfig } from '@/lib/platform/config';
@@ -63,11 +63,18 @@ const cachedRows = async (datasetId: string) => (await (await getDb()).query<{ q
   'SELECT query_key, computed_at, refreshing_since FROM live_query_results WHERE dataset_id = $1', [datasetId])).rows;
 /** Every cached row of `datasetId` older than any refresh interval. */
 const age = async (datasetId: string) => { await (await getDb()).query("UPDATE live_query_results SET computed_at = now() - interval '2 days' WHERE dataset_id = $1", [datasetId]); };
-/** The NOTIFYs on a dataset's channel while `during` runs (lib/publish/realtime: what wakes a page's data stream). */
-async function notified(datasetId: string, during: () => Promise<unknown>): Promise<string[]> {
+/**
+ * The NOTIFYs on a dataset's channel while `during` runs (lib/publish/realtime: what wakes a page's data stream):
+ * waits for `expected` of them, or, expecting none, gives a stray one a moment to arrive.
+ */
+async function notified(datasetId: string, expected: number, during: () => Promise<unknown>): Promise<string[]> {
   const heard: string[] = [];
   const stop = await (await getDb()).listen(artifactChannel(datasetId), (payload) => heard.push(payload));
-  try { await during(); await settleQueryRefreshes(); await new Promise((r) => setTimeout(r, 20)); } finally { await stop(); }
+  try {
+    await during(); await settleQueryRefreshes();
+    if (expected) await vi.waitFor(() => expect(heard.length).toBeGreaterThanOrEqual(expected));
+    else await new Promise((r) => setTimeout(r, 50));
+  } finally { await stop(); }
   return heard;
 }
 async function shop(mark: string, extra: (mark: string) => string = TOTAL) {
@@ -89,6 +96,9 @@ it('answers a second identical read from the cached row, without running it on t
   expect(second.body.rows).toEqual([{ total: 16, mark: 'm-hit' }]);
   expect(second.body.source).toEqual({ kind: 'cached', at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/) });
   expect(runs('m-hit')).toBe(1);
+  expect(await cachedRows(id)).toHaveLength(1);
+  // A statement the connection refuses (it runs read-only) keeps nothing, and refuses again the next time.
+  for (let i = 0; i < 2; i++) expect((await sql(page, alice, 'delete from shop.sales.orders')).status).toBe(403);
   expect(await cachedRows(id)).toHaveLength(1);
 });
 
@@ -137,10 +147,10 @@ it('wakes the page\'s data stream when a refresh changes the answer, and stays q
   const { alice, id, page } = await shop('m-wake');
   await door(page, alice, 'total');
   await age(id);
-  expect(await notified(id, () => door(page, alice, 'total'))).toEqual([]);
+  expect(await notified(id, 0, () => door(page, alice, 'total'))).toEqual([]);
   await age(id);
   await wire.db.query('update sales.orders set amount = 50 where id = 1');
-  expect(await notified(id, () => door(page, alice, 'total'))).toHaveLength(1);
+  expect(await notified(id, 1, () => door(page, alice, 'total'))).toHaveLength(1);
   // The stream a reader holds open for the page turns that wakeup into a `data` frame naming the page's link.
   const controller = new AbortController();
   const response = await eventsRoute(new Request(`http://localhost:3000/a/${page}/events`, { headers: { authorization: `Bearer ${alice.token}` }, signal: controller.signal }), params(page));
@@ -180,7 +190,7 @@ it('lets only the page\'s owner and editors drop its cached rows, and wakes its 
   expect((await refresh(page, carol)).status).toBe(403);
   expect((await refresh(page, null)).status).toBe(401);
   expect(await cachedRows(id)).toHaveLength(1);
-  const heard = await notified(id, async () => expect((await refresh(page, bob)).status).toBe(200));
+  const heard = await notified(id, 1, async () => expect((await refresh(page, bob)).status).toBe(200));
   expect([await cachedRows(id), heard.length]).toEqual([[], 1]);
   await wire.db.query('update sales.orders set amount = 1 where id = 1');
   expect((await door(page, alice, 'total')).body).toMatchObject({ rows: [{ total: 13 }], source: { kind: 'live' } });
