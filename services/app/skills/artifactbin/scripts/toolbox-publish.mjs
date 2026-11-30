@@ -141,8 +141,8 @@ intent.source.output=path.join(path.dirname(file),path.basename(file,
    extension)+'.canonical-'+intent.key.slice(0,8)+(type==='html'?'.html':extension||'.bin'));
  const journal=await createJournal(intent,{file:values.request,root:client.root,project:root});
  const published=await watched(client,await finishPublication(await resumeJournal(journal,client,
-  'publish').catch(error=>{error=signedGroupRefusal(error,options.env);throw groupRefusal(error,
-   'group_publish_refused','Refused: a Member '+
+  'publish').catch(error=>{const signed=signedGroupRefusal(error,options.env);if(signed!==error)
+   throw signed;throw groupRefusal(error,'group_publish_refused','Refused: a Member '+
    'publishes only new HTML pages; anything else needs a group Admin.',
    'Ask a group Admin or use --personal. Do not resume this journal.');
   })),options);

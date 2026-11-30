@@ -64,6 +64,10 @@ it('at editor level publishes a page with a CSV dependency into its group via pu
 it('at member level is refused in plain words: a group sign-in publishes at editor level',async()=>{
  const host=await composed(),{eve,team}=await world(host,false);
  const member=await eve.asGroup(team.id,'member'),agent=await agentHome(host,member.token,team.id,'member');
- await expect(publishCommand({values:{create:true},positionals:[agent.file]},agent.options)).rejects.toMatchObject({code:'group_publish_refused',exit:3});
+ const refused={code:'group_publish_refused',exit:3,message:expect.stringContaining('at a level that cannot publish')};
+ await expect(publishCommand({values:{create:true},positionals:[agent.file]},agent.options)).rejects.toMatchObject(refused);
+ // A page with no dependency is refused by the create itself (403), in the same words.
+ await writeFile(agent.file,PAGE.replace(/<link rel="af-dataset"[^>]*>\n/,''));
+ await expect(publishCommand({values:{create:true,group:team.id},positionals:[agent.file]},agent.options)).rejects.toMatchObject(refused);
  expect(await sql('SELECT id FROM artifacts WHERE group_id=$1',[team.id])).toEqual([]);
 });
