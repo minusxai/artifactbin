@@ -5,7 +5,6 @@
       "@/lib/artifacts/identities"
     ],
     "services/app/__tests__/document-serving-headers.test.ts": [
-      "@/lib/object-store/image-store",
       "@/lib/object-store/pdf-store"
     ],
     "services/app/__tests__/harness.ts": [

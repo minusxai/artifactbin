@@ -9,8 +9,7 @@ import { mintAccountToken as mintToken, request, useAppHarness, params } from '@
 import { GET as rawRoute, HEAD as rawHead } from '@/app/a/[id]/raw/route';
 import { GET as eventsRoute } from '@/app/a/[id]/events/route';
 import { POST as createArtifactRoute } from '@/app/api/artifacts/route';
-import { ObjectUnavailable } from '@/lib/object-store';
-import * as imageStore from '@/lib/object-store/image-store';
+import { ObjectUnavailable, objectStore } from '@/lib/object-store';
 import * as pdfStore from '@/lib/object-store/pdf-store';
 import { nativeHtml } from './native-html-fixture';
 
@@ -80,7 +79,8 @@ describe('/a/:id/raw', () => {
   it('answers bytes the store will not give with an uncached 503', async () => {
     const image = await create({ title: 'px', image: PIXEL });
     const pdf = await create({ title: 'doc', pdf: samplePdfDataUrl(1) });
-    vi.spyOn(imageStore, 'loadImage').mockRejectedValue(new ObjectUnavailable('image/x'));
+    // The image route reads through the store; the PDF route through its stream.
+    vi.spyOn(objectStore(), 'get').mockRejectedValue(new ObjectUnavailable('image/x'));
     vi.spyOn(pdfStore, 'loadPdfStream').mockRejectedValue(new ObjectUnavailable('pdf/x'));
     for (const { id } of [image, pdf]) {
       const res = await rawRoute(request(`/a/${id}/raw`), params(id));

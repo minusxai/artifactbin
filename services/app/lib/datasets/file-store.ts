@@ -1,5 +1,5 @@
 /** Allowlisted file uploads: bounded bytes, content-addressed storage, inert streaming downloads. */
-import {type ContentObjects, objectKey, objectStore, ObjectUnavailable, PDF_CONTENT_TYPE} from '@/lib/object-store';
+import {type ContentObjects, objectKey, objectResponse, objectStore, ObjectUnavailable, PDF_CONTENT_TYPE} from '@/lib/object-store';
 import { createHash } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { MAX_FILE_BYTES } from '@/lib/platform';
@@ -120,9 +120,12 @@ export async function serveStoredFile(request: Request, row: { id: string; meta:
           `inline; ${filenameParameters}`, { cacheControl: 'no-store', cors, etag: inlinePdf.etag });
       }
     }
-    if (request.method === 'HEAD') return new Response(null, { headers });
-    const stream = await objectStore().getStream(meta.objectKey);
-    return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { headers });
+    const key = meta.objectKey;
+    return await objectResponse(request, key, headers, async () => {
+      if (request.method === 'HEAD') return new Response(null, { headers });
+      const stream = await objectStore().getStream(key);
+      return new Response(Readable.toWeb(stream) as ReadableStream<Uint8Array>, { headers });
+    });
   } catch (error) {
     if (error instanceof ObjectUnavailable) return new Response('asset unavailable', { status: 503, headers: common });
     throw error;

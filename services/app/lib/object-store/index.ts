@@ -82,6 +82,11 @@ export interface ObjectStore {
    * reason ObjectUnavailable exists.
    */
   getStream(key: string, range?: ByteRange): Promise<Readable>;
+  /**
+   * A 60-second signed GET of the key, for an edge that fetches the bytes itself (./delivery). Only a store another
+   * process can fetch from has one: S3. Signing is local (no request), and the link names one object.
+   */
+  signedRead?(key: string): Promise<URL>;
   delete(key: string): Promise<void>;
 }
 
@@ -221,6 +226,9 @@ export function createS3Store(config: S3Config, timeouts: { connectionTimeout: n
       }), { expiresIn: 60, signableHeaders: new Set(['content-type']) });
       return { url, contentType };
     },
+    async signedRead(key) {
+      return new URL(await getSignedUrl(client, new GetObjectCommand({ Bucket: config.bucket, Key: storageKeyFor(config, key) }), { expiresIn: 60 }));
+    },
     async put(key, body, contentType) {
       await client.send(new PutObjectCommand({
         Bucket: config.bucket, Key: storageKeyFor(config, key), Body: body,
@@ -305,9 +313,10 @@ export function createLocalStore(dir: string): ObjectStore {
     },
   };
 }
-export { IMAGE_CONTENT_TYPES, loadImage, storeImage } from './image-store';
+export { IMAGE_CONTENT_TYPES, imageObject, loadImage, storeImage } from './image-store';
 export type { ImageMeta } from './image-store';
 export { PDF_CONTENT_TYPE, loadPdfStream, pdfFilename, pdfMetaOf, pdfPageCount, storePdf } from './pdf-store';
 export type { PdfMeta } from './pdf-store';
 export { prepareObjects, readingPrepared } from './prepared-objects';
+export { bytesHere, deliverObject, objectResponse } from './delivery';
 export type { ContentObjects, PreparedObject } from './prepared-objects';

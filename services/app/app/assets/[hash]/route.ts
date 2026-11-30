@@ -27,7 +27,7 @@
  * unknown hash is a 404 because this is a read
  * whose key comes from the CALLER, so a miss is routine rather than an anomaly.
  */
-import { objectStore, pdfFilename } from '@/lib/object-store';
+import { objectResponse, objectStore, pdfFilename } from '@/lib/object-store';
 import { VARIANT_CONTENT_TYPE } from '@/lib/images';
 import { fileNameFromUrl } from '@/lib/ui-runtime/file-display';
 import { webAssetByHash } from '@/lib/publish';
@@ -82,27 +82,25 @@ export async function GET(request: Request, ctx: { params: Promise<{ hash: strin
    */
   const width = new URL(request.url).searchParams.get('w');
   const narrow = row.small_object_key && width !== null && Number(width) === row.small_width;
-  let bytes: Buffer;
-  try {
-    bytes = await objectStore().get(narrow ? row.small_object_key! : row.object_key);
-  } catch {
-    // A row promising bytes the store will not give is corruption or broken
-    // credentials — but this is a public asset address, and answering a caller
-    // with a 500 for it would turn our fault into their broken page. 404.
-    return new Response('not found', { status: 404 });
-  }
-  return new Response(new Uint8Array(bytes), {
-    status: 200,
-    // Built fresh per response: @hono/node-server writes the computed
-    // Content-Length back INTO this object, so a shared constant would
-    // announce the first body's length for every later one.
-    // A `w=` hit is always an image row (only an image is stored at two
-    // widths), so the narrow branch never changes the disposition — the two
-    // decisions are independent and both are made here.
-    headers: {
-      'Content-Type': narrow ? VARIANT_CONTENT_TYPE : row.content_type,
-      ...ASSET_HEADERS,
-      'Content-Disposition': dispositionFor(row.content_type, row.url),
-    },
+  // Built fresh per response: @hono/node-server writes the computed Content-Length back INTO this object, so a
+  // shared constant would announce the first body's length for every later one. A `w=` hit is always an image row
+  // (only an image is stored at two widths), so the narrow branch never changes the disposition — the two decisions
+  // are independent and both are made here.
+  const headers = {
+    'Content-Type': narrow ? VARIANT_CONTENT_TYPE : row.content_type,
+    ...ASSET_HEADERS,
+    'Content-Disposition': dispositionFor(row.content_type, row.url),
+  };
+  const key = narrow ? row.small_object_key! : row.object_key;
+  return objectResponse(request, key, headers, async () => {
+    let bytes: Buffer;
+    try {
+      bytes = await objectStore().get(key);
+    } catch {
+      // A row promising bytes the store will not give is corruption or broken credentials — but this is a public
+      // asset address, and answering a caller with a 500 for it would turn our fault into their broken page. 404.
+      return new Response('not found', { status: 404 });
+    }
+    return new Response(new Uint8Array(bytes), { status: 200, headers });
   });
 }

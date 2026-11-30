@@ -4,6 +4,7 @@ import { archivedVersionFor, canReadArtifact, getArtifactById, readPageFile, rea
 import { ownsArtifact, snapshotAccessFacts, writerFor } from '@/lib/artifact-access';
 import { getDb } from '@/lib/platform';
 import {serveStoredFile} from '@/lib/datasets';
+import {bytesHere} from '@/lib/object-store';
 import {REVALIDATE,etagOf,matchingTag,notModified} from '@/lib/http';
 import type {BundleReceipt} from './execute';
 type PageRow=Omit<PageFileRead['page'],'receipts'>;
@@ -82,7 +83,9 @@ export async function serveBundleAsset(request:Request,actor:AccessActor,pageId:
  if(held){const answer=notModified(held);answer.headers.set('Access-Control-Allow-Origin','*');if(immutable)answer.headers.set('Cache-Control',IMMUTABLE);return answer;}
  // Opaque /raw runners need CORS for admitted modules and fonts; admission
  // above remains the authority, and no credentialed wildcard is granted.
- const response=await serveStoredFile(request,asset,true,{etag}),contentType=response.headers.get('content-type')??'';
+ // Text this door rewrites is read here; every other file leaves as stored, from the edge's disk when one is in front.
+ const rewritten=text&&(pinned||readdressed);
+ const response=await serveStoredFile(rewritten?bytesHere(request):request,asset,true,{etag}),contentType=response.headers.get('content-type')??'';
  const headers=new Headers(response.headers);
  if(captureKey!==null){headers.set('Cache-Control','no-store');headers.delete('ETag');}else if(response.ok){headers.set('Cache-Control',immutable&&response.status===200?IMMUTABLE:REVALIDATE);headers.set('ETag',etag);}
  if(response.ok&&request.method!=='HEAD'&&REWRITTEN_TYPES.includes(contentType)&&(pinned||readdressed)){

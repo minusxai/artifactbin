@@ -30,6 +30,7 @@ store is never listed (the S3 user has no ListBucket). `sweep.ts` deletes what n
   before it ends, with the transaction's idle timeout lifted (awaiting S3 is idle time to the database, and a session
   it ends releases the locks while deletes still run). A failed delete keeps its row for the next run; a failed
   reference scan deletes nothing.
+- Served bytes leave via `objectResponse` (`delivery.ts`); readers of the bytes keep `get`/`getStream`.
 - One database per store root: two installations sharing a bucket prefix would share keys, and each sweeps alone.
 - Limits: objects written before `object_writes` existed are never candidates (finding them needs listing the store);
   a fork copies keys without a put, so a fork racing a test-user erase of its source could lose that source's bytes.
