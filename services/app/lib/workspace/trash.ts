@@ -27,6 +27,7 @@ import { getDb, actorSubject, emit } from '@/lib/platform';
 import { rerootArtifact, restoreTrashedSubtree, servableDocument, trashSubtree } from '@/lib/artifacts';
 import { notifyParent, parentOf } from '@/lib/artifacts';
 import { endQueryApprovals } from '@/lib/query-approvals';
+import { dropKeptReads } from '@/lib/query-results';
 
 /**
  * The pre-read that authorizes a delete or a restore BEFORE an idempotency
@@ -65,6 +66,8 @@ export async function trashArtifactFor(actor: AccessActor, id: string): Promise<
     const trashed = await trashSubtree(tx, actor, id);
     const pages = trashed.filter((row) => row.newly_deleted && row.format === 'html').map((row) => row.id);
     if (pages.length) await endQueryApprovals(tx, actor, pages, 'deleted');
+    // A deleted live dataset's kept reads go with it (lib/query-results); restoring it reads them afresh.
+    await dropKeptReads(tx, trashed.filter((row) => row.newly_deleted && row.format === 'dataset').map((row) => row.id));
     return trashed;
   });
   const named = rows.find((row) => row.id === id);

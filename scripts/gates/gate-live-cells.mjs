@@ -217,7 +217,7 @@ try {
     const own = templates.find((t) => t.name === 'own-rows').policy;
     const saved = await api(`/api/artifacts/${entriesId}/policy`, { method: 'PUT', body: JSON.stringify({ policy: { ...own, tables: own.tables.map((t) => trackerRules(t, keep)) }, expectedPolicyRevision: revision }) });
     check(saved.saved === true && /Typed live together/.test(saved.readBack), 'the tracker\'s rules are own-rows, team and collab (the read-back says description is typed live)');
-    const html = files['index.html'].replaceAll('ref:DATASET_ID', `ref:${entriesId}`).replace(/'\[([^\]']+)\]'/g, "'$1'").replace('[Tracker name]', 'Launch tasks');
+    const html = files['index.html'].replaceAll('ref:DATASET_ID', `ref:${entriesId}`).replaceAll('[Tracker name]', 'Launch tasks').replace(/([>'])\[([^\]<']+)\]/g, '$1$2');
     const { id: trackerId } = await api('/api/artifacts', { method: 'POST', body: JSON.stringify({ html, title: 'Launch tasks', visibility: 'public' }), headers: { 'idempotency-key': randomUUID() } });
     // The starter's one door: the page's SQL door (sql`…`), the dataset's rules deciding every write.
     const trackerSql = async (sql, params = {}) => (await api(`/api/artifacts/${trackerId}/sql`, { method: 'POST', body: JSON.stringify({ sql, params, revision: '1' }), headers: { 'idempotency-key': randomUUID().replaceAll('-', '') } })).rows;

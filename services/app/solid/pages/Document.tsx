@@ -55,6 +55,8 @@ export interface DocumentAnswer {
   role: ArtifactRole; kind: string;
   /** The viewer may change who reaches the page (lib/artifact-access `managesSharing`). */
   canManageSharing?: boolean;
+  /** The reader may drop the page's kept live reads ("Refresh data", lib/page-doors `refreshPageData`). */
+  refreshesData?: boolean;
   deferredChrome?: boolean;
   surface?: {
     group_id?:string|null;

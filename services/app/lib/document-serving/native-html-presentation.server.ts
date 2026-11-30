@@ -35,14 +35,15 @@ footer[data-mx-domain-footer] > a:focus-visible {
 }
 </style>`;
 
-/** A document's own head: its title, description, social card and canonical link, from its row (what any reader of it may see). */
-export async function documentHeadFor(row:ArtifactRow):Promise<string>{
- const canonical=await canonicalDocumentUrl(row),app=PUBLIC_BASE_URL.replace(/\/+$/,'');
+/** A document's own head: its title, description, social card and canonical link, from its row (what any reader of it may see).
+ * `canonical`: its canonical address when the caller has already read it (./raw.server), else read here. */
+export async function documentHeadFor(row:ArtifactRow,canonical?:string):Promise<string>{
+ canonical??=await canonicalDocumentUrl(row);const app=PUBLIC_BASE_URL.replace(/\/+$/,'');
  return documentHeadTags({title:nativeHtmlTitle(row),description:row.description,image:`${app}/a/${row.id}/export?mode=card&v=${row.version}&r=${CARD_RENDER_GENERATION}`})+`<link rel="canonical" href="${escapeHtml(canonical)}">`;
 }
 /** Render-time presentation only. Saved source and downloadable HTML never acquire platform attribution. */
-export async function nativeHtmlPresentation(row:ArtifactRow,domain?:DomainPresentation|null):Promise<(document: DefaultTreeAdapterMap['document']) => void>{
- const tags=await documentHeadFor(row);
+export async function nativeHtmlPresentation(row:ArtifactRow,domain?:DomainPresentation|null,canonical?:string):Promise<(document: DefaultTreeAdapterMap['document']) => void>{
+ const tags=await documentHeadFor(row,canonical);
  const app=PUBLIC_BASE_URL.replace(/\/+$/,'');
  return document => {
   const root=document.childNodes.find((node):node is DefaultTreeAdapterMap['element']=>node.nodeName==='html');

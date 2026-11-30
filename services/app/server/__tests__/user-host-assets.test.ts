@@ -38,7 +38,8 @@ it('answers pinned bytes with the immutable rule on the publishing host and the 
   expect(await pinned.text(),name).toContain('<svg');
   const held=await server.request(host+address('logo.svg'),{headers:{'if-none-match':etag!}});expect(held.status,name).toBe(304);
   expect(held.headers.get('cache-control'),name).toBe(IMMUTABLE);
-  const unpinned=await server.request(host+address('logo.svg',false));expect(unpinned.status,name).toBe(200);expect(unpinned.headers.get('cache-control'),name).toBe(REVALIDATE);
+  // The address a current page names it by (its revision alone) is the same immutable bytes.
+  const unpinned=await server.request(host+address('logo.svg',false));expect(unpinned.status,name).toBe(200);expect(unpinned.headers.get('cache-control'),name).toBe(IMMUTABLE);
   const stylesheet=await server.request(host+address('main.css'));expect(stylesheet.status,name).toBe(200);expect(stylesheet.headers.get('cache-control'),name).toBe(REVALIDATE);
   expect(await stylesheet.text(),name).toContain('/assets?dependency=');
   const tag=stylesheet.headers.get('etag')!;const revalidated=await server.request(host+address('main.css'),{headers:{'if-none-match':tag}});

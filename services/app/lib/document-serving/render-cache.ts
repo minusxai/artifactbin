@@ -1,7 +1,7 @@
 /**
  * THE RENDER CACHE: prepared document bytes: the anonymous app shell, and admitted document frames with the same
- * revision and effective policy. A frequently read page is rendered once per
- * version rather than once per view.
+ * revision and effective policy, on the pages origin, a publishing host (keyed by the host and its owner too) or for an
+ * anonymous reader. A frequently read page is rendered once per version rather than once per view.
  *
  * What it holds is bytes only: never a decision. Every request still asks the access question of the row
  * as it is now (a column-limited read) BEFORE it may look here, so a revoked or private document is never

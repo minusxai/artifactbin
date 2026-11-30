@@ -76,10 +76,12 @@ it('sets up the team task tracker in one call: every feature, its dataset, rules
   expect(p.calls[4]!.body.expectedPolicyRevision).toBe(2);
   const html=await readFile(path.join(p.dir,'index.html'),'utf8');
   expect(html).toContain('href="ref:DATA0001"');expect(html).toContain('<title>Launch tasks</title>');
+  // The name is the page's heading too, painted before any script runs.
+  expect(html).toContain('<h1 class="t-display-l">Launch tasks</h1>');
   expect(html).not.toMatch(/ref:DATASET_ID|\[Tracker name\]|@(?:feature|only|end) !/);
   expect(html).not.toMatch(/af-resolver|\/fn\/|tracker\.ts/);
   expect(result.rules).toBe('entries: everyone reads; signed-in people add entries and change or remove only their own; a group the page is shared with by groups.mjs share --datasets changes and removes every entry; descriptions are typed in together, live');
-  expect(result.next).toBe(`Next: in index.html edit only APP: its [bracketed] text and groups (the stages entries move through); then ${CHECK}; for a team to edit every entry: node scripts/groups.mjs share PAGE --group GROUP --datasets`);
+  expect(result.next).toBe(`Next: in index.html write its [bracketed] words, in the HTML, and the groups (the stages entries move through: the <option>s); then ${CHECK}; for a team to edit every entry: node scripts/groups.mjs share PAGE --group GROUP --datasets`);
  }finally{await p.done();}
 });
 
@@ -94,12 +96,13 @@ it('sets up the list preset (--kind list): own-rows only, no rule beyond the tem
   expect(p.calls[0]!.body).not.toHaveProperty('name');
   const html=await readFile(path.join(p.dir,'index.html'),'utf8');
   expect(html).toContain('data-af-name="entries"');expect(html).toContain('href="ref:DATA0001"');
-  expect(html).toContain("kicker: '[Event · dates]'");expect(html).toContain("groups: ['[First choice]', '[Second choice]', '[Third choice]']");
+  expect(html).toContain('<p class="t-label muted">[Event · dates]</p>');
+  expect(html).toContain('<option>[First choice]</option><option>[Second choice]</option><option>[Third choice]</option>');
   expect(html).not.toMatch(/af-resolver|@afbin\/collab|@afbin\/data-table|@(?:feature|only) (?:team|collab|table)\b/);
   expect(html).toMatch(/<p id="signin" hidden>/);
   expect(await readFile(path.join(p.dir,'steps.mjs'),'utf8')).not.toMatch(/description|table view/);
   expect(result.rules).toBe('entries: everyone reads; signed-in people add entries and change or remove only their own');
-  expect(result.next).toContain('groups (the options people pick from)');
+  expect(result.next).toContain('groups (the options people pick from: the <option>s)');
   // A rerun reuses the dataset and writes nothing.
   p.calls.length=0;
   expect((await p.run({dir:'app',kind:'list',title:'Riverside cleanup'})).kept).toHaveLength(5);

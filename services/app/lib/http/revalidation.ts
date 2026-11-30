@@ -12,6 +12,7 @@
  * here is shared between readers: `private`, and the viewer is in the facts, so another reader's tag never matches.
  */
 import { createHash } from 'node:crypto';
+import { CACHE_CONTROL } from '@artifactbin/contracts/url-space';
 
 /** What a revalidated answer is cached as: by this browser only, and checked on every use. */
 export const REVALIDATE = 'private, no-cache';
@@ -58,14 +59,16 @@ export function notModified(etag: string): Response {
 
 /**
  * Public platform bytes at a stable address (/af/core.js, /af/apollo.js, /af/reader.js, /af/styles.css, …): no version
- * or hash in the URL, so every load revalidates (`no-cache`) against a strong ETag over the bytes and a deploy shows up
- * on the next load. `If-None-Match` → 304; HEAD answers the headers only. No viewer input reaches these bytes.
+ * or hash in the URL, so they are checked against a strong ETag over the bytes: on every load by default (`no-cache`),
+ * so a deploy shows up on the next load, or under the caller's own `/af/` class rule (contracts url-space
+ * `CACHE_CONTROL`; the stylesheet's). `If-None-Match` → 304 with the same rule; HEAD answers the headers only. No viewer
+ * input reaches these bytes.
  */
 const publicTags = new Map<string, string>();
-export function publicRevalidatedResponse(request: Request, body: string, contentType: string): Response {
+export function publicRevalidatedResponse(request: Request, body: string, contentType: string, cacheControl: string = CACHE_CONTROL.revalidate): Response {
   let etag = publicTags.get(body);
   if (!etag) { etag = `"${createHash('sha256').update(body).digest('hex')}"`; if (publicTags.size > 32) publicTags.clear(); publicTags.set(body, etag); }
-  const headers: Record<string, string> = { 'content-type': contentType, 'cache-control': 'no-cache', etag, 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' };
+  const headers: Record<string, string> = { 'content-type': contentType, 'cache-control': cacheControl, etag, 'access-control-allow-origin': '*', 'x-content-type-options': 'nosniff' };
   if (matchingTag(request.headers.get('if-none-match'), etag)) return new Response(null, { status: 304, headers });
   headers['content-length'] = String(Buffer.byteLength(body));
   return new Response(request.method === 'HEAD' ? null : body, { headers });

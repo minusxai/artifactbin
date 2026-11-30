@@ -4,9 +4,9 @@ how it changes, its hotspots, who works where and how its areas import each othe
 commits since --since (no merges), the tracked text files and their JS/TS and Python imports into
 commits.csv, files.csv and imports.csv in a project directory outside the repository; copies
 examples/codebase-report.html as index.html, which links them by path (the page's first publish
-creates the datasets commits, files and imports from them), and its steps file as steps.mjs, with
-the title and the commit filled in; prints the facts to write the findings from. Nothing is sent
-to the server.
+creates the datasets commits, files and imports from them), its renderer codebase-report.mjs and
+its steps file as steps.mjs, with the title and the source line filled in; prints the facts to
+write the findings from. Nothing is sent to the server.
 Usage: node scripts/new-codebase-report.mjs --title NAME [--repo DIR] [--since WHEN]
   [--areas N] [--dir DIR] [--artifact ID]
 Flags: --title NAME the page's name, for <title>; --repo DIR the repository (default: the one
@@ -19,12 +19,12 @@ Examples:
   node scripts/new-codebase-report.mjs --title "How the API changes"
   node scripts/new-codebase-report.mjs --repo ~/src/shop --since "6 months ago" --title "Shop"
 Gotchas: a rerun reads the repository again into the same CSVs (the next publish sends the new
-  rows over the same datasets); index.html and steps.mjs are kept, only DATA.source is brought
-  up to date. A table keeps at most 10,000 rows (the newest commits, the most changed
-  files); truncated names what was cut, and a shorter --since keeps the window whole. Authors
-  are git's names: a .mailmap merges one person's identities. Lockfiles and binary files are
-  left out, and tests from imports; areas are the top directories, the largest split into its
-  biggest subdirectories (--areas caps them).
+  rows over the same datasets); index.html, its renderer and steps.mjs are kept, only the
+  source line is brought up to date. A table keeps at most 10,000 rows (the newest commits,
+  the most changed files); truncated names what was cut, and a shorter --since keeps the
+  window whole. Authors are git's names: a .mailmap merges one person's identities. Lockfiles
+  and binary files are left out, and tests from imports; areas are the top directories, the
+  largest split into its biggest subdirectories (--areas caps them).
 Exit: 0 ok; 1 failed; 2 invalid (the one next step is printed). Results never contain
   credentials.`;
 
@@ -43,7 +43,6 @@ const TABLES = ['commits', 'files', 'imports'];
 const resolve = (base, file) => path.resolve(base, String(file).replace(/^~(?=$|[\\/])/,
   homedir()));
 const htmlText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const quote = text => `'${String(text).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
 const shell = file => /^[\w./:@-]+$/.test(file) ? file : JSON.stringify(file);
 /** A path with its existing part's symlinks resolved, as git names the repository's top. */
 const real = file => {
@@ -108,17 +107,20 @@ export async function newCodebaseReportCommand({values, positionals}, options = 
     await writeFile(path.join(dir, table + '.csv'), gathered.tables[table]);
     datasets[table] = {file: table + '.csv', rows: gathered[table].length};
   }
-  const source = `  source: {repo: ${quote(name)}, head: ${quote(gathered.head)}, ` +
-    `since: ${quote(since)}},`, created = [], kept = [];
+  // The page's source line: what was read, painted with the title before any query answers.
+  const source = htmlText(`Codebase report · ${name} at ${gathered.head}, since ${since}`) +
+    '</p>', SOURCE = /^Codebase report · .*<\/p>$/m, created = [], kept = [];
   const html = (await readFile(new URL('codebase-report.html', EXAMPLES), 'utf8'))
     .replace(/<title>\[[^\]<]+\]<\/title>/, `<title>${htmlText(title)}</title>`)
-    .replace(/^ {2}source: \{.*\},$/m, () => source);
+    .replace(/(<h1[^>]*>)\[[^\]<]+\](<\/h1>)/, (_, open, close) => open + htmlText(title) + close)
+    .replace(SOURCE, () => source);
+  const renderer = await readFile(new URL('codebase-report.mjs', EXAMPLES));
   const steps = await readFile(new URL('codebase-report-steps.mjs', EXAMPLES));
-  for (const [file, bytes] of [['index.html', html], ['steps.mjs', steps]])
-    (await create(path.join(dir, file), bytes) ? created : kept).push(file);
+  for (const [file, bytes] of [['index.html', html], ['codebase-report.mjs', renderer],
+    ['steps.mjs', steps]]) (await create(path.join(dir, file), bytes) ? created : kept).push(file);
   if (kept.includes('index.html')) {
     const page = path.join(dir, 'index.html'), old = String(await readFile(page));
-    await writeFile(page, old.replace(/^ {2}source: \{.*\},$/m, () => source));
+    await writeFile(page, old.replace(SOURCE, () => source));
   }
   const at = file => shell(dir === base ? file : path.join(dir, file));
   const publish = await publishStep(path.join(dir, 'index.html'), at('index.html'),
@@ -128,9 +130,10 @@ export async function newCodebaseReportCommand({values, positionals}, options = 
     note: `Read ${name} at ${gathered.head}: ${TABLES.map(table => `${table}.csv ` +
       `(${datasets[table].rows} rows)`).join(', ')}` +
       (gathered.truncated.length ? `; truncated: ${gathered.truncated.join(', ')}` : '') + '.',
-    next: `Next: in ${at('index.html')} edit only DATA: write the lead, each finding (what ` +
-      'the reader should do, with the number that shows it) and each chart title from the ' +
-      `facts above, removing every [bracket]; then ${publish} && node scripts/check.mjs ` +
+    next: `Next: in ${at('index.html')} write each finding's heading and each chart title ` +
+      '(the HTML) and the lead and finding texts (DATA.texts: what the reader should do, with ' +
+      `the number that shows it) from the facts above, removing every [bracket]; then ${publish}` +
+      ` && node scripts/check.mjs ` +
       `${at('index.html')} --steps ${at('steps.mjs')}`};
 }
 await runTool('new-codebase-report', import.meta.url, newCodebaseReportCommand);

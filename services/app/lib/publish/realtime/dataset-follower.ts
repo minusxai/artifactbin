@@ -10,7 +10,7 @@
  * A separate SSE EVENT NAME, deliberately: the default `message` frame is the document ping and is guarded by
  * `editId`/`version` at both ends, and a data wakeup carries neither. Old clients ignore an unknown event name.
  *
- * Interface: `follow(row)` adjusts the subscriptions to what this version of the row reads (an edit can add or drop
+ * Interface: `follow(row)` adjusts the subscriptions to what this version of the row reads (its live dataset links included) (an edit can add or drop
  * a query, so it is asked on every document frame); `pushShared(row)` sends an HTML page's shared revisions that moved
  * since its last frame; `wake(datasetId, row)` sends the frame for a followed dataset that
  * changed, after the stream re-admitted the reader to `row`; `sendData` sends any `data` frame; `position()` is the
@@ -24,6 +24,15 @@ import { STORY_DATA_EVENT, type ArtifactDataEvent } from '@/lib/html-reader/cont
 import { subscribeToArtifact, TooManyLiveChannels } from './live';
 import { liveDatasetIds, marksOf, marksOfToken, tokenOf } from './dataset-marks';
 import type { SseChannel } from './sse-channel';
+import type { HtmlLiveDatasetLink, HtmlPageLink } from '@artifactbin/contracts/html-page';
+
+/**
+ * An HTML page's links to LIVE DATASETS (a database queried in place): they have no row revisions to compare, so a
+ * wakeup on one's channel (its kept reads refreshed with a new answer, or dropped: lib/query-results) is sent as a
+ * `data` frame naming the page's links to it, and the page's reads of them run again.
+ */
+const connectionLinks = (row: ArtifactRow): HtmlLiveDatasetLink[] =>
+  row.format === 'html' ? ((row.meta.htmlLinks ?? []) as HtmlPageLink[]).filter((link): link is HtmlLiveDatasetLink => link.kind === 'live-dataset') : [];
 
 export interface DatasetFollower {
   follow(row: ArtifactRow): Promise<void>;
@@ -89,7 +98,7 @@ export function datasetFollower(options: {
    */
   const follow = async (row: ArtifactRow) => {
     if (closed) return;
-    const wanted = new Set(row.format === 'html' ? liveDatasetIds(htmlLiveLinks(row.meta)) : row.format === 'folder' ? [row.id] : []);
+    const wanted = new Set(row.format === 'html' ? [...liveDatasetIds(htmlLiveLinks(row.meta)), ...connectionLinks(row).map((link) => link.datasetId)] : row.format === 'folder' ? [row.id] : []);
     for (const [datasetId, drop] of unsubs) {
       if (wanted.has(datasetId)) continue;
       unsubs.delete(datasetId);
@@ -121,6 +130,8 @@ export function datasetFollower(options: {
    * everything else, so this frame reveals nothing a reader could not already fetch.
    */
   const wake = async (datasetId: string, row: ArtifactRow) => {
+    const names = connectionLinks(row).filter((link) => link.datasetId === datasetId).map((link) => link.name);
+    if (names.length) { void sendData({ datasets: names, version: row.version }); return; }
     if (row.format === 'html') { await pushShared(row); return; }
     const [dataset, now] = await Promise.all([getArtifactById(datasetId), unsubs.has(datasetId) ? marksOf([datasetId]) : null]);
     const mark = now?.get(datasetId);

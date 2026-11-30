@@ -197,7 +197,8 @@ it('serves admitted module and font bytes to opaque runners without granting pri
  const load=(page:{id:string},receipt:{id:string;revision:string},origin:string,token?:string)=>assetGet(request(`/a/${page.id}/assets?dependency=${receipt.id}&revision=${receipt.revision}`,{token,headers:{Origin:origin}}),routeParams(page.id));
  for(const receipt of publicPage.dependencyReceipts){
   const response=await load(publicPage,receipt,'null');expect(response.status).toBe(200);expect(response.headers.get('access-control-allow-origin')).toBe('*');expect(response.headers.has('access-control-allow-credentials')).toBe(false);
-  expect(response.headers.get('cache-control')).toBe('private, no-cache');expect(response.headers.get('x-content-type-options')).toBe('nosniff');expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
+  // Rewritten text is revalidated; a file whose bytes are its own is kept by revision.
+  expect(response.headers.get('cache-control'),receipt.path).toBe(receipt.path==='face.woff2'?'private, max-age=31536000, immutable':'private, no-cache');expect(response.headers.get('x-content-type-options')).toBe('nosniff');expect(response.headers.get('content-security-policy')).toBe("default-src 'none'; sandbox");
   if(receipt.path==='main.js'){expect(response.headers.get('content-type')).toBe('text/javascript');expect(await response.text()).toBe('export const ready=true;');}
   if(receipt.path==='face.woff2'){expect(response.headers.get('content-type')).toBe('font/woff2');expect(await response.text()).toBe('wOF2fixture');}
  }
@@ -307,4 +308,34 @@ describe('editor bundle saves',()=>{
   expect(result.body.dependencyReceipts.map((entry:Receipt)=>entry.path).sort()).toEqual(['extra.svg','logo.svg','main.css']);
   expect(await version(receipt('main.css').id)).toBe(2);
  });
+});
+it('names an unchanged file at one address and tag across saves of the current page, while rewritten text stays pinned to the page version',async()=>{
+ const {GET:assetGet}=await import('@/app/a/[id]/assets/route');const {GET:rawGet}=await import('@/app/a/[id]/raw/route');
+ const actor=await mintAccountToken('bundle-stable-address');
+ const files=[file('main.css','body{background:url(./logo.svg)}','text/css'),file('logo.svg','<svg>same</svg>','image/svg+xml')];
+ const html=(heading:string)=>`<link rel="stylesheet" href="./main.css"><h1>${heading}</h1><img src="./logo.svg">`;
+ const created=await POST(request('/api/artifacts',{method:'POST',token:actor.token,headers:{'Idempotency-Key':'bundle_stable_address_01'},json:{visibility:'public',html:html('One'),publicationBundle:{entryPath:'index.html',files}}}));
+ const saved=await created.json();expect(created.status,JSON.stringify(saved)).toBe(201);const params=routeParams(saved.id);
+ type Receipt={path:string;id:string;revision:string};
+ const css=saved.dependencyReceipts.find((receipt:Receipt)=>receipt.path==='main.css') as Receipt,logo=saved.dependencyReceipts.find((receipt:Receipt)=>receipt.path==='logo.svg') as Receipt;
+ const addresses=async()=>{const res=await rawGet(request(`/a/${saved.id}/raw`),params);expect(res.status).toBe(200);return [...(await res.text()).matchAll(/(?:src|href)="(\/a\/[^"]+\/assets\?[^"]+)"/g)].map(match=>match[1]!.replaceAll('&amp;','&'));};
+ const image=`/a/${saved.id}/assets?dependency=${logo.id}&revision=${logo.revision}`;
+ const before=await addresses();
+ expect(before).toEqual(expect.arrayContaining([image,`/a/${saved.id}/assets?dependency=${css.id}&revision=${css.revision}&version=1`]));
+ const first=await assetGet(request(image),params);expect(first.status).toBe(200);
+ expect(first.headers.get('cache-control')).toBe('private, max-age=31536000, immutable');const etag=first.headers.get('etag')!;
+ const head=await (await GET(request('/api/artifacts/'+saved.id,{token:actor.token}),params)).json();
+ const mappings=Object.fromEntries(saved.dependencyReceipts.map(({path,...entry}:Receipt)=>[path,entry]));
+ const updated=await PUT(request('/api/artifacts/'+saved.id,{method:'PUT',token:actor.token,headers:{'Idempotency-Key':'bundle_stable_address_02'},json:{html:html('Two'),expectedVersion:head.version,expectedState:head.state,publicationBundle:{entryPath:'index.html',files,mappings}}}),params);
+ const next=await updated.json();expect(updated.status,JSON.stringify(next)).toBe(200);
+ const after=await addresses();
+ expect(after).toEqual(expect.arrayContaining([image,`/a/${saved.id}/assets?dependency=${css.id}&revision=${css.revision}&version=${next.version}`]));
+ expect(next.version).not.toBe(1);
+ const again=await assetGet(request(image,{headers:{'If-None-Match':etag}}),params);
+ expect([again.status,again.headers.get('cache-control')]).toEqual([304,'private, max-age=31536000, immutable']);
+ // An archived view keeps every address pinned to the version it shows, and its files still serve.
+ const archived=await rawGet(request(`/a/${saved.id}/raw?version=1`,{token:actor.token}),params);expect(archived.status).toBe(200);
+ const pinned=[...(await archived.text()).matchAll(/(?:src|href)="(\/a\/[^"]+\/assets\?[^"]+)"/g)].map(match=>match[1]!.replaceAll('&amp;','&'));
+ expect(pinned).toEqual(expect.arrayContaining([`${image}&version=1`,`/a/${saved.id}/assets?dependency=${css.id}&revision=${css.revision}&version=1`]));
+ expect((await assetGet(request(`${image}&version=1`,{token:actor.token}),params)).status).toBe(200);
 });

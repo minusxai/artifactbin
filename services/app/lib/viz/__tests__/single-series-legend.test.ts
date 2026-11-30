@@ -25,6 +25,13 @@ describe('injectSingleSeriesLegend', () => {
     expect(spec.encoding.color).toEqual({ datum: 'posts' });
   });
 
+  it('names a horizontal bar chart after its measure on x, never its category on y', () => {
+    const spec = {mark: 'bar', encoding: {y: {field: 'city', type: 'nominal', title: null},
+      x: {field: 'orders', type: 'quantitative', title: 'Deliveries'}} as Record<string, Record<string, unknown>>};
+    injectSingleSeriesLegend(spec);
+    expect(spec.encoding.color).toEqual({ datum: 'Deliveries' });
+  });
+
   it('leaves an author color encoding untouched', () => {
     const spec = bar('bar');
     spec.encoding.color = { field: 'region', type: 'nominal' };

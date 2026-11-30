@@ -174,10 +174,10 @@ it('links the platform stylesheet at its one stable address before authored styl
  expect(response.headers.get('content-security-policy')).toMatch(/font-src [^;]*\/fonts\//);
  const doc=new JSDOM(await response.text()).window.document;
  expect(doc.querySelector('link[data-af="platform-styles"]')!.getAttribute('href')).toBe('/af/styles.css');
- // One stable address, no version or hash: revalidated by its strong content ETag, so a deploy shows on the next load.
+ // One stable address, no version or hash: ten minutes fresh, then revalidated by its strong content ETag while the cached copy serves.
  const sheet=await systemsSheet(request(PLATFORM_STYLES_PATH));
  expect(sheet.status).toBe(200);expect(sheet.headers.get('content-type')).toMatch(/^text\/css/);
- expect(sheet.headers.get('cache-control')).toBe('no-cache');expect(await sheet.text()).toBe(assets.systems);
+ expect(sheet.headers.get('cache-control')).toBe('public, max-age=600, stale-while-revalidate=604800');expect(await sheet.text()).toBe(assets.systems);
  const tag=sheet.headers.get('etag')!;expect(tag).toMatch(/^"[a-f0-9]{64}"$/);
  const held=await systemsSheet(request(PLATFORM_STYLES_PATH,{headers:{'if-none-match':tag}}));expect(held.status).toBe(304);expect(await held.text()).toBe('');
  const head=await systemsHead(request(PLATFORM_STYLES_PATH,{method:'HEAD'}));expect(head.status).toBe(200);expect(head.headers.get('etag')).toBe(tag);expect(await head.text()).toBe('');

@@ -5,7 +5,7 @@ import { ACTOR_HEADER } from '@artifactbin/contracts/actor';
 import { ownerDocumentDoor, ownerSqlArtifactId } from '@artifactbin/contracts/owner-host';
 import { ownerHostServes } from '@artifactbin/contracts/url-space';
 import { ownerHostSqlRead } from '@/lib/page-doors';
-import { getArtifactById, type ArtifactRow } from '@/lib/artifacts';
+import { getArtifactById, getArtifactHeaderById, type ArtifactRow } from '@/lib/artifacts';
 import { PUBLIC_BASE_URL, USER_PAGES_HOST, IS_DEV } from '@/lib/platform';
 import { isUserPagesHost, ownerForHandle, siteDestination, siteAddress, siteOwner, hasPublicSiteAncestors, inSiteScope, documentOwner, userPagesOrigin, publicHomeFiles, eligibleDocument, servesDocument, servesEmbeddedArtifact, servesWebAsset, type UserPagesOwner } from '@/lib/user-pages';
 import { DOMAIN_HOME_CSP, siteFilePath, renderDomainHome, type ProfileListingData } from '@/lib/user-pages';
@@ -122,7 +122,8 @@ async function post(request: Request, segment: string, hostname: string, site: U
   try { decoded = decodeURIComponent(segment); } catch { return notFound(); }
   const id = artifactIdFromSegment(decoded);
   if (!id) return notFound();
-  const row = await getArtifactById(id);
+  // Its header is all this boundary decides on; the raw door reads the page itself, behind its own admission.
+  const row = await getArtifactHeaderById(id);
   if (!row || !eligibleDocument(row)) return notFound();
   if (site?.folderId !== undefined && !inSiteScope(site,row)) return notFound();
   const actual = site && servesDocument(site,row) ? site : await documentOwner(row);

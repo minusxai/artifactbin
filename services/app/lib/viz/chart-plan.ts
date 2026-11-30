@@ -42,7 +42,7 @@ export interface ChartEngines {
 /**
  * Single-series legend (ECharts parity, matches the radar behavior): a colorless
  * unit chart with a field-bearing y gets a constant color datum named after the
- * measure (its title if set, else the field name) — which renders as a one-entry
+ * measure, y or a horizontal chart's quantitative x (its title if set, else the field name) — which renders as a one-entry
  * legend. Render-time only; any author color encoding wins untouched — and so
  * does an explicit mark color/fill: an encoding BEATS the mark in Vega-Lite, so
  * injecting one over `mark.color` would silently repaint the author's choice
@@ -53,9 +53,12 @@ export function injectSingleSeriesLegend(prepared: Record<string, unknown>): voi
   if (!encoding || encoding.color != null) return;
   const mark = prepared.mark as Record<string, unknown> | string | undefined;
   if (typeof mark === 'object' && mark != null && (mark.color != null || mark.fill != null)) return;
-  const y = encoding.y;
+  const y = encoding.y, x = encoding.x;
   if (!y || typeof y !== 'object' || typeof y.field !== 'string') return;
-  const label = typeof y.title === 'string' ? y.title : y.field;
+  // The measure is y, unless y names a category and x is the quantity (horizontal bars).
+  const measure = y.type !== 'quantitative' && typeof x?.field === 'string'
+    && x.type === 'quantitative' ? x : y;
+  const label = typeof measure.title === 'string' ? measure.title : measure.field as string;
   encoding.color = { datum: label };
 }
 

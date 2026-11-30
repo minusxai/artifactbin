@@ -28,12 +28,12 @@ Describe testing, build and permissions only from what `check` reported.
 Skill map:
 
 - `examples/`: deck.html (deck-steps.mjs); tracker.html (tracker-features, -steps, -guest,
-  -cleanup .mjs); csv-dashboard.html/.mjs, codebase-report.html (+ -steps.mjs); report.html;
-  gen-*.mjs sample data
+  -cleanup .mjs); csv-dashboard.html/.mjs, codebase-report.html/.mjs (+ -steps.mjs);
+  report.html; gen-*.mjs sample data
 - `scripts/`: publish, check, read, comment, events, doc, groups, sql, policy, export, auth,
   autofix, serve, new-app, new-page, new-codebase-report, update
-- `references/`: guides (read those you need): runtime, page-apps, datasets, permissions,
-  dataviz, diagrams, maps, groups, website, live-docs
+- `references/`: guides (read those you need): runtime, page-apps, page-speed, datasets,
+  permissions, dataviz, diagrams, maps, groups, website, live-docs
 - `components/`: `af-*` element sources (`head -30` each); `design-systems/`: CSS the platform
   serves (read only its header: the shared tokens)
 
@@ -88,7 +88,7 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
   the next step); `node scripts/new-app.mjs --kind list --title "NAME"` (a list people add
   themselves to and change only their own entry: sign-up sheet, RSVP, roster);
   `node scripts/new-page.mjs --data FILE.csv --title "NAME"` (a page that shows a CSV:
-  dashboard, report or chart; it links the CSV by its path and writes a DATA block over its
+  dashboard, report or chart; it links the CSV by its path and writes the page over its
   columns, and `--artifact ID` rebuilds an existing page);
   `node scripts/new-codebase-report.mjs --repo DIR --title "NAME"` (a report analysing the
   codebase you work in, DIR its repository: hotspots, who works where, how its areas import each
@@ -103,9 +103,8 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
   systems stay available (the platform serves[% else %]Keep the starter's design system unless the
   user names one; then set its `<meta name="artifactbin:design-system" content="NAME">` to a name
   from the table (the platform serves[% endif %]
-  its stylesheet and fonts). Keep viewer-local state in `state` from `@afbin/state`
-  ([runtime](references/runtime.md)); state everyone sees lives in a dataset. Screens, routes,
-  dialogs and where the page runs: [page apps](references/page-apps.md).
+  its stylesheet and fonts). Viewer-local state: `@afbin/state` ([runtime](references/runtime.md)).
+  Screens, routes, dialogs and where the page runs: [page apps](references/page-apps.md).
   | Name | Mood | Fits |
   |---|---|---|
 [% if installedSystem %]
@@ -139,6 +138,10 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
   - Design: start from the reader's decision; give the opening a concrete point and let typography
     set the hierarchy (no identical cards for every paragraph). Use real data in charts, label
     assumptions, keep lines under about 80 characters and controls keyboard-usable.
+  - Speed: the words (title, lead, headings, findings) are HTML that paints before any script
+    or query; each data region keeps its size and fills on its own. Use the native components
+    for what they do, and import a heavy library where it is used. Images carry `width` and
+    `height`, and `loading="lazy"` below the first screen ([page speed](references/page-speed.md)).
   - Never put a bearer, refresh token or session cookie in HTML, state, scripts, examples or
     downloaded files, and never print or cat credential files (the scripts read them). Use
     authenticated account identity, never a name typed into a form, to authorize actions.
@@ -174,9 +177,9 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
   A page that shows a dataset links it (`<link rel="af-dataset">`), reads and writes its rows
   with `` sql`…` `` from `@afbin/apollo` (each table named by its link, every `${…}` a bound
   value; `sql.watch` for live updates) and computes every number (counts, totals, group by,
-  joins) in SQL, never by summing rows in script; it shows data with the platform's data
-  components over that SQL, charts as `<af-chart sql=…>` and rows as `<af-data-table sql=…>`,
-  never hand-built markup ([dataviz](references/dataviz.md)). For sample data copy
+  joins) in SQL, never by summing rows in script; charts are `<af-chart>` over SQL that
+  aggregates (never a point per row) and rows `<af-data-table>`, never hand-built markup
+  ([dataviz](references/dataviz.md)). For sample data copy
   `examples/gen-transactions.mjs`, change only its names (payers, categories, merchants) and run it
   once; label the data as sample. Who may see and change rows:
   [permissions](references/permissions.md) (read it before modeling identity or writes): the
@@ -206,12 +209,13 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
 ## Optional HTML components
 
 Components are hosted modules, like the libraries: `import '@afbin/input';` registers its elements
-(an import per component you use; nothing to copy or call). To learn `af-NAME`, read the comment
+(one import per component; nothing to copy or call). To learn `af-NAME`, read the comment
 at the top of its source (`head -30 components/NAME.ts`: import line, attributes, events, usage);
 the `.ts` is readable reference, not a browser script. Every control but `af-button`, and every
-navigation, overlay and upload element, emits `af-change` with `event.detail.value`: keep the value
-in `state` (`@afbin/state`), set it back on the element (switch `checked`, overlays and
-collapsible `open`, the rest `value`) and unsubscribe when the view goes away. `af-button` fires
+navigation, overlay and upload element, emits `af-change` with `event.detail.value`. A value only
+this reader should see lives in `state`: set it back on the element (switch `checked`, overlays and
+collapsible `open`, the rest `value`) and unsubscribe when the view goes away. A value others should
+see is a dataset cell bound with `collab`. `af-button` fires
 the native click, `af-data-table` fires `af-sort-change` and `af-edit-intent`, `af-user` fires
 `af-user-state`; avatar, icon, progress, markdown and isometric emit nothing. Elements use light
 DOM and the page's design-system tokens and carry no credentials. Decks use `examples/deck.html`.
@@ -224,8 +228,8 @@ DOM and the page's design-system tokens and carry no credentials. Decks use `exa
 | Overlays | `af-dialog`, `af-popover`, `af-tooltip` |
 | Identity/status | `af-avatar`, `af-user`, `af-icon`, `af-progress` |
 | Prose/diagrams | `af-markdown`, `af-isometric` |
-| Data/media | `af-chart`, `af-data-table`, `af-file-upload`; typing in a dataset cell together:
-  `@afbin/collab` ([datasets](references/datasets.md#type-together-afbincollab)) |
+| Data/media | `af-chart`, `af-data-table`, `af-file-upload`; shared dataset cells: `@afbin/collab`
+  ([datasets](references/datasets.md#shared-values-collabvalue)) |
 
 [% if not shipped %]The same components and design systems in another web shell, outside any
 page: [host pages](references/host-pages.md).[% endif %]

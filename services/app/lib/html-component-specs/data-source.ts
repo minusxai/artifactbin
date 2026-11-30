@@ -8,8 +8,10 @@
  *   Snapshot · <when> stored rows, with when they were stored
  *   Snapshot          rows from a file beside the page (a draft's CSV): no time, the file named in the tooltip
  *
- * Several sources (a mix of live and stored) read Live and name the stored and file parts in the tooltip. A replayed answer
- * would be one more kind, `cached` ("Cached · N min ago"): add it to `SqlSourceKind` and a case below.
+ *   Cached · <when> a live read the server kept and answered again, with when it was read
+ *
+ * Several sources (a mix of live and stored) read Live and name the stored and file parts in the tooltip; a kept
+ * live read beside a fresh or stored one reads as live there.
  */
 import type { SqlAnswerSource } from '@artifactbin/contracts/sql-source';
 
@@ -17,7 +19,7 @@ type DataSourceState = 'live' | 'paused' | 'snapshot';
 export interface DataSourceLabel { state: DataSourceState; text: string; tooltip: string; name: string }
 
 type Timed = Extract<SqlAnswerSource, { at: string }>;
-const KINDS = new Set(['live', 'snapshot', 'file']);
+const KINDS = new Set(['live', 'snapshot', 'file', 'cached']);
 /** The source `value` (an answer's rows, or an object carrying `source`) names, or null. */
 export function sourceOf(value: unknown): SqlAnswerSource | null {
   const source = (value as { source?: unknown } | null | undefined)?.source as { kind?: unknown; at?: unknown; names?: unknown } | undefined;
@@ -49,9 +51,14 @@ export function sourceLabel(sources: readonly (SqlAnswerSource | null | undefine
   }
   if (failure) return null;
   const known = sources.filter((s): s is SqlAnswerSource => !!s), clocked = known.filter(timed);
-  const live = clocked.filter((s) => s.kind === 'live'), stored = clocked.filter((s) => s.kind === 'snapshot');
+  // A kept live read is live data: it reads Cached alone, and Live beside a fresh one.
+  const live = clocked.filter((s) => s.kind === 'live' || s.kind === 'cached'), stored = clocked.filter((s) => s.kind === 'snapshot');
   const files = names(known.filter((s) => s.kind === 'file'));
   const filePart = files ? ` ${files}: rows from a file beside the page.` : '';
+  if (live.length && !stored.length && live.every((s) => s.kind === 'cached')) {
+    const at = live.map((s) => s.at).sort()[0]!;
+    return label('live', `Cached · ${day(at)}`, `Read live at ${day(at)} and kept; newer data replaces it when there is some.${filePart}`);
+  }
   if (live.length) {
     const part = stored.length
       ? ` ${names(stored) || 'Part of it'}: stored data, captured ${day(latest(stored))}.` : '';

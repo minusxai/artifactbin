@@ -49,6 +49,7 @@ import { lockAuthorization, transactionAccessFacts, type ArtifactRow } from '@/l
 import { VIEWER_PARAMS, connectorViewer, viewerParams } from '@/lib/connections';
 import { liveConnectionOf, liveQueryRoles } from '@/lib/datasets';
 import { datasetReadAccess, datasetRole, storedPolicy } from '@/lib/dataset-permissions';
+import { dropKeptReads, keptRead } from '@/lib/query-results';
 import { QUERY_TIMEOUT_MS,datasetConnectionCipher, datasetsAllowPrivateNetwork, datasetsOwnConnections, getDb } from '@/lib/platform';
 import { type SqlFailureCode, SQL_FAILURES } from '@artifactbin/contracts/sql-failures';
 
@@ -218,6 +219,17 @@ async function run(id: string, name: string, text: string, params: unknown, view
   }finally{life.close();}
 }
 const refusal = (e: unknown): LiveSqlReply => { if (e instanceof LiveDatasetRefusal) return { status: e.status, body: e.body }; throw e; };
+/**
+ * A page's read of the dataset, kept (lib/query-results): answered from the kept row when there is one, else run and
+ * kept. Only the page SQL door's live part calls it, after the read's access decision; an owner's own `query` door
+ * and every other door run uncached.
+ */
+async function pageRun(id: string, name: string, text: string, params: unknown, viewer: ConnectorViewer | null, signal?: AbortSignal): Promise<LiveSqlReply> {
+  const connection = await stored(id);
+  if (!connection) return run(id, name, text, params, viewer, signal);
+  return keptRead({ datasetId: id, revision: connection.revision, statement: text, params, reader: viewerParams(viewer) },
+    (own) => run(id, name, text, params, viewer, own), signal ?? new AbortController().signal);
+}
 
 // ── the dataset's own doors ─────────────────────────────────────────────────────────────────────────────────────
 
@@ -297,6 +309,8 @@ export async function updateLiveConnection(actor: AccessActor, id: string, input
       const sealed = Object.keys(secrets).length ? datasetConnectionCipher().seal(JSON.stringify(secrets), [PURPOSE, id]) : null;
       const summary = connectionSummary(candidate);
       await saveLiveDatasetConnection(tx, id, config, sealed, summary);
+      // The revision moves, so every kept read of the old connection is unreachable: dropped with the change.
+      await dropKeptReads(tx, [id]);
       return summary;
     });
     evict(id);
@@ -420,7 +434,7 @@ export async function pageLiveDatasetSql(actor: AccessActor, page: Pick<HtmlPage
       const decision = await step(datasetReadAccess(row, actor, { pageId: page.pageId }));
       if (!decision.allowed) throw new LiveDatasetRefusal(403, actor.userId || actor.principalGroup ? 'permission_denied' : 'sign_in_required', `${link.name}'s rules do not let your role run its declared queries${actor.userId ? '' : '; sign in, or ask its owner to allow anonymous readers'}`);
       signal=admission?.dispatch(true)??signal;
-      const reply = await run(row.id, link.name, query.sql, raw.params, await step(connectorViewer(actor)), signal);
+      const reply = await pageRun(row.id, link.name, query.sql, raw.params, await step(connectorViewer(actor)), signal);
       // A connector may outlive a permission change. Fence its answer just as stored SQL does;
       // the page door retries under current policy and never returns rows from a revoked decision.
       const current = await step(liveRow(row.id));
@@ -452,7 +466,7 @@ export async function pageLiveDatasetSql(actor: AccessActor, page: Pick<HtmlPage
     let text: string;
     try { text = mapQualifiers(dialect, raw.sql, new Map([[first.link.name.toLowerCase(), '']])); } catch (e) { throw new LiveDatasetRefusal(400, 'validation_failed', connectorError(e).message); }
     signal=admission?.dispatch(true)??signal;
-    return await run(first.row.id, first.link.name, text, raw.params, await step(connectorViewer(actor)), signal);
+    return await pageRun(first.row.id, first.link.name, text, raw.params, await step(connectorViewer(actor)), signal);
   } catch (e) { return readRefusal(e); }
 }
 

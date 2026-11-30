@@ -188,10 +188,25 @@ export function inspectPublicationBundle(html:string,bundle:PublicationBundle,co
  const plan=planPublicationBundle(html,bundle,context);
  return {entryPath:plan.entryPath,dependencies:plan.dependencies.map(({path,kind,contentType,bytes,dependencies})=>({path,kind,contentType,bytes:bytes.byteLength,dependencies})),reusedPaths:Object.keys(bundle.mappings??{}),limits:{...PAGE_FILE_LIMITS}};
 }
+/** The published file types whose stored text is rewritten when served (nested addresses pinned to the page version):
+ * their bytes depend on the page, not the file alone. */
+export const REWRITTEN_TYPES:readonly string[]=['text/css','text/javascript','application/javascript'];
+/**
+ * The files of a current page addressed by their revision alone (`?dependency=&revision=`, no `version`): those whose
+ * bytes are the file's own, so a save of the page leaves their address, and the reader's cached copy, as it was. A file's
+ * type is read from its recorded path, as publish typed it (contracts `fileContentType`); an unknown type keeps its pin.
+ */
+export function revisionAddressedFiles(receipts:readonly {kind:string;id:string;path:string}[]|undefined):ReadonlySet<string>{
+ return new Set((Array.isArray(receipts)?receipts:[]).flatMap(receipt=>{
+  const type=receipt?.kind==='asset'&&typeof receipt.path==='string'?fileContentType(receipt.path):null;
+  return type&&!REWRITTEN_TYPES.includes(type)?[receipt.id]:[];
+ }));
+}
 /** Pin hosted dependency reads to the immutable parent version, including nested stylesheet/module URLs. `captureKey`: an
  * export capture's verified key (lib/export read-key), set on each own-door address so the capture's next request is
- * admitted too; given only when serving that capture its own bytes, never for anything stored or kept. */
-export function pinPublicationAssetUrls(source:string,pageId:string,version:number,contentType='text/html',admittedAssets:readonly {id:string;revision:string}[]=[],captureKey:string|null=null):string{
+ * admitted too; given only when serving that capture its own bytes, never for anything stored or kept. `byRevision`:
+ * dependencies of the current page addressed without the version (`revisionAddressedFiles`). */
+export function pinPublicationAssetUrls(source:string,pageId:string,version:number,contentType='text/html',admittedAssets:readonly {id:string;revision:string}[]=[],captureKey:string|null=null,byRevision:ReadonlySet<string>=new Set()):string{
  const matches=links(source,contentType==='text/css',/^(?:text|application)\/javascript$/.test(contentType));let result=source;
  for(const link of matches.sort((a,b)=>b.start-a.start)){
   if(!/^\/a\/[A-Za-z0-9]+\/assets\?/.test(link.value))continue;
@@ -201,7 +216,8 @@ export function pinPublicationAssetUrls(source:string,pageId:string,version:numb
    if(url.searchParams.getAll('revision').length!==1||!admittedAssets.some(asset=>asset.id===url.searchParams.get('dependency')&&asset.revision===url.searchParams.get('revision')))continue;
    url.pathname=`/a/${pageId}/assets`;
   }
-  url.searchParams.set('version',String(version));
+  if(byRevision.has(url.searchParams.get('dependency')!)&&url.searchParams.getAll('revision').length===1)url.searchParams.delete('version');
+  else url.searchParams.set('version',String(version));
   if(captureKey)url.searchParams.set('key',captureKey);
   const address=url.pathname+url.search+url.hash;
   const escaped=link.htmlAttribute?escapeSourceAttribute(address):address;

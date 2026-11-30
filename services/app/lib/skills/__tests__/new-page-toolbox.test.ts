@@ -1,8 +1,8 @@
 /**
  * scripts/new-page.mjs: a page computed from a CSV set up in one call, with no server call: it copies the CSV into
  * the project, copies examples/csv-dashboard.html (linking the CSV by its path, so the page's publish creates and
- * later updates its one dataset), its renderer and its steps file, and writes a DATA block that reads only this
- * CSV's columns; a rerun keeps edits and brings the copied CSV up to date.
+ * later updates its one dataset), its renderer and its steps file, and writes the page's words, stats and charts and
+ * the DATA they read over only this CSV's columns; a rerun keeps edits and brings the copied CSV up to date.
  */
 import {it,expect,onTestFinished} from 'vitest';
 import {mkdir,readFile,writeFile,rm,readdir} from 'node:fs/promises';
@@ -43,22 +43,28 @@ it('sets up a CSV page in one call: the dataset, the starter and a DATA block ov
   expect(html).toContain('<title>Revenue by region</title>');
   expect(html).toContain('data-af-name="sales" href="./sales.csv"');expect(html).not.toContain('ref:');
   expect(html).toContain("totals: 'select count(*) as row_count, sum(revenue) as revenue, sum(orders) as orders from sales'");
-  expect(html).toContain("by_month: 'select month, sum(revenue) as revenue, sum(orders) as orders from sales group by month order by month'");
-  expect(html).toContain("labels: {month:'Month', region:'Region', revenue:'Revenue', orders:'Orders'}");
+  // One query per chart: each af-chart runs its own, never one read shared by two.
+  expect(html).toContain("revenue_by_month: 'select month, sum(revenue) as revenue from sales group by month order by month'");
+  expect(html).toContain("orders_by_month: 'select month, sum(orders) as orders from sales group by month order by month'");
+  expect(html).toContain("    revenue: h => h.fmt(h.one('totals').revenue),");
   expect(html).toContain('<script type="module" src="./csv-dashboard.mjs"></script>');
-  // Every column DATA reads is one of this CSV's: nothing of the sample (deliveries) is left, filters included.
-  const data=html.slice(html.indexOf('window.DATA'),html.indexOf('</script>'));
-  expect(data).not.toMatch(/deliveries|distance_km|category|city|filters|\$\w/);
-  for(const col of data.matchAll(/(?:\[|\b[xy]:)'(\w+)'/g))expect(['month','region','revenue','orders']).toContain(col[1]);
-  expect(data).toContain("{id:'revenue', title:'[Revenue by month]', mark:'bar', query:'by_month', x:'month', y:'revenue'}");
+  // The words are HTML: the title, a stat per number column and a titled af-chart per chart, before any query.
+  expect(html).toContain('<h1 class="t-display-l">Revenue by region</h1>');
+  expect(html).toContain('<dt class="t-label muted">[Total revenue]</dt>\n<dd class="t-numeral" data-fill="revenue" aria-busy="true">…</dd>');
+  expect(html).toContain('<section><h2 class="t-title">[Revenue by month]</h2>\n<af-chart data-query="revenue_by_month" label="Revenue by month">');
+  expect(html).toContain('{"mark":"bar","encoding":{"x":{"field":"month","type":"nominal","title":"Month"},');
+  // Every column the page reads is one of this CSV's: nothing of the sample (deliveries) is left, filters included.
+  const page=html.slice(html.indexOf('window.DATA'));
+  expect(page).not.toMatch(/deliveries|distance_km|category|city|data-filter|\$\w/);
+  for(const col of page.matchAll(/"field":"(\w+)"/g))expect(['month','region','revenue','orders']).toContain(col[1]);
   // What it drew and how to change it, in this CSV's own names: an agent that misread the starter
   // ("a chart per region, not what we want") wrote its own page instead (2026-11-07).
-  expect(result.draws).toBe("DATA's SQL queries compute a total per number column (revenue, orders) and revenue summed per month and orders summed per month; it draws a lead, those totals and a bar chart of each, with a table of its values (3 rows).");
-  expect(result.next).toMatch(/^Next: in index\.html edit only DATA \(its \[bracketed\] text/);
-  for(const variation of ["one line: mark:'line'","a line or bar per region: select and group by region in the query, then series:'region'","only some rows: where region = 'North' in the query","one value per month as given: a query without sum or group by",'no value table: table:false','no stats or sections: stats:[], sections:[]',"a number for one month in a text: a query with sum(revenue) where month = '2026-01', read as h.one(name).revenue",'another dataset: link it and join it in SQL',
+  expect(result.draws).toBe("DATA's SQL queries compute a total per number column (revenue, orders) and revenue summed per month and orders summed per month; the page shows a lead, those totals and an <af-chart> bar chart of each, which lists its values (3 rows).");
+  expect(result.next).toMatch(/^Next: in index\.html write its \[bracketed\] words \(the HTML and DATA\.texts\)/);
+  for(const variation of ['one line: "mark":"line"','a line or bar per region: select and group by region in the query, then "color":{"field":"region"}',"only some rows: where region = 'North' in the query","one value per month as given: a query without sum or group by",'no value table: table="false" on the af-chart','no stats or section: delete their HTML',"a number for one month in a text: a query with sum(revenue) where month = '2026-01', read as h.one(name).revenue",'another dataset: link it and join it in SQL',
    // The deeper ones, as the starter draws them, in this CSV's names: no map without coordinates.
-   "and, as examples/csv-dashboard.html draws them: a small panel per region: series:'region', multiples:true, a heatmap of month by region: mark:'rect', series:'region', charts that filter each other: filters:{region:'Region'}, filter:'region' on a chart with x:'region', and where ($region is null or region = $region) in the other queries, the spread of revenue: bars of count(*) per bin, cast(revenue / 10 as int) * 10, grouped in SQL, orders against revenue: mark:'point', x:'orders', a row per record, table:false"])expect(result.next).toContain(variation);
-  expect(result.next).not.toContain("mark:'map'");
+   'and, as examples/csv-dashboard.html draws them: a small panel per region: {"facet":{"field":"region"},"columns":4,"spec":{…the chart…}}, a heatmap of month by region: "mark":"rect", y the region, colour the number, charts that filter each other: <select data-filter="region">, data-filter="region" on a chart of region, and where ($region is null or region = $region) in the other queries, the spread of revenue: bars of count(*) per bin, cast(revenue / 10 as int) * 10, grouped in SQL, orders against revenue: points of avg(revenue) per bin of orders, grouped in SQL, never a point per row'])expect(result.next).toContain(variation);
+  expect(result.next).not.toContain('a map');
   expect(result.next).toContain('node scripts/publish.mjs index.html --create && node scripts/check.mjs index.html --steps steps.mjs');
   // A rebuild of an existing page publishes over it.
   const again:any=await p.run({dir:'page',data:'sales.csv',title:'Revenue by region',artifact:'PAGE01'});
@@ -88,11 +94,12 @@ it('names a map among the variations when the CSV has coordinates',async()=>{
  try{
   await writeFile(path.join(p.root,'stops.csv'),'stop,lat,lng,visits\nHarbour,52.37,4.9,12\nMarket,52.36,4.88,7\n');
   const result:any=await p.run({dir:'page',data:'stops.csv',title:'Stops'});
-  expect(result.next).toContain("a map: mark:'map', lat:'lat', lon:'lng', x the place, y its size");
+  // A map is deck.gl, loaded where it draws (references/maps.md); a chart's dots would be no map.
+  expect(result.next).toContain('a map (lat, lng): references/maps.md, deck.gl imported where it draws');
   // Coordinates are numbers, but DATA neither sums nor charts them: it totals visits per stop.
   const html=await readFile(path.join(p.dir,'index.html'),'utf8');
   expect(html).toContain("totals: 'select count(*) as row_count, sum(visits) as visits from stops'");
-  expect(html).toContain("by_stop: 'select stop, sum(visits) as visits from stops group by stop order by stop'");
+  expect(html).toContain("visits_by_stop: 'select stop, sum(visits) as visits from stops group by stop order by stop'");
   expect(html).not.toMatch(/sum\((?:lat|lng)\)/);
  }finally{await p.done();}
 });

@@ -331,6 +331,8 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
     role,
     // Edit access is not sharing authority: an editor by link alone sees no Sharing action (lib/artifact-access `managesSharing`).
     canManageSharing: role === 'owner' || (role === 'editor' && await managesSharing(artifact, actor, facts)),
+    // The page's owner and editors may drop its live datasets' kept reads (lib/page-doors `refreshPageData`).
+    ...((role === 'owner' || role === 'editor') && artifact.format === 'html' && ((artifact.meta as { htmlLinks?: Array<{ kind?: string }> }).htmlLinks ?? []).some((link) => link.kind === 'live-dataset') ? { refreshesData: true } : {}),
     kind,
     /*
      * WHICH VERSION THIS IS, beside `surface` rather than inside it — the

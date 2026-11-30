@@ -1,4 +1,4 @@
-import {pinPublicationAssetUrls} from './plan';
+import {REWRITTEN_TYPES,pinPublicationAssetUrls} from './plan';
 import type { AccessActor } from '@/lib/accounts';
 import { archivedVersionFor, canReadArtifact, getArtifactById, readableArtifact, type ArtifactRow } from '@/lib/artifacts';
 import { writerFor } from '@/lib/artifact-access';
@@ -25,9 +25,7 @@ async function assetVersion(actor:AccessActor,receipt:BundleReceipt):Promise<{id
  const archived=(await (await getDb()).query<{meta:Record<string,unknown>;format:string}>('SELECT meta,format FROM artifact_versions WHERE artifact_id=$1 AND version=$2',[receipt.id,Number(receipt.revision)])).rows[0];
  return archived&&['file','image','pdf'].includes(archived.format)?{id:asset.id,meta:archived.meta}:null;
 }
-/** The types pinned text is rewritten in (`pinPublicationAssetUrls`): its bytes depend on the page, not the file alone. */
-const REWRITTEN_TYPES=['text/css','text/javascript','application/javascript'];
-/** Pinned bytes the reader's browser keeps: the address names the page version and the file revision. */
+/** Fixed bytes the reader's browser keeps: the address names the file revision (and, for an older page's address, its version). */
 const IMMUTABLE='private, max-age=31536000, immutable';
 /**
  * Page admission selects immutable bytes; the current page ACL and the current owner’s child-read grant are checked on every request.
@@ -41,14 +39,16 @@ export async function serveBundleAsset(request:Request,actor:AccessActor,page:Ar
  const receipt=admitted.receipts.find(item=>item.kind==='asset'&&item.id===dependencyId&&(!askedRevision||item.revision===askedRevision));if(!receipt)return null;
  const asset=await assetVersion(admitted.delegator,receipt);if(!asset)return null;
  // THE CACHE RULE. Access is checked above, against current state, before any byte or 304 leaves. An address that names
- // both the page version and the file revision, answered whole with bytes that are not rewritten text, names immutable
- // bytes: the reader's own browser keeps them a year without asking again (`private`, never a shared cache). A reader
- // who already holds them keeps them after losing access; nobody new can fetch them. Rewritten text and an address
- // without both pins are cached privately and revalidated on every use; a capture key's answer is never cached.
+ // the file revision, answered whole with bytes that are not rewritten text, names immutable bytes whatever page version
+ // it also names (a current page addresses such a file by revision alone, plan revisionAddressedFiles, so a save of the
+ // page keeps its address; an archived view or an older page still names `version`): the reader's own browser keeps
+ // them a year without asking again (`private`, never a shared cache). A reader who already holds them keeps them after
+ // losing access; nobody new can fetch them. Rewritten text and an address without a revision are cached privately and
+ // revalidated on every use; a capture key's answer is never cached.
  // The tag names every input of the bytes: the stored object, and for pinned text the page version and sibling
  // receipts it is rewritten against, plus the rewrite itself.
- const pinned=asked.has('version'),rewritten=pinned&&REWRITTEN_TYPES.includes(asset.meta.contentType as string);
- const immutable=captureKey===null&&pinned&&!!askedRevision&&!rewritten;
+ const pinned=asked.has('version');
+ const immutable=captureKey===null&&!!askedRevision&&!REWRITTEN_TYPES.includes(asset.meta.contentType as string);
  const etag=etagOf({page:page.id,dependency:dependencyId,revision:receipt.revision,pdfDisposition:1,object:asset.meta.objectKey??null,sha256:asset.meta.sha256??null,
   pin:pinned?{version:admitted.version,receipts:admitted.receipts.filter(item=>item.kind==='asset'),rewrite:PIN_REWRITE}:null});
  const held=captureKey===null&&matchingTag(request.headers.get('if-none-match'),etag);

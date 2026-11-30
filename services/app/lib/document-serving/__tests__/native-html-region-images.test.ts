@@ -30,7 +30,7 @@ it('resolves uploads and cached copies, and sends uncached external images throu
     `/a/regpage01/assets?u=${encodeURIComponent('https://fresh.example/b.png?x=1&y=2')}`, 'https://outside.example/c.png',
   ]);
   // An export capture's key rides along, as on the page's other own-door addresses.
-  expect(srcs(await nativeHtmlAssets(row, 'capture-key'))[2]).toBe(`/a/regpage01/assets?u=${encodeURIComponent('https://fresh.example/b.png?x=1&y=2')}&key=capture-key`);
+  expect(srcs(await nativeHtmlAssets(row, { captureKey: 'capture-key' }))[2]).toBe(`/a/regpage01/assets?u=${encodeURIComponent('https://fresh.example/b.png?x=1&y=2')}&key=capture-key`);
 });
 
 it('an upload the document\'s text names that publish did not admit goes through the first-view door; one outside the text does not', async () => {

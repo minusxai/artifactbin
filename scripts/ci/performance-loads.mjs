@@ -215,8 +215,9 @@ try {
 }
 
 /**
- * The platform stylesheet (/af/styles.css: strong ETag, no-cache) on a repeat view of a page that names a design
- * system: the first view fills the browser cache, every later one revalidates and should get a 304. Recorded per
+ * The platform stylesheet (/af/styles.css: strong ETag, ten minutes fresh, then stale while revalidating) on a repeat
+ * view of a page that names a design system: the first view fills the browser cache, later ones read it from there
+ * (`fromCache`) and revalidate past ten minutes with a 304. Recorded per
  * repeat from the DevTools protocol (status, header-only transfer, request→response ms), plus a direct conditional
  * GET against the server for the bare 304 cost.
  */
