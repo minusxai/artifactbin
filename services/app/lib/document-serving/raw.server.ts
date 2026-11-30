@@ -26,7 +26,7 @@ import { baseUrl, pagesRequestOf, etagOf, matchingTag, notModified } from '@/lib
 import { ID_RE, getDb } from '@/lib/platform';
 import { htmlLiveLinks, htmlSharedRevisions } from '@/lib/html-publication';
 import { LIVE_DATASET_REFUSAL, serveInlinePdf, serveStoredFile } from '@/lib/datasets';
-import { ObjectUnavailable, loadImage, pdfFilename, pdfMetaOf } from '@/lib/object-store';
+import { ObjectUnavailable, imageObject, objectResponse, objectStore, pdfFilename, pdfMetaOf } from '@/lib/object-store';
 import { NO_STORE, REVALIDATE, storedBytesCacheControl } from './cache-control';
 import { nativeHtmlPresentation } from './native-html-presentation.server';
 import { canonicalDocumentUrl } from '@/lib/user-pages';
@@ -247,31 +247,32 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
       });
 
     case 'image': {
-      let img: Awaited<ReturnType<typeof loadImage>>;
-      try {
-        // `w=` is the width a `srcset` asked for — one of the widths publish
-        // stored, never a resize (lib/object-store/image-store).
-        img = await loadImage(artifact, { width: new URL(request.url).searchParams.get('w') });
-      } catch (error) {
-        // The row promises bytes the store will not give: corruption or broken
-        // credentials, both page-the-operator events — said plainly, never a 500.
-        if (error instanceof ObjectUnavailable) return unavailable();
-        throw error;
-      }
-      if (!img) return notFound();
+      // `w=` is the width a `srcset` asked for — one of the widths publish
+      // stored, never a resize (lib/object-store/image-store).
+      const image = imageObject(artifact, { width: new URL(request.url).searchParams.get('w') });
+      if (!image) return notFound();
       const cache = storedBytesCacheControl(artifact, versioned(artifact));
       // SVG is inert inside an <img>, but a DIRECT hit on /raw renders it as a
       // document where its scripts WOULD run — so lock it down like the html
       // tier's sandbox. Raster types need no CSP (they are not documents).
-      const svgCsp: Record<string, string> = img.contentType === 'image/svg+xml'
+      const svgCsp: Record<string, string> = image.contentType === 'image/svg+xml'
         ? { 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox" }
         : {};
-      // `new Uint8Array(buffer)` re-homes the bytes on a fresh ArrayBuffer so
-      // the type is a BodyInit (a bare Buffer widens to ArrayBufferLike, which
-      // is not) — the same pattern as ./export.
-      return new Response(new Uint8Array(img.body), {
-        status: 200,
-        headers: { ...COMMON, 'Content-Type': img.contentType, 'Cache-Control': cache, ...svgCsp },
+      const headers = { ...COMMON, 'Content-Type': image.contentType, 'Cache-Control': cache, ...svgCsp };
+      return objectResponse(request, image.key, headers, async () => {
+        let body: Buffer;
+        try {
+          body = await objectStore().get(image.key);
+        } catch (error) {
+          // The row promises bytes the store will not give: corruption or broken
+          // credentials, both page-the-operator events — said plainly, never a 500.
+          if (error instanceof ObjectUnavailable) return unavailable();
+          throw error;
+        }
+        // `new Uint8Array(buffer)` re-homes the bytes on a fresh ArrayBuffer so
+        // the type is a BodyInit (a bare Buffer widens to ArrayBufferLike, which
+        // is not) — the same pattern as ./export.
+        return new Response(new Uint8Array(body), { status: 200, headers });
       });
     }
 

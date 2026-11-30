@@ -18,6 +18,8 @@ import path from 'node:path';
 import { Hono, type Context } from 'hono';
 import { CANONICAL_CHART_IMAGE_PATH, CANONICAL_DRAFT_CHECK_PATH } from '@artifactbin/contracts/identity-service';
 import { isGroupActor } from '@artifactbin/contracts/actor';
+import { OBJECT_DELIVERY_HEADER } from '@artifactbin/contracts/object-delivery';
+import { deliverObject } from '@/lib/object-store';
 import { actorOf, actorReceiver } from '@artifactbin/utils/upstream';
 import { isPublicAssetRequest, publicAssetResponse } from '@artifactbin/utils/assets-origin';
 import { getDeploymentState } from '@/lib/deployment';
@@ -105,6 +107,9 @@ const assetsOriginBoundary = (assetsOrigin: string) => async (c: Context, next: 
   const headers = new Headers();
   const validator = c.req.header('if-none-match');
   if (validator !== undefined) headers.set('if-none-match', validator);
+  // So is the edge's mark, which only lets the bytes leave from the edge's disk (lib/object-store delivery).
+  const edge = c.req.header(OBJECT_DELIVERY_HEADER);
+  if (edge !== undefined) headers.set(OBJECT_DELIVERY_HEADER, edge);
   const request = new Request(assetsOrigin + incoming.pathname + incoming.search, { method: c.req.method, headers });
   if (!isPublicAssetRequest(request, assetsOrigin)) return new Response('not found', { status: 404, headers: { 'cache-control': 'no-store' } });
   const response = incoming.pathname.startsWith('/assets/export/')
@@ -127,6 +132,13 @@ export function createAppServer(opts: AppServerOptions = {}): Hono {
   const build = opts.indexHtml ? null : appBuildId(webDir);
   setAppBuild(build);
   if (build) app.use('*', buildHeader(build));
+  // Stored bytes leave last, from the final headers every host below has set (lib/object-store delivery).
+  app.use('*', async (c, next) => {
+    await next();
+    const delivered = await deliverObject(c.req.raw, c.res);
+    // Clear first: Hono's setter otherwise merges the old headers (the private object key) into the new response.
+    if (delivered !== c.res) { c.res = undefined as unknown as Response; c.res = delivered; }
+  });
   // A page route that reads a stored document the current code does not serve answers its 410 by name (lib/artifacts/servable), never a bare 500.
   app.onError((error, c) => {
     if (error instanceof UnservableDocument) return error.response();

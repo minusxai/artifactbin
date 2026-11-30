@@ -71,25 +71,27 @@ interface LoadImageOptions {
 }
 
 /**
- * Read image bytes back from wherever they are. Returns null (→ 404) rather
- * than throwing when the object is gone: a missing image is a not-found, not a
- * server error.
+ * Which stored object serves this request, and as what type: the narrow copy when `width` names it, else the full
+ * image. Null when the row stores no image (a legacy shape): a not-found, never a server error.
  */
-export async function loadImage(row: { meta: unknown }, opts: LoadImageOptions = {}): Promise<StoredImage | null> {
+export function imageObject(row: { meta: unknown }, opts: LoadImageOptions = {}): { key: string; contentType: string } | null {
   const meta = row.meta as {
     objectKey?: unknown; contentType?: unknown; smallObjectKey?: unknown; smallWidth?: unknown;
   } | null;
   if (typeof meta?.smallObjectKey === 'string' && meta.smallObjectKey
     && opts.width !== null && opts.width !== undefined && Number(opts.width) === meta.smallWidth) {
-    return { body: await objectStore().get(meta.smallObjectKey), contentType: VARIANT_CONTENT_TYPE };
+    return { key: meta.smallObjectKey, contentType: VARIANT_CONTENT_TYPE };
   }
-  if (typeof meta?.objectKey !== 'string' || !meta.objectKey) {
-    return null;
-  }
-const body = await objectStore().get(meta.objectKey);
-  return {
-    body,
-    contentType: typeof meta.contentType === 'string' ? meta.contentType : 'application/octet-stream',
-  };
+  if (typeof meta?.objectKey !== 'string' || !meta.objectKey) return null;
+  return { key: meta.objectKey, contentType: typeof meta.contentType === 'string' ? meta.contentType : 'application/octet-stream' };
+}
 
+/**
+ * Read image bytes back from wherever they are. Returns null (→ 404) rather
+ * than throwing when the row stores no image: a missing image is a not-found, not a
+ * server error.
+ */
+export async function loadImage(row: { meta: unknown }, opts: LoadImageOptions = {}): Promise<StoredImage | null> {
+  const object = imageObject(row, opts);
+  return object ? { body: await objectStore().get(object.key), contentType: object.contentType } : null;
 }

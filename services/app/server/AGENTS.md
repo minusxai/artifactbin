@@ -7,7 +7,7 @@ document an address names), `public-files.ts`, `pages-host.ts`, `user-host.ts`, 
 ## Rules
 - An artifact ID is an address, not a credential: `public` is readable and may be listed on the owner's profile,
   `unlisted` is readable by link only, `private` needs current access. Every read, version, export, stream and
-  mutation keeps its own check; IDs and links survive title and folder changes.
+  mutation keeps its own check before `objectResponse` sends bytes; IDs and links survive title and folder changes.
 - Author code never runs on the app's origin. `/a/<id>` is the app shell plus one frame (`document-frame.ts`);
   its bootstrap carries no page source or author script. A document runs only at `<hex id>.<pages host>`, and
   `/a/<id>/raw` answers under the document sandbox CSP (`raw.server.ts`). The app CSP's `frame-src` admits only
@@ -25,7 +25,7 @@ document an address names), `public-files.ts`, `pages-host.ts`, `user-host.ts`, 
 - A request on a publishing host (`user-host.ts`) is a guest's whatever it carries: native read doors only, no
   shared writes. Its page-specific SQL POST reuses canonical page/revision/dataset verification, forces anonymous
   read-only execution, and checks the live handle and eligible true owner before admission and after execution.
-- Configured site directories require a direct public HTML index.
+- Configured site directories need a direct public HTML index.
 - No agent-facing surface issues a credential. The operator mint (`app/api/tokens/route.ts`) is a 404 without
   `ADMIN__SECRET`. Connections are stored hash-only, shown once.
 - An export capture holds no session: its short-lived key names the requester the export door admitted
@@ -34,10 +34,10 @@ document an address names), `public-files.ts`, `pages-host.ts`, `user-host.ts`, 
 - A portable download holds canonical source, identity and runtime assets, never a credential. An export also
   carries the rows its reader's `sql` may read through the page (`offlinePageSqlData`); past 16 MiB, none, and
   the copy says so. Create and replace keep only an export's verified source (`verifiedPortableSource`);
-  `canonicalizeHtmlPage` refuses `offline-data` or `offline-sql`. A linked local file stays read-only: the local-connection broker strips ambient authority, refuses mutations,
-  `authorizePrivate` and `checkSession`, and rechecks revision and public access on every grant.
-- `host.ts` opens no socket and imports no local SQL or browser engine and no deployment identity. Customise
-  through its narrow options; never import a downstream deployment.
+  `canonicalizeHtmlPage` refuses `offline-data` or `offline-sql`. A linked local file stays read-only: its broker strips ambient authority, refuses mutations,
+  `authorizePrivate` and `checkSession`; it rechecks revision and public access per grant.
+- `host.ts` opens no socket and imports no local SQL/browser engine or deployment identity. Customise
+  through its narrow options; never import downstream deployments.
 - Coordinate downstream changes through a committed upstream pin and its checks.
 
 ## Checks

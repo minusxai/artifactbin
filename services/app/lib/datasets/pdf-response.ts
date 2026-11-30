@@ -1,7 +1,7 @@
 /** Shared browser response for admitted PDFs, with opaque-origin sandboxing and streamed byte ranges. */
 import { Readable } from 'node:stream';
 import { parseByteRange } from '@/lib/http';
-import { loadPdfStream, ObjectUnavailable, type PdfMeta } from '@/lib/object-store';
+import { loadPdfStream, objectResponse, ObjectUnavailable, type PdfMeta } from '@/lib/object-store';
 
 export async function serveInlinePdf(
   request: Request,
@@ -22,12 +22,18 @@ export async function serveInlinePdf(
     'Content-Security-Policy': 'sandbox',
     'Content-Disposition': disposition,
     'Accept-Ranges': 'bytes',
+    ...(options.etag ? { ETag: options.etag } : {}),
   };
+  return objectResponse(request, meta.objectKey, headers, () => streamedPdf(request, meta, headers, common, options.etag));
+}
+
+/** The bytes from here: the whole file, one range of it (`If-Range` against `etag`), or the 416. */
+async function streamedPdf(request: Request, meta: PdfMeta, headers: Record<string, string>, common: Record<string, string>, etag?: string): Promise<Response> {
   if (request.method === 'HEAD') {
     return new Response(null, { headers: { ...headers, 'Content-Length': String(meta.bytes) } });
   }
   const ifRange = request.headers.get('if-range');
-  const range = parseByteRange(!ifRange || ifRange === options.etag ? request.headers.get('range') : null, meta.bytes);
+  const range = parseByteRange(!ifRange || ifRange === etag ? request.headers.get('range') : null, meta.bytes);
   if (range === 'unsatisfiable') {
     return new Response(null, { status: 416, headers: { ...headers, 'Content-Range': `bytes */${meta.bytes}` } });
   }

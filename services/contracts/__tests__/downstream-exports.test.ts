@@ -22,6 +22,8 @@ import { eventName } from '@artifactbin/contracts/events';
 import { isQueryFailure } from '@artifactbin/contracts/sql';
 import { BUILD_ASSET_PATH } from '@artifactbin/contracts/build-assets';
 import { isTestDomainEmail } from '@artifactbin/contracts/test-domain';
+// The edge's mark the deployment's asset-origin boundary forwards to the app (app lib/object-store delivery).
+import { OBJECT_DELIVERY_HEADER } from '@artifactbin/contracts/object-delivery';
 
 // The URL map the deployment's proxy (and any co-hosted router) reads instead of keeping its own path lists:
 // the classifier, the host allowlists, the e-mail link builder its mail extension writes.
@@ -47,6 +49,10 @@ it('exports the URL map the deployment classifies paths with', () => {
   expect(URL_SPACE_PATH).toBe('/af/url-space.json');
   expect(emailLinkPath('d1')).toBe('/api/email/d1');
   expect(classifyPath('/email/d1')).toBe('screen');
+});
+
+it('exports the edge mark by topic', () => {
+  expect(OBJECT_DELIVERY_HEADER).toBe('x-artifactbin-objects');
 });
 
 it('exports the connector contract', () => {
