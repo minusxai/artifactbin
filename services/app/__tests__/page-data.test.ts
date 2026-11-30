@@ -77,10 +77,9 @@ describe('GET /api/page/home', () => {
   /*
    * The SHARED half of the home payload is somebody ELSE's row, so it obeys the
    * same projection rule the public profile does: placement is the owner's
-   * business. `listSharedWithEmail` selects the summary columns, and
-   * `ancestor_ids` joined them this phase — which would hand every invited
-   * person the ids of the folders on their inviter's shelf, a place they get
-   * the uniform 404 on. The viewer's OWN rows keep it: that is what draws
+   * business. lib/workspace `workspaceSharedFor` names its columns and never
+   * `ancestor_ids`, which would hand every invited person the ids of the
+   * folders on their inviter's shelf, a place they get the uniform 404 on. The viewer's OWN rows keep it: that is what draws
    * their shelf.
    */
   it('keeps another owner\'s placement out of the shared-with-you list', async () => {

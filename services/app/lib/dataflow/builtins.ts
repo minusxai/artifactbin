@@ -13,7 +13,9 @@
  *    in) and `_value` (the new value an editing cell holds).
  */
 import type { ColumnType, DatasetColumn } from '@artifactbin/contracts/sql';
-import type { BuiltinInput, BuiltinTable } from './compiled-dataflow';
+
+/** Built-in tables. `_me` is the reader as a one-row table; `_members` the artifact's accepted members. */
+type BuiltinTable = '_me' | '_members';
 
 const MEMBER_COLUMNS:DatasetColumn[]=[{name:'user_id',type:'user'},{name:'joined_at',type:'timestamp'}];
 
@@ -52,13 +54,6 @@ export function builtinInput(logical: string): BuiltinInputSpec | null {
   const name = ROW_FIELD.test(logical) ? '_row' : logical;
   return BUILTIN_INPUTS.find((b) => b.name === name) ?? null;
 }
-
-/** `_row.day` → `day`; anything else → null. */
-export const rowField = (logical: string): string | null => ROW_FIELD.exec(logical)?.[1] ?? null;
-
-/** `_me`, the viewer: bare, it is a row; its field is `_me.id`. */
-export const VIEWER = '_me';
-export const VIEWER_ID: BuiltinInput = '_me.id';
 
 /** What the platform supplies to every run: the viewer, the instant and the zone. */
 export interface PlatformInputs { userId: string | null; now: string; tz: string }

@@ -10,7 +10,7 @@ import {POST as mutateRoute} from '@/app/api/artifacts/[id]/mutate/route';
 import {getDb} from '@/lib/platform';
 import { getArtifactById, changeMembership } from '@/lib/artifacts';
 import {loadDatasetRows} from '@/lib/datasets';
-import { people, userOptions } from '@/lib/datasets/testing';
+import { people } from '@/lib/datasets/testing';
 import { mintAccountToken as mintToken, params } from '@/__tests__/harness';
 import { identityForUser } from '@/lib/accounts';
 import { createUser } from '@/lib/accounts/testing';
@@ -53,7 +53,7 @@ describe('native user fields',()=>{
   expect((await mutate(a.token,dataset.id,`update public.rows set assignee='${c.user.id}'`)).status).toBe(403);
   expect((await mutate(a.token,dataset.id,"update public.rows set assignee='usr_missing'")).status).toBe(403);
  });
- it('freezes current on first report attachment and supplies typed member choices',async()=>{
+ it('freezes current on first report attachment',async()=>{
   const a=await account('owner'), b=await account('member');
   const dataset=await create(a.token,{dataset:{kind:'stored',tables:[{schema:'public',name:'rows',columns:[{name:'id',type:'number'},{name:'assignee',type:'user',constraints:{memberOf:['current']}}],rows:[{id:1,assignee:null}]}]},access:'readwrite'});
   const html=`<!doctype html><html><head><link rel="af-dataset" data-af-name="records" href="ref:${dataset.id}" data-af-mode="live"></head><body><h1>Assigned work</h1></body></html>`;
@@ -63,8 +63,6 @@ describe('native user fields',()=>{
   expect(archived.rows[0].meta.columns[1].constraints?.memberOf).toEqual(['current']);
   const column=(await getArtifactById(dataset.id))!.meta.columns as Array<{name:string;type:'user';constraints?:{memberOf:string[]}}>;
   expect(column[1].constraints?.memberOf).toEqual([`/a/${report.id}`]);
-  const options=await userOptions(await getDb(),column[1],a.user.id);
-  expect(options.map(option=>option.value).sort()).toEqual([a.user.id,b.user.id].sort());
   const replacement=await replaceRoute(await observedRequest(`/api/artifacts/${dataset.id}`,{method:'PUT',token:a.token,json:{dataset:{kind:'stored',tables:[{schema:'public',name:'rows',columns:[{name:'id',type:'number'},{name:'assignee',type:'user',constraints:{memberOf:['current']}}],rows:[{id:1,assignee:null}]}]}}}),params(dataset.id));
   expect(replacement.status,await replacement.clone().text()).toBe(200);
   expect((await getArtifactById(dataset.id))!.source).toContain(`/a/${report.id}`);

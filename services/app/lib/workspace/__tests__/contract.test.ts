@@ -9,7 +9,7 @@ import { identityForUser, type AccessActor } from '@/lib/accounts';
 import { createUser } from '@/lib/accounts/testing';
 import { createArtifact, getArtifactById, updateSharingFor, type ArtifactRow } from '@/lib/artifacts';
 import { groupShelfByRecency } from '@/lib/shelf';
-import { listArtifactsByUser, listPublicArtifactsByUser, listSharedWithEmail, listTrashFor, ownedArtifactState, restoreArtifactFor, trashArtifactFor } from '@/lib/workspace';
+import { listArtifactsByUser, listPublicArtifactsByUser, listTrashFor, ownedArtifactState, restoreArtifactFor, trashArtifactFor, workspaceSharedFor } from '@/lib/workspace';
 import { setArtifact } from '@/__tests__/rows';
 
 const harness = useAppHarness();
@@ -120,7 +120,7 @@ describe('the listings', () => {
     for (const row of [shared, trashed]) await updateSharingFor(owner, row.id, { shares: [{ email: 'viewer@example.test', role: 'commenter' }] });
     await updateSharingFor(viewer, own.id, { shares: [{ email: 'viewer@example.test', role: 'editor' }] });
     await trashArtifactFor(owner, trashed.id);
-    expect((await listSharedWithEmail(' Viewer@Example.test', viewer.userId)).map(row => [row.id, row.role])).toEqual([[shared.id, 'commenter']]);
+    expect((await workspaceSharedFor(viewer.userId, ' Viewer@Example.test')).map(row => [row.id, row.role])).toEqual([[shared.id, 'commenter']]);
   });
 });
 

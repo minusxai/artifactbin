@@ -7,7 +7,7 @@ import { monitoringGuidance, WATCH_LOOP } from '@/lib/artifact-wire';
 import { QUIET_MINUTES as SKILL_QUIET_MINUTES } from '../../../skills/artifactbin/scripts/toolbox-comments.mjs';
 import { POST as startRoute } from '@/app/api/start/route';
 import { POST as agentPromptRoute } from '@/app/api/my/artifacts/[id]/agent-prompt/route';
-import { agentContract, agentBlurb, existingPaste, publicGuideText, llmsText } from '@/lib/agent-copy';
+import { agentContract, existingPaste, publicGuideText, llmsText } from '@/lib/agent-copy';
 import { DEFAULT_SERVER } from '@artifactbin/contracts/default-server';
 import { gettingStarted } from '@/lib/agent-copy/getting-started';
 import { GET as guideRoute } from '@/app/llms/[topic]/route';
@@ -121,13 +121,10 @@ describe('llms.txt and the discovery head', () => {
   it('the shared root and deployment-scoped discovery name the skill zip and the HTTP API', () => {
     const text = llmsText(BASE);
     expect(text).toMatch(/^## Read first/);
-    expect(agentBlurb()).toContain('artifactbin');
     const help = agentDiscovery(BASE);
     expect(help.url).toBe(`${BASE}/llms.txt`);
     expect(help.instruction).toContain(`${BASE}/skills/artifactbin.zip`);
     expect(help.instruction).toContain('HTTP API');
-    // Product blurb and shared root are separate; discovery need not repeat the blurb.
-    expect(help.instruction).not.toContain(agentBlurb());
   });
 
   it('the guide teaches the skill zip and HTTP without retired installation or token doors', () => {

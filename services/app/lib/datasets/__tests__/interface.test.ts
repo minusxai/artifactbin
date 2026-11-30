@@ -19,7 +19,6 @@ import {
   storeDatasetRows, storeFileContent, storeImageContent, storePdfContent, storedMediaReferences, throttlePublicMutation,
   uploadedSha256, validateDatasetPolicyForRow, validateUserWrites, type DatasetCatalog,
 } from '@/lib/datasets';
-import { userOptions } from '@/lib/datasets/testing';
 import { seedArtifacts } from '@/__tests__/rows';
 import { Reply } from '@/lib/http';
 
@@ -87,10 +86,6 @@ describe('user columns', () => {
     await expect(validateUserWrites(db, [column({ memberOf: ['/a/docm01'] })], [{ who: carol }], null)).rejects.toThrow('membership');
     await expect(validateUserWrites(db, [column({ memberOf: ['ref:docm01'] })], [{ who: carol }], null)).rejects.toThrow('membership');
     await expect(validateUserWrites(db, [column({ memberOf: ['current'] })], [{ who: alice }], null)).rejects.toThrow('remain unset');
-    expect((await userOptions(db, column({ memberOf: ['ref:docm01'] }), null)).map(o => o.value).sort()).toEqual([alice, bob].sort());
-    expect(await userOptions(db, column({ memberOf: ['ref:docm01'], self: true }), carol)).toEqual([]);
-    expect((await userOptions(db, column({ self: true }), carol)).map(o => o.value)).toEqual([carol]);
-    expect(await userOptions(db, column(), alice)).toEqual([]);
     const stored = await storeDatasetRows([{ who: 'usr_missing' }]);
     await expect(validateUserContent(db, { meta: { catalog: { tables: [{ columns: [column()], objectKey: stored.objectKey }] } } }, null, async () => loadDatasetRows({ meta: { objectKey: stored.objectKey } }))).rejects.toThrow('unknown user');
     await validateUserContent(db, { meta: {} }, null, async () => []);

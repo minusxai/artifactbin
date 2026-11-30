@@ -10,7 +10,7 @@
 import { describe, it, expect, vi, onTestFinished } from 'vitest';
 import { readdir } from 'fs/promises';
 import path from 'path';
-import { ObjectUnavailable, cachedReads, objectKey, resetReadCache, uniqueObjectKey, createLocalStore, parseS3Url, storageKeyFor, type ObjectStore } from '../index';
+import { ObjectUnavailable, cachedReads, objectKey, resetReadCache, createLocalStore, parseS3Url, storageKeyFor, type ObjectStore } from '../index';
 import { contractSuite, streamSuite } from './store-contract';
 import {tempDir} from '@artifactbin/test-support/temp-dir';
 
@@ -72,10 +72,6 @@ describe('object keys', () => {
     const key = objectKey('dataset', 'x');
     expect(key.split('/')).toHaveLength(2);
     expect(key).not.toMatch(/\.\./);
-  });
-
-  it('unique keys never repeat', () => {
-    expect(uniqueObjectKey('dataset')).not.toBe(uniqueObjectKey('dataset'));
   });
 });
 

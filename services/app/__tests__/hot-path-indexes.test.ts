@@ -41,7 +41,7 @@ it('chooses each new index for the query that motivated it', async () => {
   expect(inventory).toContain('idx_artifacts_group_updated');
   expect(inventory).not.toMatch(/Seq Scan on artifacts/);
 
-  // "Shared with me" (lib/workspace/listings listSharedWithEmail): the address, whether or not it is resolved yet.
+  // "Shared with me" (lib/workspace workspaceSharedFor): the address, whether or not it is resolved yet.
   const shared = await plan(`SELECT a.id, s.role FROM artifacts a JOIN artifact_shares s ON s.artifact_id = a.id
     WHERE s.email = $1 AND a.${LIVE_ARTIFACT_SQL} ORDER BY a.updated_at DESC LIMIT 200`, ['person7@example.com']);
   expect(shared).toContain('idx_artifact_shares_email');
