@@ -240,6 +240,10 @@ it('ships @afbin/collab as its own small module over the page reader: Yjs, no Pr
  expect(collab).not.toContain('ProseMirror');
  // The frame's cell port is the reader's own (one bridge), imported, never bundled twice.
  expect(collab).toMatch(/from\s*"@afbin\/reader"/);
+ // `collab.value` reaches the page's own `sql` through the import map, loaded only when asked for: never a second copy.
+ expect(collab).toMatch(/import\(\s*(?:"@afbin\/apollo"|[\w$]+)\s*\)/);
+ expect(collab).toContain('"@afbin/apollo"');
+ expect(collab).not.toContain('writeAccess takes at most');
  expect(assets.reader).not.toMatch(/yjs|Y\.Doc/);
  // Mapped for every hosted page (not only framed live ones), so an author's import always resolves; a page the app
  // does not frame answers readonly. Offline, only from the copy's own embedded block (no network).

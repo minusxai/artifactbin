@@ -13,3 +13,27 @@ export function createDomainSql(page:{pageId:string;revision:string},location:Pi
   return response.json().catch(()=>({error:'unexpected',message:`Data request failed (${response.status})`}));
  };
 }
+/**
+ * Live reads on a publishing host: the page has no app frame to relay dataset changes, so it follows its own guest
+ * event stream (`/a/<id>/events`, already in the page's connect-src; the host answers it as a guest). Each `data`
+ * frame names the links whose shared revision moved; a name is passed on once per revision, so a reconnect's
+ * opening frame re-reads only what changed while it was away. An export capture (`key`) opens nothing.
+ */
+export function followDomainEvents(pageId:string,location:Pick<Location,'href'>,Source:typeof EventSource,changed:(names:readonly string[])=>void):()=>void{
+ if(new URL(location.href).searchParams.has('key'))return()=>{};
+ const source=new Source(new URL(`/a/${encodeURIComponent(pageId)}/events`,location.href));
+ const seen=new Map<string,string>();
+ source.addEventListener('data',(event)=>{
+  let frame:{datasets?:unknown;revisions?:Record<string,unknown>};
+  try{frame=JSON.parse((event as MessageEvent<string>).data);}catch{return;}
+  const names=Array.isArray(frame.datasets)?frame.datasets.filter((name):name is string=>typeof name==='string'):[];
+  const moved=names.filter((name)=>{
+   const revision=frame.revisions?.[name];
+   if(typeof revision!=='string')return true;
+   if(seen.get(name)===revision)return false;
+   seen.set(name,revision);return true;
+  });
+  if(moved.length)changed(moved);
+ });
+ return()=>source.close();
+}
