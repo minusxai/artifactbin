@@ -2,6 +2,7 @@
  * Internal: focus-trap stops, attribute restore, label ids and styles for af-dialog.
  * Used by: dialog.ts.
  */
+import { rendered } from '../ui-runtime/dialog-tab';
 let sequence = 0;
 /** Give a title/description node a document-unique id so the dialog can reference it. */
 export function identify(node: HTMLElement): void {
@@ -17,16 +18,9 @@ export function restoreAttribute(node: HTMLElement, name: string, value: string 
 /** Focusable stops inside the open dialog, skipping disabled, hidden, inert and unrendered ones. */
 export function tabStops(native: HTMLDialogElement): HTMLElement[] {
   return [...native.querySelectorAll<HTMLElement>(
-    'button,input,select,textarea,a[href],[tabindex]')].filter(node => {
-    if(node.tabIndex < 0 || node.matches(':disabled,[disabled],[aria-disabled="true"]') ||
-      node.closest('[hidden],[inert],fieldset[disabled]')) return false;
-    for(let ancestor: HTMLElement | null = node; ancestor && ancestor !== native;
-      ancestor = ancestor.parentElement) {
-      const style = getComputedStyle(ancestor);
-      if(style.display === 'none' || style.visibility === 'hidden') return false;
-    }
-    return true;
-  });
+    'button,input,select,textarea,a[href],[tabindex]')].filter(node => node.tabIndex >= 0 &&
+    !node.matches(':disabled,[disabled],[aria-disabled="true"]') &&
+    !node.closest('fieldset[disabled]') && rendered(node, native));
 }
 export const dialogStyles =
   '\n' +

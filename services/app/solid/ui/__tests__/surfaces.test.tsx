@@ -147,3 +147,18 @@ it.each(['tall', 'half'] as const)('keeps a %s sheet distinct from the bottom na
   expect(nav).not.toBeInTheDocument();
   expect(document.activeElement).toBe(opener);
 });
+
+it('wraps Tab past controls a Drawer does not render at this width', () => {
+  render(() => <Drawer label="Menu" role="navigation" onClose={() => {}}>
+    <div style={{ display: 'none' }}><button>Dismiss menu</button></div>
+    <button>Artifacts</button><button>Sign out</button>
+    <button hidden>Phone only</button>
+  </Drawer>);
+  const first = screen.getByRole('button', { name: 'Artifacts' });
+  const last = screen.getByRole('button', { name: 'Sign out' });
+  last.focus();
+  fireEvent.keyDown(last, { key: 'Tab' });
+  expect(document.activeElement).toBe(first);
+  fireEvent.keyDown(first, { key: 'Tab', shiftKey: true });
+  expect(document.activeElement).toBe(last);
+});
