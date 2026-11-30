@@ -47,7 +47,7 @@ try {
     const owner = await startDocument(BASE);
     const csv = 'month,revenue,zip,note\n2026-01,120,01234,ok\n2026-02,,09876,\n2026-03,190,01234,""';
     const ds = await create(owner, { title: "Q3 Revenue", dataset: csv, columns: [{ name: "zip", type: "string" }] });
-    check(Boolean(ds.id) && ds.ref === `ref:${ds.id}`, "dataset publication returns usable ref");
+    check(Boolean(ds.id) && ds.ref === `/a/${ds.id}`, "dataset publication returns its /a/ address");
     const { page } = await open(ds.id, owner, { width: 390, height: 844 });
     await page.locator("table tbody tr").nth(2).waitFor();
     check(await page.locator("table tbody tr").count() === 3, "catalog shows all CSV rows");

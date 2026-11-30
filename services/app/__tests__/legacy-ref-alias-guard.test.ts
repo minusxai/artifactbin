@@ -55,6 +55,13 @@ describe('the deprecated ref: alias', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('is never what a gate expects the product to answer', () => {
+    // Gates run on main only: a gate comparing a reply with `ref:` reddened main after the writers moved to `/a/`.
+    const gates = execFileSync('git', ['ls-files', '-z', '--', 'scripts/gates'], { cwd: ROOT, encoding: 'utf8' }).split('\0').filter(file => CODE.test(file));
+    const expecting = /(?:===|!==|toBe\(|toEqual\()\s*[`'"]ref:/;
+    expect(gates.flatMap(file => fs.readFileSync(path.join(ROOT, file), 'utf8').split('\n').flatMap((line, index) => expecting.test(line) ? [`${file}:${index + 1}`] : []))).toEqual([]);
+  });
+
   it('catches the shapes it guards against', () => {
     // The check itself: each of these is `ref:` logic, and a comment is not.
     const sample = [
