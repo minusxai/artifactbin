@@ -42,6 +42,7 @@ const EXCEPTIONS = new Set([
   '/api/artifacts/{id}/comment-images/{imageId}', // binary attachment download; metadata is inlined on annotation reads
   '/api/artifacts/{id}/annotations', // the list view — the primary read is get_artifact, which inlines the open set
   '/api/artifacts/{id}/sql/schema', // explicit-revision CLI schema transport, using the same page-bound reader policies
+  '/api/artifacts/{id}/data/refresh', // the page controls' "Refresh data": an editor recomputes the page's kept live reads; no document change
   '/api/artifacts/{id}/sql', // a page reader's sql`…` relayed from the page frame; page-scoped transport under the reader's dataset rules
 ]);
 
