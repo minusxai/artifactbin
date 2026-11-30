@@ -89,3 +89,16 @@ it('chooses the launch indexes', async () => {
   // The outbox drain (lib/platform/event-outbox).
   expect(await plan('SELECT id, envelope FROM event_outbox ORDER BY created_at, id LIMIT 50', [])).toContain('idx_event_outbox_created');
 });
+
+it('keeps a dataset\'s kept reads under their cap through the primary key, never a scan', async () => {
+  const db = await getDb();
+  await db.query(`INSERT INTO live_query_results (dataset_id, query_key, result, computed_at)
+    SELECT 'ds' || (n % 600), 'q' || n, '{}'::jsonb, now() - (n || ' seconds')::interval FROM generate_series(1, 12000) n`);
+  await db.query('ANALYZE live_query_results');
+  // The eviction half of the statement that keeps a new read (lib/query-results keptRead).
+  const evict = await plan(`DELETE FROM live_query_results WHERE dataset_id = $1 AND query_key IN (
+    SELECT query_key FROM live_query_results WHERE dataset_id = $1 AND query_key <> $2
+    ORDER BY computed_at DESC, query_key OFFSET 199)`, ['ds7', 'q7']);
+  expect(evict).toContain('live_query_results_pkey');
+  expect(evict).not.toMatch(/Seq Scan on live_query_results/);
+});

@@ -237,3 +237,24 @@ it('reads the refresh interval from DATASETS__LIVE_REFRESH_SECONDS, an hour by d
     }
   } finally { overrideConfig({}, { DATASETS__LIVE_REFRESH_SECONDS: undefined }); }
 });
+
+it('keeps at most 200 rows per dataset, dropping that dataset\'s oldest when a new read goes over', async () => {
+  const { alice, id, page } = await shop('m-cap');
+  const other = (await publish(alice, { connection: config(), title: 'Other' })).body.id;
+  const db = await getDb();
+  // 200 earlier reads of this dataset, `old-0` the oldest, and 5 of another dataset older still.
+  await db.query(`INSERT INTO live_query_results (dataset_id, query_key, result, computed_at)
+    SELECT $1, 'old-' || n, '{"columns":[],"rows":[]}'::jsonb, now() - (300 - n) * interval '1 minute' FROM generate_series(0, 199) n`, [id]);
+  await db.query(`INSERT INTO live_query_results (dataset_id, query_key, result, computed_at)
+    SELECT $1, 'other-' || n, '{"columns":[],"rows":[]}'::jsonb, now() - interval '1 day' FROM generate_series(0, 4) n`, [other]);
+  expect((await door(page, alice, 'total')).body.source.kind).toBe('live');
+  const keys = (await cachedRows(id)).map((row) => row.query_key);
+  expect(keys).toHaveLength(200);
+  expect(keys).not.toContain('old-0');
+  expect(keys).toContain('old-1');
+  expect(keys.filter((key) => !key.startsWith('old-'))).toHaveLength(1);
+  expect(await cachedRows(other)).toHaveLength(5);
+  // A read answered from its kept row writes nothing, so it drops nothing.
+  expect((await door(page, alice, 'total')).body.source.kind).toBe('cached');
+  expect((await cachedRows(id)).map((row) => row.query_key)).toContain('old-1');
+});

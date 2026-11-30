@@ -27,6 +27,11 @@
  *
  * DROPPED with the dataset (trash), with its connection's change (inside that transaction: the revision in the key
  * already makes old rows unreachable) and by hand (`forgetKeptReads`, the page's "Refresh data").
+ *
+ * BOUNDED: at most ROWS_PER_DATASET rows per dataset. The statement that keeps a new row also drops that dataset's
+ * oldest rows past the cap (by `computed_at`), reading only the dataset's own rows through the primary key's
+ * `dataset_id` prefix; only a new read adds a row (a refresh rewrites its own), so the count never grows elsewhere.
+ * Two first reads racing may leave one row over the cap until the dataset's next kept read.
  */
 import { createHash } from 'node:crypto';
 import type { Queryable } from '@artifactbin/contracts/db';
@@ -73,6 +78,9 @@ function keepable(reply: KeptReadReply): { columns: unknown[]; rows: unknown[]; 
 const refusesReader = (reply: KeptReadReply): boolean =>
   reply.status === 401 || reply.status === 403 || ['permission_denied', 'sign_in_required'].includes(String(reply.body.error));
 
+/** The most kept reads one dataset holds: a new read past it drops the dataset's oldest. */
+const ROWS_PER_DATASET = 200;
+
 /** A claim older than this is a refresh that never finished: the next stale read may take it. */
 const CLAIM_EXPIRY_SECONDS = Math.ceil((2 * SQL_READ_WALL_TIMEOUT_MS) / 1000);
 const refreshing = new Set<Promise<void>>();
@@ -98,12 +106,18 @@ export async function keptRead(query: KeptQuery, run: (signal: AbortSignal) => P
   const reply = await run(signal);
   const result = keepable(reply);
   // Only while the connection is still the revision read and the dataset still live: a read racing a change or a
-  // deletion keeps nothing.
+  // deletion keeps nothing. One statement keeps the row and drops the dataset's oldest past the cap: the DELETE reads
+  // the snapshot before the insert, so it keeps the newest ROWS_PER_DATASET - 1 others beside the one written.
   if (result) await db.query(
-    `INSERT INTO live_query_results (dataset_id, query_key, result)
-     SELECT $1, $2, $3::jsonb WHERE EXISTS (SELECT 1 FROM dataset_connections c JOIN artifacts a ON a.id = c.dataset_id
-       WHERE c.dataset_id = $1 AND c.revision = $4 AND a.deleted_at IS NULL)
-     ON CONFLICT (dataset_id, query_key) DO UPDATE SET result = EXCLUDED.result, computed_at = now(), refreshing_since = NULL`,
+    `WITH kept AS (
+       INSERT INTO live_query_results (dataset_id, query_key, result)
+       SELECT $1, $2, $3::jsonb WHERE EXISTS (SELECT 1 FROM dataset_connections c JOIN artifacts a ON a.id = c.dataset_id
+         WHERE c.dataset_id = $1 AND c.revision = $4 AND a.deleted_at IS NULL)
+       ON CONFLICT (dataset_id, query_key) DO UPDATE SET result = EXCLUDED.result, computed_at = now(), refreshing_since = NULL
+       RETURNING 1)
+     DELETE FROM live_query_results WHERE dataset_id = $1 AND query_key IN (
+       SELECT query_key FROM live_query_results WHERE dataset_id = $1 AND query_key <> $2 AND EXISTS (SELECT 1 FROM kept)
+       ORDER BY computed_at DESC, query_key OFFSET ${ROWS_PER_DATASET - 1})`,
     [query.datasetId, key, JSON.stringify(result), query.revision]).catch(() => {});
   return reply;
 }
