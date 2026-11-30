@@ -11,7 +11,7 @@
  */
 import { createContext, createSignal } from 'solid-js';
 import type * as Display from '@/lib/markdown/display';
-import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import { isSessionMentionHref } from '@/lib/annotations/session-mentions';
 import { isPersonMentionHref } from '@/lib/document/person-mentions';
 

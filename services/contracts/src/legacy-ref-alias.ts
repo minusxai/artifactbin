@@ -6,7 +6,7 @@
  * working: stored pages and their old versions, downloaded copies, older installed skill copies and agents that still
  * write it. Nothing new may produce `ref:` — no writer, reply, copy button, guide or skill text.
  *
- * Every reader goes through the one reference parser (@artifactbin/utils/artifact-reference), which rewrites a legacy
+ * Every reader goes through the one reference parser (@artifactbin/utils/artifact-address), which rewrites a legacy
  * reference here first and then reads the address. The guard test
  * services/app/__tests__/legacy-ref-alias-guard.test.ts refuses `ref:` handling anywhere else in product code.
  */

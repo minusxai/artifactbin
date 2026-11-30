@@ -12,7 +12,7 @@ import type {PresencePaint} from '../html-presence';
 import {refuseFileNavigation} from './frame-file-drops';
 import {followAppLinks} from '@/lib/html-runtime/frame-links';
 import {runtimeId} from '@artifactbin/utils/runtime-id';
-import {parseArtifactReference} from '@artifactbin/utils/artifact-reference';
+import {parseArtifactReference} from '@artifactbin/utils/artifact-address';
 import type {HtmlRuntimeConfig} from './contract';
 import {HTML_VERSION_APPLIED,HTML_VERSION_MESSAGE,HTML_VERSION_REBUILT,HTML_VERSION_RECEIVED,HTML_VERSION_REFUSED} from './live-morph-contract';
 import {captureReadingPlace,takeCarriedThread} from './reading-place';

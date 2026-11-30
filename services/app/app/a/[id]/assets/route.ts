@@ -35,7 +35,7 @@ import { ASSETS_ORIGIN } from '@/lib/platform';
 import { verifyExportKey } from '@/lib/export';
 import { publicRefAsset } from '@/lib/document-serving';
 import { json } from '@/lib/http';
-import { looksLikeArtifactReference, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { looksLikeArtifactReference, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 /** `page`: the row an in-process door (server/user-host) already read for this request, so it is read once; every
  * access decision below still runs on it. */

@@ -29,7 +29,7 @@ import {parse as parseJs} from 'acorn';
 import {initSync,parse as parseImports} from 'es-module-lexer';
 // Explicit .ts specifiers: the skill scripts load this module directly under Node in a source checkout (preview-html.mjs).
 import {sha256Hex} from '@artifactbin/utils/sha256';
-import {parseArtifactReference} from '@artifactbin/utils/artifact-reference';
+import {parseArtifactReference} from '@artifactbin/utils/artifact-address';
 import {applyEdits,atHeadStart,attribute,parseSource,type Element,type SourceDocument} from '../html-page/html-source.ts';
 import {repairCoreScript} from '../html-page/index.ts';
 import {normalizeDesignSelection} from '../html-page/design-system.ts';

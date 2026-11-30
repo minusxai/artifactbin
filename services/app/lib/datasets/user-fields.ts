@@ -4,7 +4,7 @@ import type {CatalogInput} from './types';
 import type { DatasetColumn, Row } from '@artifactbin/contracts/sql';
 import type {Queryable} from '@artifactbin/contracts/db';
 import { avatarUrl } from '@/lib/avatars';
-import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import {DatasetError} from './errors';
 
 interface UserOption { value: string; label: string }

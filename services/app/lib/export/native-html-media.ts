@@ -1,6 +1,6 @@
 import {parse,type DefaultTreeAdapterMap} from 'parse5';
 import {rewriteHtmlAssetUrls} from '@/lib/html-page';
-import {parseArtifactReference} from '@artifactbin/utils/artifact-reference';
+import {parseArtifactReference} from '@artifactbin/utils/artifact-address';
 /** Original publication admission and the current reader's asset ACL are both
  * required. The loader returns bytes, never a capability or credential URL. */
 interface OfflineHtmlImage {bytes:Uint8Array;mime:string}
@@ -15,7 +15,7 @@ export class OfflineHtmlMediaError extends Error {
 }
 const MIME=new Set(['image/png','image/jpeg','image/gif','image/webp','image/avif']);
 /** Portable raster images only; authored data images and inline SVG stay intact. An image is named by its bytes
- * address, `/a/<id>/raw` (the one parser, @artifactbin/utils/artifact-reference), whatever query it was written with. */
+ * address, `/a/<id>/raw` (the one parser, @artifactbin/utils/artifact-address), whatever query it was written with. */
 export async function packOfflineHtmlImages(input:OfflineHtmlMediaInput):Promise<string>{
  const byId=new Map<string,string>();const ids=new Set<string>();
  const visit=(node:DefaultTreeAdapterMap['node']):void=>{

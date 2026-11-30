@@ -1,6 +1,6 @@
 import {parseHtml,type ParsedHtml} from '@/lib/html-page/html-source';
 import {createHash} from 'node:crypto';
-import {artifactAddress} from '@artifactbin/utils/artifact-reference';
+import {artifactAddress} from '@artifactbin/utils/artifact-address';
 import type { PublicationActor } from '@/lib/accounts';
 import {getArtifactById,getArtifactFor,recoverCreationIds,reserveIds} from '@/lib/artifacts';
 import {Reply,reply,thrownMessage} from '@/lib/http';

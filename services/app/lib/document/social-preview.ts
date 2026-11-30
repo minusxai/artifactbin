@@ -1,5 +1,5 @@
 import { parse, type DefaultTreeAdapterMap } from 'parse5';
-import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 const SOCIAL_PREVIEW_IMAGE_CROP_META = 'artifactbin:og-image-crop';
 const SOCIAL_PREVIEW_IMAGE_META = 'artifactbin:og-image';

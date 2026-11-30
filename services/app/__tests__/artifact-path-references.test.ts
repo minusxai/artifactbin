@@ -1,6 +1,6 @@
 /**
  * ARTIFACTS ARE REFERENCED BY THEIR ADDRESS: a dataset link is `/a/<id>`, an artifact's bytes are `/a/<id>/raw`
- * (the one parser, @artifactbin/utils/artifact-reference). Through the real handlers: the address and the deprecated
+ * (the one parser, @artifactbin/utils/artifact-address). Through the real handlers: the address and the deprecated
  * `ref:<id>` alias publish to the same links and admissions and read the same rows; a reference written the wrong way
  * is refused with what to write; a hyperlink is admitted only to bytes the publisher may read; a download packs the
  * bytes; and a dataset cell naming bytes resolves only through the reader-access door.

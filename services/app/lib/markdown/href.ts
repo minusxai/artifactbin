@@ -8,7 +8,7 @@
  *   relative address, so it is refused.
  * - Images: https, relative (not `//host`), or an upload's bytes, `/a/<id>/raw` (the one reference parser).
  */
-import { parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 const HIDDEN = /[\x00-\x20\x7f]|%(?:[01][0-9a-f]|20|7f)/gi;
 const SCHEME = /^([a-z][a-z0-9+.-]*):/i;

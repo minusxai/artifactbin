@@ -1,7 +1,7 @@
 /**
  * THE DEPRECATED `ref:` FORM LIVES IN ONE PLACE. services/contracts/src/legacy-ref-alias.ts is the only product source
  * that may understand or produce `ref:<id>`; every reader goes through the one reference parser
- * (@artifactbin/utils/artifact-reference) and every writer writes `/a/<id>` or `/a/<id>/raw`.
+ * (@artifactbin/utils/artifact-address) and every writer writes `/a/<id>` or `/a/<id>/raw`.
  *
  * In code, a `ref:` inside a string, template, regular expression or JSX text is refused; comments are not code. In
  * the author skill's prose and examples (Markdown, HTML), `ref:` is refused anywhere: an agent reads all of it.

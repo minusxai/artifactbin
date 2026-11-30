@@ -1,6 +1,6 @@
 import {z} from 'zod';
 import type { DatasetColumn, ColumnType } from '@artifactbin/contracts/sql';
-import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 /** One schema parser for imports, catalog definitions and author declarations. */
 export function parseDatasetColumn(raw: unknown): DatasetColumn {

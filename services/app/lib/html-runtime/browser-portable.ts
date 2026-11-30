@@ -1,7 +1,7 @@
 import {isRuntimeCoreSrc} from '../html-page/core-script';
 import {admitInitialInlineScripts,INLINE_SCRIPT_POLICY} from './inline-scripts';
 import {sha256Hex} from '@artifactbin/utils/sha256';
-import {parseArtifactReference} from '@artifactbin/utils/artifact-reference';
+import {parseArtifactReference} from '@artifactbin/utils/artifact-address';
 import { recoverPortableSource,recoverPortableRendering,portableRenderedDigest } from './portable-source';
 import { portableScript } from './portable';
 import type { PortableCopyOptions } from './portable-contract';

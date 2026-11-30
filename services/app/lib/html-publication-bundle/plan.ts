@@ -1,5 +1,5 @@
 import { escapeSourceAttribute } from '@artifactbin/utils/escape';
-import { parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import {libraryPathForSpecifier} from '../libraries';
 import path from 'node:path';
 import {admitRuntimeModuleImports} from './runtime-module-imports';

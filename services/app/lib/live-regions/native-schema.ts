@@ -15,7 +15,7 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Plugin } from 'prosemirror-state';
 import { Decoration, DecorationSet } from 'prosemirror-view';
-import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import { imageAllowed } from '../markdown/href';
 import { safeHref } from './href';
 export const NATIVE_ROOT = 'native-v1';

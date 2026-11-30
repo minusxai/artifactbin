@@ -1,5 +1,5 @@
 import { escapeSourceAttribute } from '@artifactbin/utils/escape';
-import { artifactReferenceProblem, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { artifactReferenceProblem, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import {isRuntimeCoreSrc,RUNTIME_CORE_PATH} from './core-script.ts';
 // Types only: the skill's scripts run this module's parsers under plain Node, where the contracts index cannot load.
 import type {HtmlDatasetLink, HtmlDeclaredQuery, HtmlDefaultConnectionLink, HtmlQueryParam, HtmlQueryParams} from '@artifactbin/contracts/html-page';
@@ -375,7 +375,7 @@ function pwaIn({head,elements}:SourceDocument):HtmlPwaSettings {
 const assetAttributes=(element:import('./html-source').Element):string[]=>element.tagName==='img'||element.tagName==='source'?['src']:element.tagName==='video'?['poster']:element.tagName==='a'?['href']:[];
 /**
  * Only byte-bearing HTML attributes are asset references; script text is excluded. An artifact's bytes are named
- * `/a/<id>/raw` (the one parser, @artifactbin/utils/artifact-reference). Where a page LOADS them (`img`/`source` src,
+ * `/a/<id>/raw` (the one parser, @artifactbin/utils/artifact-address). Where a page LOADS them (`img`/`source` src,
  * `video` poster) they are `refs`, admitted at publish or refused. A hyperlink to them is `linkRefs`: admitted when
  * it names bytes the publisher may read, else left a plain link. `<a href="/a/<id>">` is navigation, never either.
  * `misaddressed` says how to fix a loaded value that names an artifact the wrong way (its page address).

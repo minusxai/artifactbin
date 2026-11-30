@@ -1,7 +1,7 @@
 import {pinPublicationAssetUrls,revisionAddressedFiles,type PublicationRecord} from '@/lib/html-publication-bundle';
 import {canonicalDatasetLinks,htmlAssetLinks,rewriteHtmlAssetUrls} from '@/lib/html-page';
 import {attribute,parseSource} from '@/lib/html-page/html-source';
-import {parseArtifactReference} from '@artifactbin/utils/artifact-reference';
+import {parseArtifactReference} from '@artifactbin/utils/artifact-address';
 import {getArtifactHeadersByIds,type ArtifactRow} from '@/lib/artifacts';
 import {lookupWebAssets} from '@/lib/publish';
 import {editableRegions} from '@/lib/live-regions';

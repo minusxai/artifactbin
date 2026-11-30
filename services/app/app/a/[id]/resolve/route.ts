@@ -2,7 +2,7 @@ import { readableArtifact } from '@/lib/artifacts';
 import { ANONYMOUS_ACTOR } from '@/lib/accounts';
 import { ID_RE } from '@/lib/platform';
 import { serveStoredFile } from '@/lib/datasets';
-import { parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 /**
  * Anonymous byte access, scoped by path so each document's CSP stays narrow.

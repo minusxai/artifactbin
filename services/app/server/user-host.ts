@@ -1,6 +1,7 @@
 /** Anonymous default hosts: typed owners, eligible HTML, native read doors only. */
 import type { Context, MiddlewareHandler } from 'hono';
-import { artifactIdFromSegment, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
+import { artifactIdFromSegment } from '@artifactbin/utils/artifact-reference';
+import { parseArtifactReference } from '@artifactbin/utils/artifact-address';
 import { ACTOR_HEADER } from '@artifactbin/contracts/actor';
 import { ownerDocumentDoor, ownerSqlArtifactId } from '@artifactbin/contracts/owner-host';
 import { ownerHostServes } from '@artifactbin/contracts/url-space';

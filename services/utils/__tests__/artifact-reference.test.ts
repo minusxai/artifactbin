@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
-import {artifactAddress, artifactIdFromPath, artifactIdFromPathPrefix, artifactIdFromSegment, artifactReferenceProblem, parseArtifactReference} from '../src/artifact-reference';
+import {artifactIdFromPath, artifactIdFromPathPrefix, artifactIdFromSegment} from '../src/artifact-reference';
+import {artifactAddress, artifactReferenceProblem, parseArtifactReference} from '../src/artifact-address';
 import {legacyRefAlias, legacyRefScan} from '@artifactbin/contracts/legacy-ref-alias';
 
 describe('artifactIdFromSegment', () => {
@@ -77,6 +78,10 @@ describe('parseArtifactReference — the one reference grammar', () => {
     expect(artifactReferenceProblem('/a/Ab3xK9', 'dataset')).toBeNull();
     expect(artifactReferenceProblem('/a/Ab3xK9/raw', 'bytes')).toBeNull();
     expect(artifactReferenceProblem('https://example.com/cat.png', 'bytes')).toBeNull();
+  });
+  it('reads a dataset address exactly as artifactIdFromPath does (the grammar it restates)', () => {
+    for (const path of ['/a/Ab3xK9', '/a/Ab3xK9/', '/a/Ab3xK9-sales', '/@owner/Ab3xK9-x-y', '/a/Ab3xK9%2Dsales', '/a/short', '/a/Ab3xK9/raw', '/a/%E0%A4%A', '/b/Ab3xK9', '/a/', '/@o/Ab3xK9012345', '/@o/Ab3xK90123456'])
+      expect(parseArtifactReference(path, 'dataset')?.id ?? null, path).toBe(artifactIdFromPath(path));
   });
   it('writes the address for a use', () => {
     expect(artifactAddress('Ab3xK9', 'dataset')).toBe('/a/Ab3xK9');
