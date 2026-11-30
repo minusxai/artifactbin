@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto';
 import type { PublicationActor } from '@/lib/accounts';
 import {getArtifactById,getArtifactFor,recoverCreationIds,reserveIds} from '@/lib/artifacts';
 import {Reply,reply,thrownMessage} from '@/lib/http';
-import {changedBundlePaths,planPublicationBundle,publishBundleDependencies,type PublicationBundle} from '@/lib/html-publication-bundle';
+import {REWRITTEN_TYPES,changedBundlePaths,planPublicationBundle,publishBundleDependencies,type PublicationBundle} from '@/lib/html-publication-bundle';
 import {parseCsv} from '@/lib/data-ingest';
 import {FILE_EXTENSIONS} from '@artifactbin/contracts/file-types';
 /** A bundle file the actor may not write, named by its project path. */
@@ -41,8 +41,22 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
  // Each file is authorized on its own, before anything is written: a recorded,
  // unchanged dependency needs nothing more; a changed or newly mapped one needs
  // edit access to its artifact; a new file is created as the page owner.
- const mappings=bundle.mappings??{},changed=changedBundlePaths(plan,mappings);
- const recorded=new Set((page?.dependencies??[]).flatMap(entry=>{const receipt=entry as {id?:unknown;revision?:unknown};return typeof receipt?.id==='string'&&typeof receipt.revision==='string'?[receipt.id+'@'+receipt.revision]:[];}));
+ const recordedReceipts=new Map((page?.dependencies??[]).flatMap(entry=>{const receipt=entry as {id?:unknown;revision?:unknown;page?:unknown};return typeof receipt?.id==='string'&&typeof receipt.revision==='string'?[[receipt.id+'@'+receipt.revision,typeof receipt.page==='string'?receipt.page:null] as const]:[];}));
+ const recorded=new Set(recordedReceipts.keys()),ownFiles=new Set([...recorded].map(key=>key.slice(0,key.lastIndexOf('@'))));
+ /*
+  * A page's text files (CSS, JS) name the page whose door serves their files (`/a/<page>/assets`), so one stored text
+  * serves one page. A mapped text file whose id this page has never recorded (another page's) is written anew for this
+  * page from the bytes the bundle carries, and the mapped files that link it change with it (changedBundlePaths); the
+  * other page keeps its own. One this page recorded, at any revision, is its own (a stale revision is a conflict, as
+  * ever). Without its bytes, or where this save may add no file, it is reused as mapped and served pointed at this page
+  * (lib/html-publication-bundle assets).
+  */
+ const written=new Set(page?.newFilesRefused?[]:plan.dependencies.flatMap(dependency=>{
+  const mapping=bundle.mappings?.[dependency.path];
+  if(mapping?.kind!=='asset'||!REWRITTEN_TYPES.includes(dependency.contentType))return [];
+  return ownFiles.has(mapping.id)?[]:[dependency.path];
+ }));
+ const mappings=Object.fromEntries(Object.entries(bundle.mappings??{}).filter(([path])=>!written.has(path))),changed=changedBundlePaths(plan,mappings,written);
  const reusable=(path:string,mapping:{id:string;revision:string})=>!changed.has(path)&&recorded.has(mapping.id+'@'+mapping.revision);
  for(const path of Object.keys(mappings).sort()){
   const mapping=mappings[path]!;
@@ -63,10 +77,10 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
  // Older requests allocated IDs in traversal order. Recover those exact IDs before
  // assigning unused slots, then let each normal create validate its complete payload.
  const recovered=await recoverCreationIds(creator,base,paths.map(dependencyKey),account);
- const used=new Set([...recovered.values(),...Object.values(bundle.mappings??{}).map(mapping=>mapping.id)]),reservedByPath=new Map<string,string>();
+ const used=new Set([...recovered.values(),...Object.values(bundle.mappings??{}).map(mapping=>mapping.id)]),reservedByPath=new Map<string,string>(),wrote=new Set<string>();
  for(const [index,path] of paths.entries()){
   const existing=recovered.get(dependencyKey(path));if(existing){reservedByPath.set(path,existing);continue;}
-  if(bundle.mappings?.[path])continue;
+  if(mappings[path])continue;
   const preferred=reserved[index];
   const id=preferred&&preferred!==reserved[99]&&!used.has(preferred)?preferred:reserved.find(candidate=>candidate!==reserved[99]&&!used.has(candidate));
   if(!id)throw Error('Dependency ID allocation exhausted');
@@ -91,6 +105,7 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
    const row=await getArtifactFor(actor,mapping.id);if(!row)throw new BundleFileRefusal('bundle_file_not_editable',input.path);
    if(mapping.kind!==input.kind||mapping.kind==='dataset'&&row.format!=='dataset'||mapping.kind==='asset'&&!['image','file','pdf'].includes(row.format))throw Error('Dependency update ownership or kind conflict');
    const payload:Record<string,unknown>={expectedVersion:Number(mapping.revision),...(mapping.state?{expectedState:mapping.state}:{}),...(input.kind==='dataset'?{dataset:Buffer.from(input.base64,'base64').toString('utf8')}:{file:{filename:input.path.split('/').at(-1),contentType:input.contentType,base64:input.base64}})};
+   wrote.add(input.path);
    const updated=await update(mapping.id,payload,createHash('sha256').update(input.key+'_update').digest('hex'));const saved=updated.body;
    if(!ok(updated)||typeof saved.id!=='string')throw Error(typeof saved.error==='string'?saved.error:'Dependency update failed');
    const revision=String(saved.version);return {id:saved.id,revision,state:typeof saved.state==='string'?saved.state:undefined,address:input.kind==='dataset'?'ref:'+saved.id:assetAddress(saved.id,revision)};
@@ -98,12 +113,15 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
   async create(input){
    const requestKey=createHash('sha256').update(input.key).digest('hex');
    const dependencyBody:Record<string,unknown>={reserved_id:reservedByPath.get(input.path),visibility:body.visibility??'unlisted',...(body.shares?{shares:body.shares}:{}),...(body.destination?{destination:body.destination}:{}),...(body.parent_id!==undefined?{parent_id:body.parent_id}:{}),...(input.kind==='dataset'?{title:input.path.split('/').at(-1),dataset:Buffer.from(input.base64,'base64').toString('utf8'),...(/^text\/csv\b/.test(input.contentType)?csvDatasetFields(input.path,Buffer.from(input.base64,'base64').toString('utf8')):{})}:{file:{filename:input.path.split('/').at(-1),contentType:input.contentType,base64:input.base64}})};
+   wrote.add(input.path);
    const created=await create(dependencyBody,{idempotencyKey:requestKey,account});
    const saved=created.body;if(!ok(created)||typeof saved.id!=='string')throw Error(saved.error==='unsupported_file_type'?unsupportedFile(input.path):typeof saved.error==='string'?saved.error:'Dependency publication failed');
    const revision=String(saved.version??1);return {id:saved.id,revision,state:typeof saved.state==='string'?saved.state:undefined,address:input.kind==='dataset'?'ref:'+saved.id:assetAddress(saved.id,revision)};
   },
- },bundle.mappings);
- const next:Record<string,unknown>={...body,reserved_id:body.reserved_id??reserved[99],html:result.html};delete next.publicationBundle;return {body:next,receipts:result.receipts,entryPath:plan.entryPath,authored:result.html===authored?.source?authored:undefined};
+ },mappings,written);
+ // A file this save wrote names this page; one it reused keeps what its recorded receipt says; a request names none.
+ const receipts=result.receipts.map(({page:_claimed,...receipt})=>{const marker=wrote.has(receipt.path)?pageId as string:recordedReceipts.get(receipt.id+'@'+receipt.revision);return marker?{...receipt,page:marker}:receipt;});
+ const next:Record<string,unknown>={...body,reserved_id:body.reserved_id??reserved[99],html:result.html};delete next.publicationBundle;return {body:next,receipts,entryPath:plan.entryPath,authored:result.html===authored?.source?authored:undefined};
  }catch(error){
   const cause=error instanceof Error?error.cause:undefined;
   if(cause instanceof BundleFileRefusal)return reply({error:cause.code,path:cause.path,dependencyReceipts:(error as {receipts?:unknown[]}).receipts??[]},403);

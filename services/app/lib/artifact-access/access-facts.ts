@@ -212,6 +212,32 @@ function pageAccessFacts(actor: AccessActor, artifactId: string): AccessFacts {
 }
 
 /**
+ * The facts a read decision asks of a user-owned row, as one SQL expression to embed in the statement that reads the row
+ * (`$1` the artifact id, `$2` the reader's account id, `$3` the session address): the reader's kind and the roles its
+ * named shares and group shares give, by the same predicates as `liveAccessFacts`. Read with `snapshotAccessFacts`.
+ */
+export const READER_FACTS_SQL = `json_build_object('kind',(SELECT kind FROM users WHERE id = $2),
+  'named',ARRAY(SELECT s.role::text FROM artifact_shares s WHERE s.artifact_id = $1 AND ${NAMES_READER_SQL}),
+  'group',ARRAY(SELECT role::text FROM (${GROUP_SHARE_ROLES_SQL}) AS group_shares))`;
+/** What `READER_FACTS_SQL` read. */
+export interface ReaderFacts { kind: UserKind | null; named: ArtifactRole[]; group: ArtifactRole[] }
+/**
+ * The facts for `actor` deciding `artifactId` from a `READER_FACTS_SQL` snapshot read with the row: those three answered
+ * from it, any other (a group-owned row's group role and audience) asked live. Read-only: an unresolved invitation it
+ * matches is stamped by the page view, never here. Without a snapshot, or for a group's sign-in, the live facts.
+ */
+export function snapshotAccessFacts(actor: AccessActor, artifactId: string, snapshot: ReaderFacts | null): AccessFacts {
+  const live = liveAccessFacts(actor);
+  if (!snapshot || !actor.userId || actor.principalGroup) return live;
+  return {
+    ...live,
+    userKind: async (id) => id === actor.userId ? snapshot.kind : live.userKind(id),
+    namedRole: async (id) => id === artifactId ? maxRole(...snapshot.named) : live.namedRole(id),
+    groupShareRole: async (id) => id === artifactId ? maxRole(...snapshot.group) : live.groupShareRole(id),
+  };
+}
+
+/**
  * THE PAGE VIEW'S FACTS, asked once each per request: a page view decides the same row more than once — admission
  * (lib/artifacts canReadArtifact, in server/document-address admitDocumentAddress and lib/document-serving artifact-page) and the
  * chrome's role (effectiveRole) — and each decision would ask the actor's kind, named shares and group shares again.

@@ -41,6 +41,10 @@ describe('changedBundlePaths',()=>{
   };
   expect([...changedBundlePaths(plan,mappings)].sort()).toEqual(['logo.svg','main.css']);
  });
+ it('changes a mapped file that contains a file written anew, though its own bytes and mapping did not move',()=>{
+  const mappings={'main.css':{kind:'asset' as const,id:'MAIN12',revision:'1',sha256:sha('body{background:url(./logo.svg)}')}};
+  expect([...changedBundlePaths(plan,mappings,new Set(['logo.svg']))].sort()).toEqual(['logo.svg','main.css']);
+ });
  it('reports nothing for unmapped files, unchanged bytes or no mappings',()=>{
   expect(changedBundlePaths(plan).size).toBe(0);
   expect(changedBundlePaths(plan,{'logo.svg':{kind:'asset',id:'LOGO12',revision:'1',sha256:sha('<svg>new</svg>')}}).size).toBe(0);

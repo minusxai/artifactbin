@@ -1,6 +1,8 @@
 import {createHash} from 'node:crypto';
 import type {BundlePlan,PublicationBundleMapping} from './contracts';
-export interface BundleReceipt extends PublicationBundleMapping { path:string }
+/** `page`: the page whose own-door addresses the file's stored text names (set by that page's publish, for a file it
+ * wrote): such a file is served as stored to that page's current readers (./assets). Never taken from a request. */
+export interface BundleReceipt extends PublicationBundleMapping { path:string; page?:string }
 interface DependencyWrite {path:string;kind:'asset'|'dataset';contentType:string;base64:string;key:string;/** Stable canonical path slot, including mapped paths whose bytes are omitted on retry. */ reservationIndex:number}
 interface SavedDependency {id:string;revision:string;address:string;state?:string}
 export interface BundlePublisher {
@@ -8,19 +10,21 @@ export interface BundlePublisher {
  create(input:DependencyWrite):Promise<SavedDependency>;
  update?(input:DependencyWrite,mapping:PublicationBundleMapping):Promise<SavedDependency>;
 }
-/** Mapped paths whose saved dependency must be rewritten; every other mapping is reused as recorded. */
-export function changedBundlePaths(plan:Pick<BundlePlan,'dependencies'>,mappings:Readonly<Record<string,PublicationBundleMapping>>={}):Set<string>{
- const changed=new Set<string>();
+/** Mapped paths whose saved dependency must be rewritten; every other mapping is reused as recorded. `written`: paths
+ * written anew whatever their mapping says (lib/publish bundle: a file another page stored), whose dependents change too. */
+export function changedBundlePaths(plan:Pick<BundlePlan,'dependencies'>,mappings:Readonly<Record<string,PublicationBundleMapping>>={},written:ReadonlySet<string>=new Set()):Set<string>{
+ const changed=new Set<string>(written);
  // A changed nested URL also updates its containing CSS/module, even when its author bytes are unchanged.
  for(const dependency of plan.dependencies){const mapping=mappings[dependency.path];if(mapping&&(mapping.sha256!==createHash('sha256').update(dependency.bytes).digest('hex')||dependency.dependencies.some(path=>changed.has(path))))changed.add(dependency.path);}
  return changed;
 }
 /** Four independent resources per wave; settle every started write before returning receipts. */
 const PUBLICATION_CONCURRENCY=4;
-/** Per-resource conditional writes retain their identities and durable receipts across retries. */
-export async function publishBundleDependencies(plan:BundlePlan,key:string,publisher:BundlePublisher,mappings:Readonly<Record<string,PublicationBundleMapping>>={}):Promise<{html:string;receipts:BundleReceipt[]}>{
+/** Per-resource conditional writes retain their identities and durable receipts across retries. `written`: paths with no
+ * mapping that replace one (changedBundlePaths), so the mapped files that link them are rewritten too. */
+export async function publishBundleDependencies(plan:BundlePlan,key:string,publisher:BundlePublisher,mappings:Readonly<Record<string,PublicationBundleMapping>>={},written:ReadonlySet<string>=new Set()):Promise<{html:string;receipts:BundleReceipt[]}>{
  const concurrency=PUBLICATION_CONCURRENCY;
- const addresses=new Map<string,string>(),receipts=new Map<string,BundleReceipt>(),uploaded=new Map<string,Promise<SavedDependency>>(),changed=changedBundlePaths(plan,mappings);
+ const addresses=new Map<string,string>(),receipts=new Map<string,BundleReceipt>(),uploaded=new Map<string,Promise<SavedDependency>>(),changed=changedBundlePaths(plan,mappings,written);
  const digest=(bytes:Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
  const orderedReceipts=()=>[...new Set([...plan.dependencies.map(dependency=>dependency.path),...Object.keys(mappings)])].flatMap(path=>{const receipt=receipts.get(path);return receipt?[receipt]:[];});
  const settle=async(tasks:readonly (()=>Promise<void>)[])=>{

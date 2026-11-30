@@ -13,8 +13,9 @@ export type { ArtifactRow } from '@/lib/artifact-access';
 
 /** Reads (every server caller): the one read decision and the route gate, the reader snapshot, the lookups, versions and listings, and the state digest. */
 export { admitRead, canReadArtifact, capabilityGuard, readableArtifact, readableArtifactHeader, readableArtifactIdentity, snapshotForReader, snapshotHeadFor } from './read-access';
-export { accessMoved, getArtifactAccessById, getArtifactById, getArtifactFor, getArtifactHeaderById, getArtifactHeadersByIds, getEditableArtifactFor, getLinkReadableArtifact, getOwnedArtifactFor, getSharingArtifactFor, hasInvitedUsersFor } from './rows';
+export { accessMoved, getArtifactAccessById, getArtifactById, getArtifactFor, getArtifactHeaderById, getArtifactHeadersByIds, getArtifactVersionsByIds, getEditableArtifactFor, getLinkReadableArtifact, getOwnedArtifactFor, getSharingArtifactFor, hasInvitedUsersFor } from './rows';
 export type { ArtifactHeader } from './rows';
+export { readPageFile, type PageFileRead } from './page-files';
 export { getVersionFor, listVersionsFor, listVersionPageFor, listArtifactPageFor, isVersionNotArchived } from './store';
 export type { ArtifactSummary, VersionContent } from './store';
 export { artifactState, versionConflictFor } from './state';

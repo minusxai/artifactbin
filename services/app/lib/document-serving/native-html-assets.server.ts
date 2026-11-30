@@ -14,8 +14,8 @@ const documentImages=(source:string):string[]=>source.includes('rich-native-v1')
  * allowance), so the reader's browser never fetches what an agent wrote there from its own host. So does an upload the
  * text names that publish did not admit (one a person or an agent wrote into the live text since): the door resolves it
  * with the reader's own access (app/a/[id]/assets, lib/artifact-wire resolveImageReference), never the publisher's.
- * `current`: the row is the page's head, so a published file whose bytes are its own is addressed by its revision
- * alone (lib/html-publication-bundle revisionAddressedFiles) and keeps its address across saves; an archived version
+ * `current`: the row is the page's head, so every published file is addressed by its revision alone
+ * (lib/html-publication-bundle revisionAddressedFiles) and keeps its address across saves; an archived version
  * keeps every address pinned to itself, as does an export capture's keyed render. */
 export async function nativeHtmlAssets(row:Pick<ArtifactRow,'id'|'version'|'source'|'meta'>,{captureKey=null,current=false}:{captureKey?:string|null;current?:boolean}={}):Promise<string>{
  const source=row.source??'',assets=htmlAssetLinks(source),urls=new Map<string,string>();

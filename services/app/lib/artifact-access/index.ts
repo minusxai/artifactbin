@@ -12,8 +12,8 @@ export {
   policyReaderSql, reactionScope, sharingScope, writerFor,
 } from './scopes';
 export { documentEditorReaches, effectiveRole, holdsCreatingToken, linkRoleOf, managesSharing, ownsArtifact, reachesAsAccount, roleWithoutLink } from './access';
-export { liveAccessFacts, memoAccessFacts, preloadAccessFacts, requestAccessFacts, transactionAccessFacts } from './access-facts';
-export type { AccessFacts } from './access-facts';
+export { READER_FACTS_SQL, liveAccessFacts, memoAccessFacts, preloadAccessFacts, requestAccessFacts, snapshotAccessFacts, transactionAccessFacts } from './access-facts';
+export type { AccessFacts, ReaderFacts } from './access-facts';
 export { lockAuthorization, lockOrder } from './locks';
 export { readThrough, uploadGrantContext } from './grants';
 export { attestSavedHtmlUpload } from './saved-html-upload';

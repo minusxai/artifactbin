@@ -3,7 +3,6 @@ import {describe,expect,it} from 'vitest';
 import {mintAccountToken,useAppHarness} from '@/__tests__/harness';
 import {ANONYMOUS_ACTOR,identityForUser} from '@/lib/accounts';
 import {createArtifactFromBody} from '@/lib/publish';
-import {getArtifactById} from '@/lib/artifacts';
 import {loadBundleAssetResources,serveBundleAsset as serveForRow} from '../index';
 
 useAppHarness();
@@ -20,8 +19,7 @@ async function bundledPage(visibility:'private'|'public'='private'){
  const receipt=(path:string)=>saved.dependencyReceipts.find(entry=>entry.path===path)!;
  return {owner,id:saved.id,logo:receipt('logo.svg'),css:receipt('main.css')};
 }
-/** The door reads the page row once and hands it down; a page that names nothing never reaches the server. */
-const serveBundleAsset=async(request:Request,actor:Parameters<typeof serveForRow>[1],page:string,dependency:string)=>{const row=await getArtifactById(page);return row?serveForRow(request,actor,row,dependency):null;};
+const serveBundleAsset=(request:Request,actor:Parameters<typeof serveForRow>[1],page:string,dependency:string)=>serveForRow(request,actor,page,dependency);
 const asset=(page:string,dependency:string,query='&revision=1')=>new Request(`${BASE}/a/${page}/assets?dependency=${dependency}${query}`);
 
 describe('serveBundleAsset',()=>{
@@ -72,8 +70,8 @@ describe('serveBundleAsset',()=>{
   // Pinned text is rewritten against the page version, so it is a different representation with its own tag.
   const plain=await serveBundleAsset(asset(id,css.id),owner,id,css.id);
   const pinned=await serveBundleAsset(asset(id,css.id,'&revision=1&version=1'),owner,id,css.id);
-  // Rewritten text is revalidated with or without the page version.
-  expect([plain!.headers.get('cache-control'),pinned!.headers.get('cache-control')]).toEqual(['private, no-cache','private, no-cache']);
+  // A current page's text is its stored bytes by revision, kept a year; pinned to a page version it is rewritten and revalidated.
+  expect([plain!.headers.get('cache-control'),pinned!.headers.get('cache-control')]).toEqual(['private, max-age=31536000, immutable','private, no-cache']);
   expect(pinned!.headers.get('etag')).not.toBe(plain!.headers.get('etag'));
   expect((await serveBundleAsset(held(id,css.id,'&revision=1&version=1',plain!.headers.get('etag')!),owner,id,css.id))?.status).toBe(200);
  });
