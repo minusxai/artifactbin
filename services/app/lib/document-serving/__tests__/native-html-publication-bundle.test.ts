@@ -333,4 +333,9 @@ it('names an unchanged file at one address and tag across saves of the current p
  expect(next.version).not.toBe(1);
  const again=await assetGet(request(image,{headers:{'If-None-Match':etag}}),params);
  expect([again.status,again.headers.get('cache-control')]).toEqual([304,'private, max-age=31536000, immutable']);
+ // An archived view keeps every address pinned to the version it shows, and its files still serve.
+ const archived=await rawGet(request(`/a/${saved.id}/raw?version=1`,{token:actor.token}),params);expect(archived.status).toBe(200);
+ const pinned=[...(await archived.text()).matchAll(/(?:src|href)="(\/a\/[^"]+\/assets\?[^"]+)"/g)].map(match=>match[1]!.replaceAll('&amp;','&'));
+ expect(pinned).toEqual(expect.arrayContaining([`${image}&version=1`,`/a/${saved.id}/assets?dependency=${css.id}&revision=${css.revision}&version=1`]));
+ expect((await assetGet(request(`${image}&version=1`,{token:actor.token}),params)).status).toBe(200);
 });
