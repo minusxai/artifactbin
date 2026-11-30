@@ -97,10 +97,11 @@ const attached = () => new Promise<void>((resolve) => {
   const timer = setTimeout(ready, 3000);
   relayWaiters.add(ready);
 });
-let connectedBefore=false;
+/** A read was refused for want of a relay: the attach that follows reads again, as a reconnect does. */
+let connectedBefore=false,refusedUnattached=false;
 remote.execute = async (request) => {
   if (!relay) await attached();
-  if (!relay) throw new RemoteUnreachable('Page connection did not attach');
+  if (!relay) { refusedUnattached=true; throw new RemoteUnreachable('Page connection did not attach'); }
   return relay(request);
 };
 
@@ -166,8 +167,8 @@ export function startFrameBridge({ win, post, attach }: FrameBridgeStartOptions)
   });
   for (const ready of [...relayWaiters]) ready();
   const attachedRelay=relay;
-  if(connectedBefore)void Promise.resolve().then(()=>{if(relay===attachedRelay)invalidate([...config.backends]);});
-  connectedBefore=true;
+  if(connectedBefore||refusedUnattached)void Promise.resolve().then(()=>{if(relay===attachedRelay)invalidate([...config.backends]);});
+  connectedBefore=true;refusedUnattached=false;
   const selection = () => {
     if (pick === 'area' || !win.getSelection()?.toString().trim()) return;
     emit({ type: 'mx:selection', selection: picked() });

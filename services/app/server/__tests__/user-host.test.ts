@@ -207,8 +207,8 @@ it('owner-host SQL is the canonical anonymous read, always read-only and credent
 });
 
 async function hostStamp(server:ReturnType<typeof app>,id:string){
- const served=async()=>{
-  const html=await (await server.request(`${base}/${id}`)).text();
+ const served=async(headers:Record<string,string>={})=>{
+  const html=await (await server.request(`${base}/${id}`,{headers})).text();
   return (JSON.parse(/<script[^>]*data-af="runtime"[^>]*>([\s\S]*?)<\/script>/.exec(html)![1]!) as {dataRevisions?:Record<string,string>}).dataRevisions;
  };
  const opening=async()=>{
@@ -233,7 +233,8 @@ it('a publishing-host page carries the revisions its guest event stream opens wi
 it('a publishing-host page stamps a dataset its guest may not read as the stream names it, never with a real revision',async()=>{
  const f=await fixture();await setUsername(f.owner.userId!,'alice');const {served,opening}=await hostStamp(app(),f.page);
  await setArtifact((await getDb()),f.page,{visibility:'unlisted'});await setVisibility(f.staff,'private');
- const hidden=await served();
+ // The owner's credentials buy a publishing-host reader nothing: the stamp is the guest's.
+ const hidden=await served({authorization:`Bearer ${f.owner.token}`,cookie:'session=secret'});
  expect(hidden?.staff).toBe('unavailable');
  expect(hidden).toEqual(await opening());
 });
