@@ -85,7 +85,7 @@ export async function trackerFiles(keep, {preset = 'tasks'} = {}, from = EXAMPLE
     if (owner && !keep.has(owner[0])) continue;
     let text = trim(await readFile(new URL(source, from), 'utf8'), keep, source);
     if (name === 'index.html') for (const [from, to] of Object.entries(PRESETS[preset].texts))
-      text = text.replaceAll(`'${from}'`, `'${to}'`);
+      text = text.replaceAll(from, to);
     files[name] = text;
   }
   return files;

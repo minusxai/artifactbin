@@ -66,25 +66,30 @@ it('reads the repository it runs in into three datasets and fills the starter ou
   const head = git(['rev-parse', '--short', 'HEAD']).trim();
   expect(await readFile(path.join(project, 'commits.csv'), 'utf8')).toMatch(new RegExp(`^commit,date,author,area,files,added,deleted\\n${head}[0-9a-f]*,2026-03-02,Ada,`));
   expect(await readFile(path.join(project, 'imports.csv'), 'utf8')).toBe('source,target,source_area,target_area\nweb/app.ts,lib/cart.ts,web,lib\n');
-  expect((await readdir(project)).sort()).toEqual(['commits.csv', 'files.csv', 'imports.csv', 'index.html', 'steps.mjs']);
-  expect(result).toMatchObject({project, repo: realpathSync(repo), head, since: '1 year ago', created: ['index.html', 'steps.mjs'], kept: [],
+  expect((await readdir(project)).sort()).toEqual(['codebase-report.mjs', 'commits.csv', 'files.csv', 'imports.csv', 'index.html', 'steps.mjs']);
+  expect(result).toMatchObject({project, repo: realpathSync(repo), head, since: '1 year ago', created: ['index.html', 'codebase-report.mjs', 'steps.mjs'], kept: [],
     areas: ['lib', 'web'], truncated: [], datasets: {commits: {file: 'commits.csv', rows: 1},
       files: {file: 'files.csv', rows: 2}, imports: {file: 'imports.csv', rows: 1}}});
   expect(result.facts).toEqual(['hotspots: lib/cart.ts (1 commits, 1 lines); web/app.ts (1 commits, 1 lines)',
     'commits by author: Ada 1 of 1', 'commits by area: lib 1', 'file imports between areas: web -> lib 1']);
   const html = await readFile(path.join(project, 'index.html'), 'utf8');
   const starter = await readFile(new URL('../../../skills/artifactbin/examples/codebase-report.html', import.meta.url), 'utf8');
+  // The name and the source line are HTML, painted before any query answers.
   expect(html).toContain('<title>How the shop changes</title>');
+  expect(html).toContain('<h1 class="t-display-xl">How the shop changes</h1>');
   for (const name of ['commits', 'files', 'imports'])
     expect(html).toContain(`data-af-name="${name}" href="./${name}.csv"`);
-  expect(html).toContain(`  source: {repo: '${name}', head: '${head}', since: '1 year ago'},`);
-  // Nothing else of the starter changes: DATA's queries, findings and charts are the agent's to write.
-  const strip = (text: string) => text.replace(/<title>.*<\/title>|^ {2}source: .*$/gm, '');
+  expect(html).toContain(`\nCodebase report · ${name} at ${head}, since 1 year ago</p>`);
+  // Nothing else of the starter changes: its findings, charts and texts are the agent's to write.
+  const strip = (text: string) => text.replace(/<title>.*<\/title>|<h1 [^>]*>.*<\/h1>|^Codebase report · .*$/gm, '');
   expect(strip(html)).toBe(strip(starter));
+  expect(await readFile(path.join(project, 'codebase-report.mjs'), 'utf8')).toBe(await readFile(
+    new URL('../../../skills/artifactbin/examples/codebase-report.mjs', import.meta.url), 'utf8'));
   expect(await readFile(path.join(project, 'steps.mjs'), 'utf8')).toBe(await readFile(
     new URL('../../../skills/artifactbin/examples/codebase-report-steps.mjs', import.meta.url), 'utf8'));
-  expect(result.next).toBe(`Next: in ${project}/index.html edit only DATA: write the lead, each finding (what the reader ` +
-    'should do, with the number that shows it) and each chart title from the facts above, removing every [bracket]; then ' +
+  expect(result.next).toBe(`Next: in ${project}/index.html write each finding's heading and each chart title (the HTML) ` +
+    'and the lead and finding texts (DATA.texts: what the reader should do, with the number that shows it) from the facts ' +
+    'above, removing every [bracket]; then ' +
     `node scripts/publish.mjs ${project}/index.html --create && node scripts/check.mjs ${project}/index.html --steps ${project}/steps.mjs`);
 
   // A rerun after a new commit: the CSVs get the new rows (the next publish sends them over the same
@@ -94,11 +99,11 @@ it('reads the repository it runs in into three datasets and fills the starter ou
   const again: any = await run({title: 'How the shop changes', dir: project, artifact: 'PAGE01'}, options);
   expect(calls).toEqual([]);
   expect((await readFile(path.join(project, 'commits.csv'), 'utf8')).split('\n')).toHaveLength(4);
-  expect(again).toMatchObject({created: [], kept: ['index.html', 'steps.mjs'], datasets: {commits: {file: 'commits.csv', rows: 2}}});
+  expect(again).toMatchObject({created: [], kept: ['index.html', 'codebase-report.mjs', 'steps.mjs'], datasets: {commits: {file: 'commits.csv', rows: 2}}});
   expect((await readdir(project)).filter(file => file.endsWith('.af.json'))).toEqual([]);
   const edited = await readFile(path.join(project, 'index.html'), 'utf8'), newHead = git(['rev-parse', '--short', 'HEAD']).trim();
   expect(edited).toContain('Ada owns both areas');
-  expect(edited).toContain(`  source: {repo: '${name}', head: '${newHead}', since: '1 year ago'},`);
+  expect(edited).toContain(`\nCodebase report · ${name} at ${newHead}, since 1 year ago</p>`);
   expect(again.next).toContain(`node scripts/publish.mjs ${project}/index.html --artifact PAGE01 && node scripts/check.mjs`);
 });
 

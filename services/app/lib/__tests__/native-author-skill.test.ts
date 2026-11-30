@@ -90,7 +90,7 @@ describe('one installable native HTML author skill',()=>{
     expect(Object.hasOwn(files,relative),`${name}: ${target}`).toBe(true);
    }
   }
-  for(const sample of ['report.html','csv-dashboard.html','tracker.html','deck.html','csv-dashboard.mjs','gen-deliveries.mjs','gen-transactions.mjs','deck-steps.mjs','tracker-features.mjs','tracker-steps.mjs','tracker-guest.mjs','tracker-cleanup.mjs','codebase-report.html','codebase-report-steps.mjs'])expect(Object.hasOwn(files,'examples/'+sample)).toBe(true);
+  for(const sample of ['report.html','csv-dashboard.html','tracker.html','deck.html','csv-dashboard.mjs','gen-deliveries.mjs','gen-transactions.mjs','deck-steps.mjs','tracker-features.mjs','tracker-steps.mjs','tracker-guest.mjs','tracker-cleanup.mjs','codebase-report.html','codebase-report.mjs','codebase-report-steps.mjs'])expect(Object.hasOwn(files,'examples/'+sample)).toBe(true);
   for(const gone of ['examples/tracker.ts','examples/api-dashboard.html','references/functions.md'])expect(Object.hasOwn(files,gone),gone).toBe(false);
   expect(Object.keys(files).some(name=>name.startsWith('resolvers/'))).toBe(false);
   expect(Object.hasOwn(files,'scripts/publish.mjs')).toBe(true);
@@ -144,7 +144,7 @@ describe('the shipped skill folder',()=>{
  it('contains exactly the intended reference guides, so new ones cannot creep in unnoticed',()=>{
   const files=skillPackageFiles(skillTree(),BASE);
   const refs=Object.keys(files).filter(name=>/^references\//.test(name)).sort();
-  expect(refs).toEqual(['references/datasets.md','references/dataviz.md','references/diagrams.md','references/groups.md','references/live-docs.md','references/maps.md','references/page-apps.md','references/permissions.md','references/runtime.md','references/website.md']);
+  expect(refs).toEqual(['references/datasets.md','references/dataviz.md','references/diagrams.md','references/groups.md','references/live-docs.md','references/maps.md','references/page-apps.md','references/page-speed.md','references/permissions.md','references/runtime.md','references/website.md']);
   // The design systems ship as self-documenting stylesheets, not guides.
   expect(Object.keys(files).filter(name=>/^design-systems\/[a-z0-9-]+\.css$/.test(name))).toHaveLength(14);
   // Direct-HTTP guides are served at /llms/TOPIC but never packed; the packed SKILL.md must not link them.

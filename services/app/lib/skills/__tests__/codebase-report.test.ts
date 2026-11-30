@@ -1,10 +1,10 @@
 /**
  * examples/codebase-report.html runs as a page over the three tables the codebase command gathers
- * (commits, files, imports): jsdom runs its scripts with the hosted modules stubbed, each DATA query a
- * watched `sql` statement run on the real SQLite engine, its findings read the SQL answers, its
- * Vega-Lite specs compile and render with marks in the pinned vega and vega-lite, its Pele
- * flowchart is drawn from the imports query's rows, and its own steps file passes once its
- * [bracketed] text is written and names what is left otherwise.
+ * (commits, files, imports): jsdom runs its renderer (codebase-report.mjs) with the hosted modules stubbed, each DATA
+ * query a watched `sql` statement and each <af-chart sql> its own read, both on the real SQLite engine. Its words are
+ * HTML that stand before any answer; each text fills from the sources it reads, without waiting for the others; no
+ * statement is read twice; its chart specs render with marks in the pinned vega and vega-lite; Pele (loaded only
+ * when the imports answer) draws its flowchart; and its own steps file passes once its [bracketed] text is written.
  */
 import {readFileSync} from 'node:fs';
 import {JSDOM} from 'jsdom';
@@ -42,136 +42,166 @@ const TABLES: Record<string, Row[]> = {
 const engine = createSqliteSql({maxRows: 10000, timeoutMs: 5000});
 const columns = (rows: Row[]) => Object.keys(rows[0]!).map(name => ({name,
   type: typeof rows[0]![name] === 'number' ? 'number' : 'string'}));
-/** The page SQL door over the three linked tables: one statement's rows, or a throw. */
-async function answer(text: string, params: Record<string, unknown> = {}): Promise<unknown[]> {
+/** The page SQL door over the three linked tables: one statement's rows (with their columns), or a throw. */
+async function answer(text: string): Promise<unknown[]> {
   const tables = Object.fromEntries(Object.entries(TABLES).map(([name, rows]) => [name, {columns: columns(rows), rows}]));
-  const outcome = (await engine.run({tables: tables as never, queries: [{name: 'r', sql: text}], params: params as never})).r!;
+  const outcome = (await engine.run({tables: tables as never, queries: [{name: 'r', sql: text}], params: {}})).r!;
   if ('error' in outcome) throw Object.assign(Error(outcome.error), {code: 'validation_failed'});
-  return outcome.rows;
+  return Object.assign([...outcome.rows], {columns: outcome.columns});
 }
-/** The page with its DATA [bracketed] text written: only the DATA script and <title>, never page code. */
-const fill = (html: string) => {
-  const end = html.indexOf('</script>');
-  return html.slice(0, end).replaceAll(/\[(\$\{[^\]]*|[A-Z][^\]]*|[^\]\n[{]* [^\]\n]*)\]/g, '$1') + html.slice(end);
-};
+/** The page with its [bracketed] words written: headings, the source line and DATA.texts; a chart's JSON is no starter text. */
+const fill = (html: string) => html.replaceAll(/\[(\$\{[^\]]*|[A-Z][^\]]*|[^\]\n[{]* [^\]\n]*)\]/g, '$1');
+/** The page as the browser runs it: its renderer module inlined. */
+const page = (html: string) => html.replace('<script type="module" src="./codebase-report.mjs"></script>',
+  () => `<script type="module">\n${read('codebase-report.mjs')}</script>`);
 
-interface Page {dom: JSDOM; queries: string[]; specs: Array<Record<string, any>>; diagrams: string[]; error?: unknown}
+interface Page {dom: JSDOM; queries: string[]; specs: Array<{spec: Record<string, any>; rows: unknown[]}>; diagrams: string[];
+  loaded: string[]; error?: unknown}
 async function load(html: string, reply: typeof answer = answer): Promise<Page> {
+  html = page(html);
   const scripts = [...html.matchAll(/<script type="module"[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]!);
   const dom = new JSDOM(html.replace(/<script type="module"[\s\S]*?<\/script>/g, ''), {runScripts: 'outside-only'});
-  const page: Page = {dom, queries: [], specs: [], diagrams: []}, settled: Array<Promise<unknown>> = [];
-  Object.assign(dom.window, {structuredClone, stubs: {
-    // The sql tag: each `${…}` a bound $pN; a watch answers once (no dataset changes in jsdom).
-    apollo: {sql: Object.assign((strings: readonly string[], ...values: unknown[]) => {
-      const params: Record<string, unknown> = {};let text = strings[0]!;
-      values.forEach((value, i) => { params['p' + i] = value; text += '$p' + i + strings[i + 1]; });
-      return {text, params};
-    }, {watch: (statement: {text: string; params: Record<string, unknown>}, next: (rows: unknown) => unknown, error?: (e: unknown) => unknown) => {
-      page.queries.push(statement.text);
-      settled.push(reply(statement.text, statement.params).then(next, e => error?.(e)));
+  const out: Page = {dom, queries: [], specs: [], diagrams: [], loaded: []}, settled: Array<Promise<unknown>> = [];
+  const sql = Object.assign((strings: readonly string[]) => ({text: strings[0]!, params: {}}),
+    {watch: (statement: {text: string}, next: (rows: unknown) => unknown, error?: (e: unknown) => unknown) => {
+      out.queries.push(statement.text);
+      // A held answer (never, or released later) is not waited for: the page must stand without it.
+      const answered = reply(statement.text), handled = answered.then(next, e => error?.(e));
+      if (!HELD.has(answered)) settled.push(handled);
       return () => {};
-    }})},
-    compile: (spec: Record<string, unknown>) => { page.specs.push(spec); return {spec}; },
-    mount: (host: HTMLElement, source: string, options: {onRender(): void}) => {
-      page.diagrams.push(source);
-      host.innerHTML = '<svg><g class="edge"></g></svg>';
-      queueMicrotask(() => options.onRender());
+    }});
+  // <af-chart> as its contract has it: it reads its own sql, draws (a path per row), then says so with its rows.
+  class AfChart extends dom.window.HTMLElement {
+    connectedCallback() {
+      const spec = JSON.parse(this.querySelector('script[type="application/json"]')!.textContent!);
+      this.setAttribute('aria-busy', 'true');
+      sql.watch({text: this.getAttribute('sql')!}, rows => {
+        // As the element does: an empty answer shows "No rows" and sends no event, only aria-busy cleared.
+        this.removeAttribute('aria-busy');
+        if (!(rows as unknown[]).length) return;
+        out.specs.push({spec, rows: rows as unknown[]});
+        this.insertAdjacentHTML('beforeend', `<svg><g class="mark-rect">${'<path></path>'.repeat((rows as unknown[]).length)}</g></svg>`);
+        this.setAttribute('data-af-chart', 'ready');
+        this.dispatchEvent(new dom.window.CustomEvent('af-chart-ready', {detail: {view: null, rows}}));
+      }, e => this.dispatchEvent(new dom.window.CustomEvent('af-chart-error', {detail: {message: (e as Error).message}})));
+    }
+  }
+  dom.window.customElements.define('af-chart', AfChart);
+  Object.assign(dom.window, {reportError: (e: unknown) => { out.error = e; }, stubs: {sql, load: async (name: string) => {
+    out.loaded.push(name);
+    return {mount: (host: HTMLElement, source: string, options: {onRender(): void}) => {
+      out.diagrams.push(source);host.innerHTML = '<svg><g class="edge"></g></svg>';queueMicrotask(() => options.onRender());
       return {destroy() {}};
-    },
-    vega: {parse: (spec: unknown) => spec, expressionInterpreter: {}, interpolate: (vega as unknown as {interpolate: unknown}).interpolate, View: class {
-      constructor(private spec: {data?: {values?: unknown[]}}, private options: {container: Element}) {}
-      async runAsync() {
-        const marks = '<path></path>'.repeat(this.spec.data?.values?.length ?? 0);
-        this.options.container.innerHTML = `<svg><g class="mark-rect">${marks}</g></svg>`;
-      }
-      finalize() {}
-    }}}});
+    }};
+  }}});
   try {
     for (const script of scripts) {
-      const body = script.replace(/^import .*$/gm, '');
-      await dom.window.eval(`(async()=>{const vega=stubs.vega,{compile,mount}=stubs,{sql}=stubs.apollo;${body}})()`);
+      const body = script.replace(/^import .*$/gm, '').replaceAll(/import\('@afbin\/([\w-]+)'\)/g, "stubs.load('$1')");
+      await dom.window.eval(`(async()=>{const {sql}=stubs;${body}})()`);
     }
-    await Promise.all(settled);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    for (let seen = -1; seen !== settled.length;) { seen = settled.length; await Promise.all(settled); await new Promise(r => setTimeout(r, 0)); }
   } catch (error) {
-    page.error = error;
+    out.error = error;
   }
-  return page;
+  return out;
 }
 /** Runs the steps file over the loaded page with a stub `page`; the passing labels or the first failure. */
 async function steps(dom: JSDOM, source: string) {
   const labels: string[] = [];
   Object.assign(globalThis, {document: dom.window.document, NodeFilter: dom.window.NodeFilter, window: dom.window});
-  const page = {evaluate: async (fn: () => unknown) => fn(),
+  const stub = {evaluate: async (fn: () => unknown) => fn(),
     waitForFunction: async (fn: () => unknown) => { if (!fn()) throw Error('timed out'); }};
   const step = async (label: string, fn: () => Promise<void>) => { await fn(); labels.push(label); };
   try {
-    await new (Object.getPrototypeOf(async function () {}).constructor)('page', 'step', source)(page, step);
+    await new (Object.getPrototypeOf(async function () {}).constructor)('page', 'step', source)(stub, step);
     return {labels, failure: null as string | null};
   } catch (error) {
     return {labels, failure: (error as Error).message};
   }
 }
-/** The design system's tokens as the platform sets them on the root, light or dark. */
-const TOKENS = {light: {background: '#eeede6', 'chart-1': '#2a5bd7'}, dark: {background: '#0f1b2d', 'chart-1': '#8fb4ff'}};
-const themed = (html: string, tokens: Record<string, string>) => html.replace('<html lang="en">',
-  `<html lang="en" style="${Object.entries(tokens).map(([name, value]) => `--${name}:${value}`).join(';')}">`);
-const rgb = (color: string) => color.startsWith('#') ? [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16))
-  : color.match(/\d+/g)!.map(Number);
-const text = (page: Page, id: string) => page.dom.window.document.querySelector(`[data-af-id="${id}"]`)?.textContent;
+/** Answers the test holds back: load returns without waiting for them. */
+const HELD = new WeakSet<Promise<unknown>>();
+const hold = <T,>(promise: Promise<T>) => { HELD.add(promise); return promise; };
+const text = (p: Page, name: string) => p.dom.window.document.querySelector(`[data-fill="${name}"]`)?.textContent;
+const charts = (p: Page) => [...p.dom.window.document.querySelectorAll('af-chart')];
 
-it('imports only hosted @afbin modules and names its design system, nothing the platform adds', () => {
-  expect(read('codebase-report.html')).toContain('<meta name="artifactbin:design-system" content="drafting">');
-  expect(read('codebase-report.html')).not.toContain('core.js');
-  const names = [...read('codebase-report.html').matchAll(/(?:from|import)\s*['"]@afbin\/([a-z0-9-]+)['"]/g)].map(m => m[1]!);
-  expect(names).toEqual(['apollo', 'vega', 'vega-lite', 'pele-flowchart', 'data-table']);
+it('imports only hosted @afbin modules, Pele only where it draws, and no chart engine of its own', () => {
+  const html = read('codebase-report.html'), script = read('codebase-report.mjs');
+  expect(html).toContain('<meta name="artifactbin:design-system" content="drafting">');
+  expect(html).not.toContain('core.js');
+  const names = [...(html + script).matchAll(/(?:from|import)\s*\(?\s*['"]@afbin\/([a-z0-9-]+)['"]/g)].map(m => m[1]!);
+  expect(names).toEqual(['apollo', 'chart', 'data-table', 'pele-flowchart']);
   for (const name of names) expect(HOSTED.has(name), name).toBe(true);
+  expect(script).toContain("await import('@afbin/pele-flowchart')");
 });
 
-it('computes every number with sql over the three linked tables, one watched statement per DATA query', async () => {
-  const page = await load(fill(read('codebase-report.html')));
-  expect(page.error).toBeUndefined();
-  const data = (page.dom.window as unknown as {DATA: Record<string, any>}).DATA, names = Object.keys(data.queries);
-  // Each query's text as DATA wrote it, nothing spliced in.
-  expect(page.queries).toEqual(names.map(name => data.queries[name]));
-  expect(page.dom.window.document.querySelector('#status')!.textContent)
-    .toBe(`Computed ${names.length} queries from the linked datasets.`);
-  expect(page.dom.window.document.querySelector('#lead')!.textContent)
-    .toBe('5 commits by 3 people changed this 4-file codebase since 2026-01-05; most of the risk sits in a handful of files.');
-  // Findings first, each from its query's first row: the hottest file, the main author, the busiest
-  // import between areas (the (root) placeholder row left out) and the busiest Monday-start week.
-  expect(text(page, 'finding-hotspot-text')).toBe('web/app.ts changed in 3 commits and is 120 lines long: review, test and split it first.');
-  expect(text(page, 'finding-people-text')).toBe('Ada made 60% of the 5 commits; the grid shows areas only one person knows.');
-  expect(text(page, 'finding-coupling-text')).toBe('web imports lib in 2 places, the thickest arrow in the diagram.');
-  expect(text(page, 'finding-pace-text')).toBe('The busiest week, from 2026-01-12, had 3 commits.');
-  const order = [...page.dom.window.document.querySelectorAll('main h2')].map(h2 => h2.textContent);
-  expect(order[0]).toBe('Findings');
-  expect(page.dom.window.document.querySelector('#method')!.textContent).toContain('5 commits without merges since 1 year ago (2026-01-05 to 2026-01-15) and 4 tracked text files in 3 areas');
-  // One Vega-Lite spec per chart, its values its query's rows; axes titled from labels.
-  const [hotspots, grid, weekly] = page.specs;
-  expect(hotspots!.data.values.map((row: Row) => [row.path, row.lines, row.changes])).toEqual([['web/app.ts', 120, 3], ['lib/math.ts', 40, 2]]);
-  expect(hotspots!.encoding.y.title).toBe('Commits that changed it');
-  expect(grid!.data.values.map((row: Row) => `${row.author} ${row.area} ${row.commits}`)).toEqual(['Ada lib 1', 'Ada web 2', 'Bo lib 1', 'Cy web 1']);
-  expect(weekly!.data.values).toEqual([{week: '2026-01-05', commits: 2, lines_changed: 37}, {week: '2026-01-12', commits: 3, lines_changed: 16}]);
-  for (const spec of page.specs) for (const field of spec.encoding.tooltip) expect(field.title, JSON.stringify(field)).toBeTruthy();
-  // The diagram: one node per area, one arrow per imports row, labelled with its count.
-  expect(page.diagrams).toEqual(['flowchart LR\n  a0["web"]\n  a1["lib"]\n  a2["shared"]\n  a0 -->|2| a1\n  a1 -->|1| a2']);
-  expect(page.dom.window.document.querySelector('[data-af-id="chart-modules-plot"]')!.getAttribute('data-drawn')).toBe('2');
-  // Each chart lists its values in an af-data-table over its own query, never hand-built rows; the hotspot one is open.
-  const tables = [...page.dom.window.document.querySelectorAll('af-data-table')];
-  expect(tables.map(t => [t.getAttribute('data-af-id'), t.getAttribute('sql')]))
-    .toEqual(data.charts.map((c: {id: string; query: string}) => [`chart-${c.id}-table`, data.queries[c.query]]));
-  expect(page.dom.window.document.querySelector('main table')).toBeNull();
-  expect(page.dom.window.document.querySelector<HTMLDetailsElement>('[data-af-id="chart-hotspots-table-box"]')!.open).toBe(true);
-  const ids = [...page.dom.window.document.querySelectorAll('[data-af-id]')].map(node => node.getAttribute('data-af-id'));
-  expect(new Set(ids).size).toBe(ids.length);
+it('paints its words before any query answers, every number a placeholder holding its place', async () => {
+  const p = await load(read('codebase-report.html'), () => hold(new Promise(() => {})));
+  const doc = p.dom.window.document;
+  expect(doc.querySelector('h1')!.textContent).toBe('[How this codebase changes]');
+  expect([...doc.querySelectorAll('main h2, main h3')].map(h => h.textContent).slice(0, 3))
+    .toEqual(['Findings', '[Change concentrates in a few large files]', '[A few people make most changes]']);
+  expect([...doc.querySelectorAll('[data-fill]')].every(el => el.getAttribute('aria-busy') === 'true')).toBe(true);
+  expect(p.loaded).toEqual([]);
+  // A chart and the diagram keep their height while they draw.
+  const style = (selector: string) => p.dom.window.getComputedStyle(doc.querySelector(selector)!);
+  expect(style('af-chart').minHeight).toBe('362px');expect(style('#diagram').minHeight).toBe('320px');
+});
+
+it('computes every number with sql, each source read once, and fills each text from its own sources', async () => {
+  const p = await load(fill(read('codebase-report.html')));
+  expect(p.error).toBeUndefined();
+  const doc = p.dom.window.document, data = (p.dom.window as unknown as {DATA: Record<string, any>}).DATA;
+  // One statement per DATA query and per chart, as written: a chart's rows feed the texts that read them, never a second read.
+  const statements = [...Object.values(data.queries) as string[], ...charts(p).map(c => c.getAttribute('sql')!)];
+  expect([...p.queries].sort()).toEqual([...statements].sort());
+  expect(new Set(p.queries).size).toBe(p.queries.length);
+  expect(doc.querySelector('#status')!.textContent).toBe(`Computed ${statements.length} queries from the linked datasets.`);
+  expect(text(p, 'lead')).toBe('5 commits by 3 people changed this 4-file codebase since 2026-01-05; most of the risk sits in a handful of files.');
+  // Findings first, each from its source's first row: the hottest file (a chart's own rows), the main author, the
+  // busiest import between areas (the (root) placeholder row left out) and the busiest Monday-start week.
+  expect(text(p, 'hotspot')).toBe('web/app.ts changed in 3 commits and is 120 lines long: review, test and split it first.');
+  expect(text(p, 'people')).toBe('Ada made 60% of the 5 commits; the grid shows areas only one person knows.');
+  expect(text(p, 'coupling')).toBe('web imports lib in 2 places, the thickest arrow in the diagram.');
+  expect(text(p, 'pace')).toBe('The busiest week, from 2026-01-12, had 3 commits.');
+  expect(text(p, 'method')).toContain('5 commits without merges (2026-01-05 to 2026-01-15) and 4 tracked text files in 3 areas');
+  expect([...doc.querySelectorAll('[data-fill]')].every(el => el.getAttribute('aria-busy') === 'false')).toBe(true);
+  // The charts' rows as their SQL answered them.
+  const [hotspots, grid, weekly] = p.specs;
+  expect(hotspots!.rows.map(row => [(row as Row).path, (row as Row).lines, (row as Row).commits])).toEqual([['web/app.ts', 120, 3], ['lib/math.ts', 40, 2]]);
+  expect(grid!.rows.map(row => `${(row as Row).author} ${(row as Row).area} ${(row as Row).commits}`)).toEqual(['Ada lib 1', 'Ada web 2', 'Bo lib 1', 'Cy web 1']);
+  expect([...weekly!.rows]).toEqual([{week: '2026-01-05', commits: 2, lines_changed: 37}, {week: '2026-01-12', commits: 3, lines_changed: 16}]);
+  for (const {spec} of p.specs) for (const field of spec.encoding.tooltip) expect(field.title, JSON.stringify(field)).toBeTruthy();
+  // The diagram: Pele loaded once its rows came, one node per area, one arrow per imports row; its values in the table.
+  expect(p.loaded).toEqual(['pele-flowchart']);
+  expect(p.diagrams).toEqual(['flowchart LR\n  a0["web"]\n  a1["lib"]\n  a2["shared"]\n  a0 -->|2| a1\n  a1 -->|1| a2']);
+  expect(doc.querySelector('#diagram')!.getAttribute('data-drawn')).toBe('2');
+  expect((doc.querySelector('#imports-table') as unknown as {data: {rows: unknown[]}}).data.rows).toHaveLength(2);
+});
+
+it('fills each text as soon as its own sources answer: a slow query holds only the texts that read it', async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const p = await load(fill(read('codebase-report.html')), sql => /from imports/.test(sql) ? hold(held.then(() => answer(sql))) : answer(sql));
+  expect(text(p, 'lead')).toMatch(/^5 commits/);expect(text(p, 'hotspot')).toMatch(/^web\/app\.ts/);
+  expect(p.dom.window.document.querySelector('[data-fill="coupling"]')!.getAttribute('aria-busy')).toBe('true');
+  expect(p.dom.window.document.querySelector('#status')!.textContent).toBe('');
+  release();await new Promise(r => setTimeout(r, 10));
+  expect(text(p, 'coupling')).toMatch(/^web imports lib/);
+});
+
+it('finishes when a chart answers no rows: the texts that read it say what is missing', async () => {
+  const p = await load(fill(read('codebase-report.html')).replace('where changes > 0 and', 'where changes < 0 and'));
+  expect(p.dom.window.document.querySelector('#status')!.textContent).toBe('Computed 8 queries from the linked datasets.');
+  expect(text(p, 'lead')).toMatch(/^5 commits/);
+  expect((await steps(p.dom, read('codebase-report-steps.mjs'))).failure).toMatch(/^texts without a number: hotspot/);
 });
 
 it('hands Vega-Lite specs the pinned libraries render with marks: points, cells and a line', async () => {
-  const page = await load(fill(read('codebase-report.html')));
+  const p = await load(fill(read('codebase-report.html')));
   const marks = [];
-  for (const spec of page.specs) {
-    const view = new vega.View(vega.parse(compile(spec as never).spec, undefined, {ast: true}),
+  for (const {spec, rows} of p.specs) {
+    const view = new vega.View(vega.parse(compile({...spec, data: {values: rows}} as never).spec, undefined, {ast: true}),
       {renderer: 'none', expr: expressionInterpreter as never});
     const svg = await view.toSVG();
     view.finalize();
@@ -184,47 +214,19 @@ it('passes its own steps once written, and names the starter text, a broken char
   const source = read('codebase-report-steps.mjs'), html = fill(read('codebase-report.html'));
   const passed = await steps((await load(html)).dom, source);
   expect(passed.failure).toBeNull();
-  expect(passed.labels).toEqual(['page computed its 8 queries from the datasets', 'every finding states a number and links to its evidence',
+  expect(passed.labels).toEqual(['page computed its 8 queries from the datasets', 'every finding and text states a number',
     'every chart draws marks and the diagram draws its arrows', 'no [placeholders] or stray text left']);
   const template = await steps((await load(read('codebase-report.html'))).dom, source);
   expect(template.failure).toContain('starter text left: "[How this codebase changes]"');
-  const broken = await load(html.replace("query:'weekly', spec", "query:'week', spec"));
-  expect((await steps(broken.dom, source)).failure).toBe('charts with no data: weekly (0 marks): check each chart\'s query and fields against the dataset columns');
+  const broken = await load(html.replace('sum(added + deleted) as lines_changed', 'sum(added + removed) as lines_changed'));
+  expect((await steps(broken.dom, source)).failure).toBe('no query answered: no such column: removed');
   const failed = await load(html, async () => { throw Object.assign(Error('Dataset not found'), {code: 'not_found'}); });
   expect(failed.dom.window.document.querySelector('#status')!.textContent).toBe('Dataset not found');
   expect((await steps(failed.dom, source)).failure).toBe('no query answered: Dataset not found');
 });
 
 it('keeps a [segment] in a file path, which is not starter text', async () => {
-  const page = await load(fill(read('codebase-report.html')).replace("'repo name'", "'app/[id]'"));
-  expect(page.dom.window.document.querySelector('#kicker')!.textContent).toContain('app/[id]');
-  expect((await steps(page.dom, read('codebase-report-steps.mjs'))).failure).toBeNull();
-});
-
-it('ramps a count in one hue, from the background tinted toward the first series colour, light and dark', async () => {
-  for (const tokens of Object.values(TOKENS)) {
-    const page = await load(themed(fill(read('codebase-report.html')), tokens));
-    const stops = (page.specs[1]!.config.range.heatmap as string[]).map(rgb);
-    const [ground, series] = [rgb(tokens.background), rgb(tokens['chart-1'])];
-    expect(stops.at(-1)).toEqual(series);
-    // Every stop lies on the line from the background to the series colour, each nearer the series than
-    // the last, and the lowest is visibly tinted, so a cell of 1 differs from the page around it.
-    const along = (stop: number[]) => stop.map((value, i) => (value - ground[i]!) / (series[i]! - ground[i]!));
-    const steps = stops.map(stop => along(stop));
-    for (const step of steps) for (const share of step) expect(share).toBeCloseTo(step[2]!, 1);
-    for (let i = 1; i < steps.length; i++) expect(steps[i]![2]).toBeGreaterThan(steps[i - 1]![2]!);
-    expect(steps[0]![2]).toBeGreaterThanOrEqual(0.15);
-  }
-});
-
-it('titles a value table\'s columns from DATA labels and sizes the diagram to its drawing', async () => {
-  const page = await load(fill(read('codebase-report.html')));
-  const document = page.dom.window.document;
-  expect(JSON.parse(document.querySelector('[data-af-id="chart-hotspots-table"]')!.getAttribute('columns')!)).toEqual([
-    {col: 'path', title: 'File'}, {col: 'area', title: 'Area'}, {col: 'lines', title: 'Lines'},
-    {col: 'changes', title: 'Commits that changed it'}, {col: 'authors', title: 'Authors'}]);
-  const style = (id: string) => page.dom.window.getComputedStyle(document.querySelector(`[data-af-id="${id}"]`)!);
-  // A chart keeps room for its plot while it draws; the diagram is as tall as its flowchart, no taller.
-  expect(style('chart-hotspots-plot').minHeight).toBe('280px');
-  expect(style('chart-modules-plot').minHeight).toBe('0px');
+  const p = await load(fill(read('codebase-report.html')).replace('Codebase report · repo name', 'Codebase report · app/[id]'));
+  expect(p.dom.window.document.querySelector('#source')!.textContent).toContain('app/[id]');
+  expect((await steps(p.dom, read('codebase-report-steps.mjs'))).failure).toBeNull();
 });

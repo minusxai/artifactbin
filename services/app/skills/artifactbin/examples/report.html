@@ -2,14 +2,17 @@
 <!--
 Example: a responsive illustrated report without data, in semantic HTML and CSS, with
 viewer-local disclosure state (data-af="state"). Standalone: no other files. A report built from
-a CSV or dataset starts from examples/csv-dashboard.html; one on a git repository from
+a CSV or dataset starts from scripts/new-page.mjs; one on a git repository from
 scripts/new-codebase-report.mjs.
 Usage: cp examples/report.html index.html; replace every [bracketed] part and the sample
   sections' text with yours (keep the CSS, JS and layout); write steps.mjs for the requested
   content and controls; then node scripts/publish.mjs index.html --create && node
   scripts/check.mjs index.html --steps steps.mjs (later publishes of the file drop --create)
 Gotchas: the route drawing is an illustration, not a chart: figures from data belong in a page
-  started from csv-dashboard.html. Check desktop and 390px widths and every control by keyboard.
+  started from new-page.mjs. A photo is <img src="ref:ID" alt="…" width="W" height="H"> with
+  its own pixel size (so its space is kept before it loads) and loading="lazy" below the first
+  screen; upload it at about twice the width it shows at, no larger. Check desktop and 390px
+  widths and every control by keyboard.
 Built with: one HTML page in semantic HTML and CSS; an inline SVG illustration; a disclosure
   whose open state is kept per viewer in @afbin/state.
 -->
@@ -18,34 +21,31 @@ Built with: one HTML page in semantic HTML and CSS; an inline SVG illustration; 
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="artifactbin:design-system" content="dossier">
 <title>[A cooler walk home]</title>
-
 <style>
-*{box-sizing:border-box}body{line-height:1.6}
-main{max-width:1080px;margin:auto;padding:clamp(24px,5vw,72px)}h1{max-width:17ch;margin:12px 0 24px}
-p{max-width:68ch}
-button,select{font:inherit;padding:10px 16px;color:inherit;background:var(--background);
-border:1px solid currentColor;border-radius:4px}button{cursor:pointer}
-button:disabled{opacity:.55;cursor:wait}
-button:focus-visible,select:focus-visible{outline:3px solid var(--primary);outline-offset:3px}
-.muted{opacity:.72}.lead{font-size:clamp(19px,3vw,26px);line-height:1.5}
+body{line-height:1.6}main{max-width:1080px;margin:auto;padding:clamp(24px,5vw,72px)}
+h1{max-width:14ch;margin:14px 0 24px}p{max-width:66ch}
+.muted{color:var(--muted-foreground)}.lead{max-width:40ch;margin:0 0 clamp(32px,5vw,56px)}
 .layout{display:grid;grid-template-columns:minmax(0,2fr) minmax(220px,1fr);gap:clamp(24px,5vw,64px)}
-.rule{border-top:1px solid var(--border);padding-top:24px}.number{font-variant-numeric:tabular-nums}
-svg{display:block;width:100%;height:auto}table{border-collapse:collapse;width:100%}
-td,th{padding:12px 8px;border-bottom:1px solid var(--border);text-align:left}
-.toolbar{display:flex;flex-wrap:wrap;gap:12px;align-items:center}[role=status]{min-height:1.6em}
-@media(max-width:640px){.layout{grid-template-columns:1fr}h1{font-size:38px!important}
-main{padding:24px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important}}
+.rule{border-top:1px solid var(--border);padding-top:24px;margin-bottom:32px}
+.rule>h2{margin:0 0 12px}
+figure{margin:24px 0}figcaption{margin-top:8px}
+svg{display:block;width:100%;height:auto}
+aside dl{margin:0}aside dt{font-weight:600}aside dd{margin:0 0 16px}
+details{border:1px solid var(--border);border-radius:var(--radius);padding:12px 16px}
+summary{cursor:pointer;font-weight:600}details p{margin:12px 0 0}
+summary:focus-visible{outline:3px solid var(--ring);outline-offset:3px}
+@media(max-width:640px){.layout{grid-template-columns:1fr}}
 </style>
 <script type="application/json" data-af="state">{"showMethod":false}</script>
 </head><body><main>
-<p class="muted">[Field report · illustrative pilot]</p>
+<p class="t-label muted">[Field report · illustrative pilot]</p>
 <h1 class="t-display-xl">[A cooler walk home]</h1>
-<p class="lead">[Three small planting changes could make the route between the library and the
-garden easier to walk in summer.]</p>
+<p class="lead t-body-l">[Three planting changes would make the walk to the garden cooler.]</p>
 <div class="layout"><article>
 <section class="rule"><h2 class="t-title">Start where people pause</h2>
 <p>The sample route has a long exposed stretch followed by a shaded bench. This proposal puts new
 planting at the waiting points first, rather than distributing it evenly along the path.</p>
+<figure>
 <svg viewBox="0 0 640 220" role="img" aria-labelledby="route-title route-desc">
 <title id="route-title">Illustrative walking route</title>
 <desc id="route-desc">The library and garden are joined by a route with two proposed shade pockets
@@ -55,30 +55,29 @@ stroke="currentColor" stroke-width="4"/><g fill="var(--primary)" opacity=".22">
 <circle cx="35" cy="165" r="7"/><circle cx="600" cy="165" r="7"/></g>
 <g font-size="17" fill="currentColor"><text x="18" y="202">Library</text>
 <text x="540" y="202">Garden</text><text x="270" y="28">Existing bench</text></g></svg>
+<figcaption class="t-body-s muted">Shaded circles: the two proposed planting pockets.</figcaption>
+</figure>
 </section><section class="rule"><h2 class="t-title">Test before extending</h2>
 <p>Begin with temporary planters at the two proposed pockets. Observe use at the same time of day,
 keep the path clear and compare feedback before committing to permanent planting.</p>
-<button id="show-method" type="button" aria-controls="method" aria-expanded="false">Read the
-observation method</button><div id="method" hidden>
+<details id="method"><summary>How to observe</summary>
 <p>Use a short, consistent observation window. Record the weather, people pausing and any access
-obstruction. These are suggested measures; this sample contains no collected results.</p></div>
+obstruction. These are suggested measures; this sample contains no collected results.</p></details>
 </section>
 </article><aside class="rule"><h2 class="t-title">Pilot decisions</h2>
-<p><strong>Keep the route open.</strong> A clear walking line takes priority over another
-planter.</p><p><strong>Compare like with like.</strong> Weather and time of day change how people
-use shade.</p><p class="muted">All locations and observations in this document are illustrative.
-Replace them with evidence before presenting findings.</p></aside></div>
+<dl><dt>Keep the route open.</dt><dd>A clear walking line takes priority over another
+planter.</dd><dt>Compare like with like.</dt><dd>Weather and time of day change how people use
+shade.</dd></dl><p class="t-body-s muted">All locations and observations in this document are
+illustrative. Replace them with evidence before presenting findings.</p></aside></div>
 </main>
 <script type="module">
+// The disclosure works without this script; the script keeps it open or closed per viewer.
 import {state} from '@afbin/state';
+const method=document.querySelector('#method');
 // The one place that updates the DOM: now, and on every change (subscribe skips the current value).
-const show=({showMethod})=>{
- document.querySelector('#method').hidden=!showMethod;
- document.querySelector('#show-method').setAttribute('aria-expanded',String(showMethod));
-};
+const show=({showMethod})=>{if(method.open!==showMethod)method.open=showMethod;};
 show(state.getState());state.subscribe(show);
-// The button only flips local state.
-document.querySelector('#show-method').onclick=
- ()=>state.setState(({showMethod})=>({showMethod:!showMethod}));
+method.ontoggle=()=>{if(state.getState().showMethod!==method.open)
+  state.setState({showMethod:method.open});};
 </script>
 </body></html>

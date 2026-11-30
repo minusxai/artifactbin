@@ -16,7 +16,7 @@ export const FEATURES = {
     summary: 'descriptions are typed in together, live'},
   table: {requires: [], summary: 'a sortable table view of every entry'},
 };
-/** Each preset's features, and the [bracketed] APP texts it starts from (tasks: the page's own). */
+/** Each preset's features, and the [bracketed] words it starts from (tasks: the page's own). */
 export const PRESETS = {
   tasks: {features: Object.keys(FEATURES), texts: {}},
   list: {features: ['own-rows'], texts: {

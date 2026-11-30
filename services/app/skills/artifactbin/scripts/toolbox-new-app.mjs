@@ -44,6 +44,6 @@ export async function dataset(page, file, title, server, options, extra) {
 export function fill(html, starter, {title, ids}) {
   const placeholder = /<title>(\[[^\]<]+\])<\/title>/.exec(starter)?.[1];
   const out = html.replaceAll('ref:DATASET_ID', 'ref:' + ids.own);
-  return placeholder ? out.replaceAll(`<title>${placeholder}</title>`,
-    `<title>${htmlText(title)}</title>`) : out;
+  // The name is the <title> and the page's heading, both painted before any script runs.
+  return placeholder ? out.replaceAll(placeholder, htmlText(title)) : out;
 }

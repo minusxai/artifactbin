@@ -2,9 +2,9 @@
 export const DESCRIPTION = `Set up a page computed from a CSV in one call: a dashboard, report or
 chart page. Copies the CSV into the project as NAME.csv; copies examples/csv-dashboard.html as
 index.html, its renderer csv-dashboard.mjs and its steps file as steps.mjs; links the CSV by its
-path and writes a DATA block whose SQL queries read this CSV's columns
-(labels, a total per number column, a chart per number column by the first text column), with
-[bracketed] text for you to write. Nothing is sent to the server.
+path and writes the page for this CSV's columns (a stat per number column, an af-chart per
+number column by the first text column, and the DATA queries and texts they read), with
+[bracketed] words for you to write. Nothing is sent to the server.
 Usage: node scripts/new-page.mjs --data FILE.csv --title NAME [--artifact ID] [--dir DIR]
 Flags: --data FILE.csv the rows (a header line, then one row per line); --title NAME the page's
   name, for <title>; --artifact ID an existing page this one replaces (a rebuild: the printed
@@ -16,7 +16,7 @@ Examples:
 Gotchas: a rerun is safe: the page, renderer and steps file are kept, never overwritten; only
   the CSV copy takes the rows passed. See references/datasets.md for CSV republication.
   NAME is the file's name made a table name (Q1 sales.csv → q1_sales). The output
-  names what DATA draws and how to change it with your columns; steps.mjs needs no edits.
+  names what the page draws and how to change it with your columns; steps.mjs needs no edits.
 Exit: 0 ok; 1 failed; 2 invalid (the one next step is printed). Results never contain
   credentials.`;
 
@@ -25,17 +25,12 @@ import {homedir} from 'node:os';
 import {readFile,writeFile,mkdir} from 'node:fs/promises';
 import {runTool,ToolError,optionalFile} from './toolbox-client.mjs';
 import {publishStep} from './toolbox-source.mjs';
+import {COORDINATE, fill, texts} from './toolbox-csv-page.mjs';
 
 const EXAMPLES = new URL('../examples/', import.meta.url);
 const USAGE = 'node scripts/new-page.mjs --data FILE.csv --title NAME';
 const resolve = (base, file) => path.resolve(base, String(file).replace(/^~(?=$|[\\/])/,
   homedir()));
-const htmlText = text => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const quote = text => `'${String(text).replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'`;
-const label = column => {
-  const words = column.replace(/[_-]+/g, ' ').trim();
-  return words.charAt(0).toUpperCase() + words.slice(1);
-};
 const nameOf = file => {
   const name = path.basename(file).replace(/\.[^.]+$/, '').toLowerCase().replace(/[^a-z0-9]+/g,
     '_').replace(/^_+|_+$/g, '');
@@ -54,65 +49,16 @@ async function create(file, bytes) {
     throw error;
   }
 }
-/** A column in SQL: bare when it is a plain name, else double-quoted. */
-const sqlName = column => /^[a-z_][a-z0-9_]*$/i.test(column) ? column :
-  `"${column.replace(/"/g, '""')}"`;
-/** Coordinates are numbers but neither summed nor charted as one: a map variation names them. */
-const COORDINATE = /^(lat(itude)?|lon|lng|long|longitude)$/i;
-/** The text columns, in order: the first is what DATA groups by. */
-const texts = (columns, numbers) => columns.filter(column => !numbers.includes(column) &&
-  !COORDINATE.test(column));
-/** The DATA block for these columns: SQL queries, every text a [bracketed] draft. */
-function dataBlock(name, columns, numbers) {
-  const x = texts(columns, numbers)[0] ?? columns[0];
-  const shown = numbers.slice(0, 3), first = numbers[0], by = `by_${x.replace(/\W+/g, '_')}`;
-  const sums = cols => cols.map(col => `sum(${sqlName(col)}) as ${sqlName(col)}`).join(', ');
-  const totals = `select count(*) as row_count${shown.length ? ', ' + sums(shown) : ''} ` +
-    `from ${name}`;
-  const grouped = `select ${sqlName(x)}, ${sums(shown.slice(0, 2))} from ${name} ` +
-    `group by ${sqlName(x)} order by ${sqlName(x)}`;
-  const stat = col => `    {id:${quote(col)}, ` +
-    `label:${quote(`[Total ${label(col).toLowerCase()}]`)}, ` +
-    `value: h => h.fmt(h.one('totals')[${quote(col)}])},`;
-  const chart = col => `    {id:${quote(col)}, title:${quote(`[${label(col)} by ${x}]`)}, ` +
-    `mark:'bar', query:${quote(by)}, x:${quote(x)}, y:${quote(col)}},`;
-  const lead = first ? `\`[\${h.fmt(h.one('totals')[${quote(first)}])} ` +
-    `${label(first).toLowerCase()} across \${h.one('totals').row_count} rows.]\`` :
-    "`[${h.one('totals').row_count} rows.]`";
-  return ['window.DATA = {',
-    '  queries: {',
-    `    totals: ${quote(totals)},`,
-    ...shown.length ? [`    ${by}: ${quote(grouped)},`] : [],
-    '  },',
-    `  labels: {${columns.map(col => `${col}:${quote(label(col))}`).join(', ')}},`,
-    "  kicker: '[Kicker]',",
-    `  lead: h => ${lead},`,
-    '  stats: [', ...shown.map(stat), '  ],',
-    '  charts: [', ...shown.slice(0, 2).map(chart), '  ],',
-    '  sections: [',
-    "    {id:'reading', title:'[How to read this]', text: h => `[What the reader should take " +
-      "from these ${h.one('totals').row_count} rows.]`},",
-    '  ],', '};'].join('\n');
-}
-/** The starter with this CSV's link, DATA block and title in place of the sample's. */
-function fill(starter, {title, name, columns, numbers}) {
-  const start = starter.indexOf('window.DATA = {'), end = starter.indexOf('\n};', start) + 3;
-  const sample = /data-af-name="(\w+)"/.exec(starter)?.[1];
-  return (starter.slice(0, start) + dataBlock(name, columns, numbers) + starter.slice(end))
-    .replace(`data-af-name="${sample}" href="./${sample}.csv"`, `data-af-name="${name}" ` +
-      `href="./${name}.csv"`)
-    .replace(/<title>\[[^\]<]+\]<\/title>/, `<title>${htmlText(title)}</title>`);
-}
-/** What the written DATA shows, in this CSV's names: what the agent keeps or changes. */
+/** What the written page shows, in this CSV's names: what the agent keeps or changes. */
 function draws(columns, numbers, rows) {
   const x = texts(columns, numbers)[0] ?? columns[0];
   return `DATA's SQL queries compute a total per number column (${numbers.slice(0, 3)
     .join(', ') || 'none'}) and ${numbers.slice(0, 2).map(y => `${y} summed per ${x}`)
-    .join(' and ') || 'nothing'}; it draws a lead, those totals and a bar chart of each, with a ` +
-    `table of its values (${rows.length} rows).`;
+    .join(' and ') || 'nothing'}; the page shows a lead, those totals and an <af-chart> bar ` +
+    `chart of each, which lists its values (${rows.length} rows).`;
 }
 /** The usual changes, written with this CSV's own columns and a real value; the deeper ones
- * (panels, heatmap, linked filters, bins, scatter, map) as examples/csv-dashboard.html has them. */
+ * (panels, heatmap, linked filters, bins, two numbers) as examples/csv-dashboard.html has them. */
 function variations(columns, numbers, rows) {
   const x = texts(columns, numbers)[0] ?? columns[0];
   const other = texts(columns, numbers).find(column => column !== x);
@@ -120,22 +66,24 @@ function variations(columns, numbers, rows) {
   const at = col => rows[0]?.[columns.indexOf(col)] ?? '';
   const lat = columns.find(col => /^lat(itude)?$/i.test(col));
   const lon = columns.find(col => /^(lon|lng|long|longitude)$/i.test(col));
-  const deeper = [other && `a small panel per ${other}: series:'${other}', multiples:true`,
-    other && `a heatmap of ${x} by ${other}: mark:'rect', series:'${other}'`,
-    other && `charts that filter each other: filters:{${other}:'${label(other)}'}, ` +
-      `filter:'${other}' on a chart with x:'${other}', and where ($${other} is null or ` +
+  const deeper = [other && `a small panel per ${other}: {"facet":{"field":"${other}"},` +
+      '"columns":4,"spec":{…the chart…}}',
+    other && `a heatmap of ${x} by ${other}: "mark":"rect", y the ${other}, colour the number`,
+    other && `charts that filter each other: <select data-filter="${other}">, ` +
+      `data-filter="${other}" on a chart of ${other}, and where ($${other} is null or ` +
       `${other} = $${other}) in the other queries`,
     numbers.length && `the spread of ${y}: bars of count(*) per bin, cast(${y} / 10 as int) * ` +
       '10, grouped in SQL',
-    y2 && `${y2} against ${y}: mark:'point', x:'${y2}', a row per record, table:false`,
-    lat && lon && `a map: mark:'map', lat:'${lat}', lon:'${lon}', x the place, y its size`];
-  return [`one line: mark:'line'`, other && `a line or bar per ${other}: select and group by ` +
-    `${other} in the query, then series:'${other}'`,
+    y2 && `${y2} against ${y}: points of avg(${y}) per bin of ${y2}, grouped in SQL, never a ` +
+      'point per row'];
+  return [`one line: "mark":"line"`, other && `a line or bar per ${other}: select and group by ` +
+    `${other} in the query, then "color":{"field":"${other}"}`,
     other && `only some rows: where ${other} = '${at(other)}' in the query`,
     `one value per ${x} as given: a query without sum or group by`,
-    'no value table: table:false', 'no stats or sections: stats:[], sections:[]',
+    'no value table: table="false" on the af-chart', 'no stats or section: delete their HTML',
     `a number for one ${x} in a text: a query with sum(${y}) where ${x} = '${at(x)}', read as ` +
     `h.one(name).${y}`, 'another dataset: link it and join it in SQL',
+    lat && lon && `a map (${lat}, ${lon}): references/maps.md, deck.gl imported where it draws`,
     'and, as examples/csv-dashboard.html draws them: ' + deeper.filter(Boolean).join(', ')]
     .filter(Boolean).join('; ');
 }
@@ -178,8 +126,9 @@ export async function newPageCommand({values, positionals}, options = {}) {
     note: `index.html links ${file} (${rows.length} rows) as ${name} and is titled ` +
       `${JSON.stringify(title)}; its first publish creates the ${name} dataset, and a later ` +
       `publish after ${file} changes updates that same dataset.`,
-    draws: draws(columns, measures, rows), next: 'Next: in index.html edit only DATA (its ' +
-      '[bracketed] text, and the stats, charts and sections the request needs); it can do the ' +
+    draws: draws(columns, measures, rows), next: 'Next: in index.html write its [bracketed] ' +
+      'words (the HTML and DATA.texts) and keep the stats, charts and sections the request ' +
+      'needs (each chart an <af-chart> over a DATA query); it can do the ' +
       `layout asked for: ${variations(columns, measures, rows)}; then ${publish} && ` +
       'node scripts/check.mjs index.html --steps steps.mjs'};
 }

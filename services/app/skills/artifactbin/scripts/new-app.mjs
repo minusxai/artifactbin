@@ -98,7 +98,8 @@ async function trackerApp(kind, values, {title, dir, at, server, options}) {
   return {project: dir, title, kind, preset, features: [...keep], created, kept,
     datasets: {entries: {id: entries.id, rows: 0, reused: entries.reused}},
     rules: rulesText, note,
-    next: `Next: in index.html edit only APP: its [bracketed] text and groups (${groups}); ` +
+    next: `Next: in index.html write its [bracketed] words, in the HTML, and the groups (` +
+      `${groups}: the <option>s); ` +
       `then ${await check(at('index.html'))}` + (keep.has('team') ? '; for a team to edit ' +
       'every entry: node scripts/groups.mjs share PAGE --group GROUP --datasets' : '')};
 }
