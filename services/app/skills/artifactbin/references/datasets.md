@@ -105,8 +105,8 @@ await done.set(true); // true once stored; .value (typed), .status, .reason
 done.on('error',e=>…); // a refused change, reverted
 ```
 
-Each change is one immediate `update` under the update rule, seen live by every reader; one
-who may not write gets a disabled control and `reason`.
+Each change is one immediate `update` under the update rule (no opt-in), seen live by every
+reader; one who may not write gets a disabled control and `reason`.
 
 ## Type together (`@afbin/collab`)
 

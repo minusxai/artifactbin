@@ -166,6 +166,22 @@ describe('collab.value', () => {
     expect(errors.at(-1)).toMatchObject({ reason: 'access', unsaved: true });
   });
 
+  it('locks and unlocks as another reader moves the row out of and back into the update rule', async () => {
+    const d = door(ROWS);
+    const s = d.session({ may: (row) => row.stage === 'todo' }), owner = d.session({ may: () => true });
+    const box = element<HTMLInputElement>('<input type="checkbox">');
+    const done = cell(s, 'r_a', 'done');
+    done.bind(box);
+    await settle();
+    expect([done.status, box.disabled]).toEqual(['synced', false]);
+    expect(await cell(owner, 'r_a', 'stage').set('done')).toBe(true);
+    await settle();
+    expect([done.status, box.disabled]).toEqual(['readonly', true]);
+    expect(await cell(owner, 'r_a', 'stage').set('todo')).toBe(true);
+    await settle();
+    expect([done.status, box.disabled]).toEqual(['synced', false]);
+  });
+
   it('concurrent writes from two sessions end with one value everywhere', async () => {
     const d = door(ROWS);
     const ada = d.session({ may: () => true }), bo = d.session({ may: () => true });

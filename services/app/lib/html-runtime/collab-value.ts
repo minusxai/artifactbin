@@ -15,8 +15,8 @@
  *    waits and replaces an older waiting one). It is stored only when the door answers `affected: 1`; anything else
  *    (`affected: 0`, a refusal, no answer) reverts the cell to what is stored and emits `error` with `unsaved`.
  *  - WHO: the door decides every write. To show a control locked first, each table and column asks the door's edit
- *    hints (`sql.writeAccess`, one request per 100 rows), again on every `authority` invalidation (sign-in, sharing,
- *    rules). A page that cannot write at all (outside the app frame, an offline copy) says why in `reason`.
+ *    hints (`sql.writeAccess`, one request per 100 rows), again with every read (a row's data can move it into or out
+ *    of the update rule's filter) and on every `authority` invalidation (sign-in, sharing, rules). A page that cannot write at all (outside the app frame, an offline copy) says why in `reason`.
  *  - `status`: `offline` (not read yet, or the page cannot reach its data), `synced`, `pending` (a write is on its
  *    way), `readonly` (this reader may not change it, or the row is gone: still updated live).
  */
@@ -156,9 +156,11 @@ export function createValueCells(portPromise: Promise<ValuePort>): { cell(datase
     if (!port || unsubscribe || !groups.size) return;
     unsubscribe = port.subscribe((names, reason) => {
       const authority = reason === 'authority' || names.some((name) => name.toLowerCase() === 'viewer');
+      // A row's data can move it into or out of the update rule's filter, so hints are asked again with each read.
       for (const group of groups.values()) {
-        if (authority) void ask(group);
-        if (authority || !names.length || names.some((name) => name.toLowerCase() === group.link.toLowerCase())) schedule(group);
+        if (!authority && names.length && !names.some((name) => name.toLowerCase() === group.link.toLowerCase())) continue;
+        schedule(group);
+        void ask(group);
       }
     });
   };
