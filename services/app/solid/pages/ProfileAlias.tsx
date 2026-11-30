@@ -2,7 +2,7 @@
 import { createEffect, createMemo, lazy, Show, type JSX } from 'solid-js';
 import { useLocation, useParams } from '@solidjs/router';
 import { artifactViewPath, parsePrettyPath, titleSlug } from '@/lib/http/urls';
-import { servedArtifactId } from '@/solid/pages/bootstrap';
+import { servedArtifactId } from '@/solid/lib/bootstrap';
 import { replaceDocument } from '@/solid/lib/document-navigation';
 import { servedAt, servedDocumentFrame } from '@/solid/lib/served-frame';
 
