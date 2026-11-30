@@ -17,13 +17,14 @@
  */
 import {designSystemChoice} from '@/lib/html-systems';
 import { LIVE_VERSION_HEADER } from '@/lib/html-runtime';
-import { type ArtifactHeader, type ArtifactRow, refusingUnservable, VERSION_PARAM } from '@/lib/artifacts';
+import { type ArtifactHeader, type ArtifactRow, readableArtifact, refusingUnservable, VERSION_PARAM } from '@/lib/artifacts';
 import { recordView } from '@/lib/analytics';
 import {storedCspExtensions} from '@/lib/document';
 import {cspExtensionsFor} from '@/lib/trust';
 import { requestOrSessionActor } from '@/lib/authentication';
 import { baseUrl, pagesRequestOf, etagOf, matchingTag, notModified } from '@/lib/http';
-import { ID_RE } from '@/lib/platform';
+import { ID_RE, getDb } from '@/lib/platform';
+import { htmlLiveLinks, htmlSharedRevisions } from '@/lib/html-publication';
 import { LIVE_DATASET_REFUSAL, serveInlinePdf, serveStoredFile } from '@/lib/datasets';
 import { ObjectUnavailable, loadImage, pdfFilename, pdfMetaOf } from '@/lib/object-store';
 import { NO_STORE, REVALIDATE, storedBytesCacheControl } from './cache-control';
@@ -184,8 +185,17 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
       if (request.method === 'HEAD') return new Response(null, { headers: responseHeaders(etag) });
       // Retained only when the row rendered is the one the key was read from (it, or its live text, may have moved since).
       const retained = cacheable && !at && sameHead && page?.live === live ? await frameKey(header) : null;
+      /*
+       * A publishing host's page follows its own guest event stream, which opens with every live link's revision
+       * (lib/publish/realtime/dataset-follower `pushShared`). Taken here, for the same reader and before the page is sent,
+       * so before any of its reads: the stream's opening frame re-reads only a link written since (html-runtime
+       * domain-reads). A render kept for later holds an older stamp, which can only differ, so it only reads again.
+       */
+      const dataRevisions = domain ? Object.fromEntries((await htmlSharedRevisions(await getDb(), htmlLiveLinks(renderRow.meta), {
+        mayReadDataset: async (datasetId) => !!await readableArtifact(actor, datasetId, { admission: 'account', formats: ['dataset'] }),
+      })).map((mark) => [mark.name, mark.revision])) : undefined;
       // The owner's design-system choice is page metadata, current for every version shown (not part of the source).
-      const rendered = await nativeHtmlDocument({ row: renderRow, current: !at, presentation: canonicalFor(renderRow).then(canonical => nativeHtmlPresentation(renderRow, domain, canonical)), designSystem: designSystemChoice(artifact.meta), ...(page ? { live: page.live, unsavedIds: page.unsavedIds } : {}), ...(pages ? { appOrigin: pages.site.app } : {}), ...(directReads ? { domainReads: true } : {}), ...(capture && key ? { captureKey: key } : {}), ...(retained ? { platformScriptNonce: NONCE_PLACEHOLDER } : {}) });
+      const rendered = await nativeHtmlDocument({ row: renderRow, current: !at, presentation: canonicalFor(renderRow).then(canonical => nativeHtmlPresentation(renderRow, domain, canonical)), designSystem: designSystemChoice(artifact.meta), ...(page ? { live: page.live, unsavedIds: page.unsavedIds } : {}), ...(pages ? { appOrigin: pages.site.app } : {}), ...(directReads ? { domainReads: true, dataRevisions } : {}), ...(capture && key ? { captureKey: key } : {}), ...(retained ? { platformScriptNonce: NONCE_PLACEHOLDER } : {}) });
       counted();
       const { html } = rendered;
       if (!retained) return new Response(html, { headers: responseHeaders(etag) });

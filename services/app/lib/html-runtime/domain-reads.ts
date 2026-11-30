@@ -17,15 +17,17 @@ export function createDomainSql(page:{pageId:string;revision:string},location:Pi
  * Live reads on a publishing host: the page has no app frame to relay dataset changes, so it follows its own guest
  * event stream (`/a/<id>/events`, already in the page's connect-src; the host answers it as a guest). Each `data`
  * frame names the links whose shared revision moved; a name is passed on once per revision, so a reconnect's
- * opening frame re-reads only what changed while it was away. A stream the host refused (503 at capacity) is closed
+ * opening frame re-reads only what changed while it was away. `served` (config `dataRevisions`) is each link's revision
+ * when the page was served, before any read: the first opening frame, which names every link, re-reads only a link
+ * written since, so each watch reads once at load and a write that landed before the stream listened still arrives. A stream the host refused (503 at capacity) is closed
  * for good by the browser, so it is opened again after the host's `Retry-After` (30 s). An export capture (`key`)
  * opens nothing.
  */
 const REOPEN_MS=30_000;
-export function followDomainEvents(pageId:string,location:Pick<Location,'href'>,Source:typeof EventSource,changed:(names:readonly string[])=>void):()=>void{
+export function followDomainEvents(pageId:string,location:Pick<Location,'href'>,Source:typeof EventSource,changed:(names:readonly string[])=>void,served:Readonly<Record<string,string>>={}):()=>void{
  if(new URL(location.href).searchParams.has('key'))return()=>{};
  const url=new URL(`/a/${encodeURIComponent(pageId)}/events`,location.href);
- const seen=new Map<string,string>();
+ const seen=new Map<string,string>(Object.entries(served));
  let source:EventSource|null=null,timer:ReturnType<typeof setTimeout>|undefined,stopped=false;
  const open=()=>{
   const current=source=new Source(url);

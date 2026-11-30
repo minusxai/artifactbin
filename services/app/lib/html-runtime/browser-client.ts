@@ -48,7 +48,7 @@ export function onResolverChange(listener:ChangeListener):{unsubscribe():void}{
   const frame=onFrameChange(listener);
   if(!config.domainReads||window.parent!==window||typeof EventSource!=='function')return frame;
   hostListeners.add(listener);
-  stopHost??=followDomainEvents(config.pageId,location,EventSource,(names)=>{for(const each of [...hostListeners])try{each(names,'data');}catch{/* Independent subscriptions. */}});
+  stopHost??=followDomainEvents(config.pageId,location,EventSource,(names)=>{for(const each of [...hostListeners])try{each(names,'data');}catch{/* Independent subscriptions. */}},config.dataRevisions);
   return {unsubscribe(){frame.unsubscribe();if(hostListeners.delete(listener)&&!hostListeners.size){stopHost?.();stopHost=undefined;}}};
 }
 export const sql=Object.assign(createSql({

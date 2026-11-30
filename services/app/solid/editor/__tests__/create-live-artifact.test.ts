@@ -301,3 +301,22 @@ it('forwards a native data name only when its revision moved, across reconnects'
  dataFrame({datasets:['_members'],version:1});dataFrame({datasets:['_members'],version:1});
  expect(invalidate.mock.calls.map(([event])=>event.datasets)).toEqual([['queries','orders'],['orders'],['_members'],['_members']]);
 });
+
+it('the opening data frame forwards only names whose revision moved since the page was served, so its first reads are not repeated', () => {
+ const served={queries:'missing',orders:'dataset:d1:3:e3:true'};
+ const opened=(revisions:Record<string,string>)=>{
+  const {backend,dataFrame}=liveBackend(vi.fn(async()=>frame(1)));
+  const invalidate=vi.fn();
+  renderHook(()=>createLiveArtifact({backend,id:'html1',initialEditId:'initial',initialVersion:1,onPublication:vi.fn(),onData:invalidate,servedRevisions:served}));
+  dataFrame({datasets:Object.keys(revisions),version:1,revisions});
+  return {invalidate,dataFrame};
+ };
+ // Nothing written between the serve and the stream's open: nothing to read again; a later write still arrives.
+ const quiet=opened(served);
+ expect(quiet.invalidate).not.toHaveBeenCalled();
+ quiet.dataFrame({datasets:['queries','orders'],version:1,revisions:{queries:'missing',orders:'dataset:d1:4:e4:true'}});
+ expect(quiet.invalidate.mock.calls.map(([event])=>event.datasets)).toEqual([['orders']]);
+ // A write that landed before the stream listened: the opening frame's moved revision is forwarded.
+ const raced=opened({queries:'missing',orders:'dataset:d1:4:e4:true'});
+ expect(raced.invalidate.mock.calls.map(([event])=>event.datasets)).toEqual([['orders']]);
+});

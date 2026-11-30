@@ -63,6 +63,13 @@ interface LiveArtifactOptions {
   onConnectionChange?: () => void;
   /** Where the stream picks up (ServedResults.since), read when the stream opens. */
   since?: string;
+  /**
+   * Each native shared name's revision when the page was served, before its frame read anything (the page answer's
+   * `surface.dataRevisions`, lib/document-serving/artifact-page). The stream's opening `data` frame names every name;
+   * only one whose revision differs from this is forwarded, so each query reads once at load, and a write that landed
+   * before the stream listened is still forwarded.
+   */
+  servedRevisions?: Readonly<Record<string, string>>;
 }
 
 export function createLiveArtifact(options: LiveArtifactOptions): Accessor<ArtifactLiveEvent | null> {
@@ -73,11 +80,12 @@ export function createLiveArtifact(options: LiveArtifactOptions): Accessor<Artif
    * The last revision forwarded for each native shared name, kept across reconnects for this artifact. Every
    * (re)connection of the stream opens with a `data` frame naming every name (app/a/[id]/events), so without this
    * each reconnect re-ran every query of the page although nothing changed. A name is forwarded only when its
-   * revision moved; a frame without revisions (a dataset document, `_members`) is forwarded as it is.
+   * revision moved; a frame without revisions (a dataset document, `_members`) is forwarded as it is. It starts from
+   * the revisions the page was served with (`servedRevisions`).
    */
-  const forwarded = { id: '', revisions: new Map<string, string>() };
+  const forwarded: { id: string; revisions: Map<string, string> } = { id: '', revisions: new Map() };
   const changedData = (id: string, frame: ArtifactDataEvent): string[] => {
-    if (forwarded.id !== id) { forwarded.id = id; forwarded.revisions.clear(); }
+    if (forwarded.id !== id) { forwarded.id = id; forwarded.revisions = new Map(Object.entries(options.servedRevisions ?? {})); }
     const revisions = frame.revisions ?? {};
     return frame.datasets.filter((name) => {
       if (!Object.hasOwn(revisions, name)) return true;

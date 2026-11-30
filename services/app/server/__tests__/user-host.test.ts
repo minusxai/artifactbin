@@ -206,6 +206,37 @@ it('owner-host SQL is the canonical anonymous read, always read-only and credent
  await setArtifact(db, f.staff, { visibility: 'unlisted', dataset_policy: JSON.stringify({version:3,tables:[]}), policy_revision: { sql: 'policy_revision+1' } });expect((await read()).status).toBeGreaterThanOrEqual(400);
 });
 
+async function hostStamp(server:ReturnType<typeof app>,id:string){
+ const served=async()=>{
+  const html=await (await server.request(`${base}/${id}`)).text();
+  return (JSON.parse(/<script[^>]*data-af="runtime"[^>]*>([\s\S]*?)<\/script>/.exec(html)![1]!) as {dataRevisions?:Record<string,string>}).dataRevisions;
+ };
+ const opening=async()=>{
+  const stream=await server.request(`${base}/a/${id}/events`);const reader=stream.body!.getReader();let text='';
+  while(!/event: data\ndata: .*\n/.test(text)){const next=await reader.read();if(next.done)break;text+=new TextDecoder().decode(next.value);}
+  await reader.cancel();
+  return (JSON.parse(/event: data\ndata: (.*)\n/.exec(text)![1]!) as {revisions:Record<string,string>}).revisions;
+ };
+ return {served,opening};
+}
+it('a publishing-host page carries the revisions its guest event stream opens with, so its first reads are not repeated',async()=>{
+ const f=await fixture();await setUsername(f.owner.userId!,'alice');const {served,opening}=await hostStamp(app(),f.page);
+ await setArtifact((await getDb()),f.page,{visibility:'unlisted'});
+ const first=await served();
+ expect(first&&Object.keys(first).sort()).toEqual(['notes','staff']);
+ expect(first).toEqual(await opening());
+ // A render kept from before holds the older stamp: it differs from what the stream opens with, so the page reads again.
+ await setVisibility(f.staff,'private');
+ expect(await served()).toEqual(first);
+ expect((await opening()).staff).toBe('unavailable');
+});
+it('a publishing-host page stamps a dataset its guest may not read as the stream names it, never with a real revision',async()=>{
+ const f=await fixture();await setUsername(f.owner.userId!,'alice');const {served,opening}=await hostStamp(app(),f.page);
+ await setArtifact((await getDb()),f.page,{visibility:'unlisted'});await setVisibility(f.staff,'private');
+ const hidden=await served();
+ expect(hidden?.staff).toBe('unavailable');
+ expect(hidden).toEqual(await opening());
+});
 it('owner-host SQL ignores valid capture authority, while canonical opaque capture reads keep working',async()=>{
  const f=await fixture();await setUsername(f.owner.userId!,'alice');const server=app();
  await setVisibility(f.page, 'private');

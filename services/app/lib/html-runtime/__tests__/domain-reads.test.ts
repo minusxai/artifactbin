@@ -76,3 +76,40 @@ it('a stream the host refused (a 503 at capacity closes an EventSource for good)
   expect(sources).toHaveLength(2);
  }finally{vi.useRealTimers();}
 });
+
+it('a publishing-host page reads each watch once at load; a link whose revision moved after the page was served reads again',async()=>{
+ const {followDomainEvents}=await import('../domain-reads');
+ const {createSql}=await import('../apollo/sql');
+ const sources:Array<{listeners:Record<string,(event:{data:string})=>void>}>=[];
+ class FakeSource{listeners:Record<string,(event:{data:string})=>void>={};constructor(){sources.push(this);}
+  addEventListener(name:string,listener:(event:{data:string})=>void){this.listeners[name]=listener;}close(){}}
+ const flush=()=>new Promise(resolve=>setTimeout(resolve,0));
+ // As browser-client composes them: the first watch opens the stream, every watch hears its names.
+ const page=(served?:Record<string,string>)=>{
+  const ran:string[]=[],listeners=new Set<(names?:readonly string[])=>void>();let stream:(()=>void)|undefined;
+  const sql=createSql({
+   run:async(request)=>{ran.push(String(request.sql));return {columns:[{name:'n',type:'integer'}],rows:[{n:ran.length}]};},
+   subscribe:(listener)=>{listeners.add(listener);stream??=followDomainEvents('abc123',location,FakeSource as never,names=>{for(const each of [...listeners])each(names);},served);return()=>{listeners.delete(listener);};},
+  });
+  const source=sources.length;
+  sql.watch(sql`select n from tasks`,()=>{});sql.watch(sql`select n from notes`,()=>{});
+  const open=(revisions:Record<string,string>)=>sources[source]!.listeners.data!({data:JSON.stringify({datasets:Object.keys(revisions),version:1,revisions})});
+  return {ran,open};
+ };
+ const served={tasks:'dataset:x:1',notes:'dataset:y:1'};
+ // Nothing moved between the serve and the stream's opening frame: each watch has read once.
+ const quiet=page(served);await flush();
+ quiet.open(served);await flush();
+ expect(quiet.ran).toEqual(['select n from tasks','select n from notes']);
+ // A later change still reaches the page.
+ quiet.open({tasks:'dataset:x:2',notes:'dataset:y:1'});await flush();
+ expect(quiet.ran).toEqual(['select n from tasks','select n from notes','select n from tasks']);
+ // A write that landed between the serve and the stream's open: the opening frame names its moved revision.
+ const raced=page(served);await flush();
+ raced.open({tasks:'dataset:x:1',notes:'dataset:y:2'});await flush();
+ expect(raced.ran).toEqual(['select n from tasks','select n from notes','select n from notes']);
+ // A page served without revisions (an older render) reads every link again on the opening frame, as before.
+ const unstamped=page();await flush();
+ unstamped.open(served);await flush();
+ expect(unstamped.ran).toHaveLength(4);
+});
