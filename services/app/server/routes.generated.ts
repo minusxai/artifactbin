@@ -174,11 +174,12 @@ import * as r170 from '@/app/assets/mermaid/[file]/route';
 import * as r171 from '@/app/assets/[hash]/route';
 import * as r172 from '@/app/basemap/[...path]/route';
 import * as r173 from '@/app/health/route';
-import * as r174 from '@/app/llms/[topic]/route';
-import * as r175 from '@/app/llms.txt/route';
-import * as r176 from '@/app/skills/artifactbin/latest.json/route';
-import * as r177 from '@/app/skills/artifactbin.zip/route';
-import * as r178 from '@/app/tiles/[...tile]/route';
+import * as r174 from '@/app/install.sh/route';
+import * as r175 from '@/app/llms/[topic]/route';
+import * as r176 from '@/app/llms.txt/route';
+import * as r177 from '@/app/skills/artifactbin/latest.json/route';
+import * as r178 from '@/app/skills/artifactbin.zip/route';
+import * as r179 from '@/app/tiles/[...tile]/route';
 
 export interface RouteEntry { path: string; dir: string; methods: string[]; module: Record<string, unknown> }
 export const ROUTES: RouteEntry[] = [
@@ -356,9 +357,10 @@ export const ROUTES: RouteEntry[] = [
   { path: "/assets/:hash", dir: "/assets/[hash]", methods: ["GET"], module: r171 },
   { path: "/basemap/:path{.+}", dir: "/basemap/[...path]", methods: ["GET"], module: r172 },
   { path: "/health", dir: "/health", methods: ["GET"], module: r173 },
-  { path: "/llms/:topic", dir: "/llms/[topic]", methods: ["GET"], module: r174 },
-  { path: "/llms.txt", dir: "/llms.txt", methods: ["GET"], module: r175 },
-  { path: "/skills/artifactbin/latest.json", dir: "/skills/artifactbin/latest.json", methods: ["GET"], module: r176 },
-  { path: "/skills/artifactbin.zip", dir: "/skills/artifactbin.zip", methods: ["GET"], module: r177 },
-  { path: "/tiles/:tile{.+}", dir: "/tiles/[...tile]", methods: ["GET"], module: r178 },
+  { path: "/install.sh", dir: "/install.sh", methods: ["GET"], module: r174 },
+  { path: "/llms/:topic", dir: "/llms/[topic]", methods: ["GET"], module: r175 },
+  { path: "/llms.txt", dir: "/llms.txt", methods: ["GET"], module: r176 },
+  { path: "/skills/artifactbin/latest.json", dir: "/skills/artifactbin/latest.json", methods: ["GET"], module: r177 },
+  { path: "/skills/artifactbin.zip", dir: "/skills/artifactbin.zip", methods: ["GET"], module: r178 },
+  { path: "/tiles/:tile{.+}", dir: "/tiles/[...tile]", methods: ["GET"], module: r179 },
 ];
