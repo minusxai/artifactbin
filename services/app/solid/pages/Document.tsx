@@ -11,7 +11,7 @@ import type { DocumentRuntimeRef } from '@/lib/html-reader/document-endpoint';
 import type { FramedRuntime } from '@/lib/document-serving';
 import {createReaderHttpBackend} from '@/lib/artifact-backend/reader-http';
 import { loginHref } from '@/lib/http/login-href';
-import { takeBootstrap } from '@/solid/pages/bootstrap';
+import { takeBootstrap } from '@/solid/lib/bootstrap';
 import { isEmbeddedView } from '@/solid/lib/embedded';
 import { reportArtifactView } from '@/solid/pages/artifact-view-report';
 import { useSession } from '../lib/session';

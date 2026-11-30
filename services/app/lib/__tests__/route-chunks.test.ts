@@ -28,7 +28,9 @@ function staticGraph(entry: string) {
 }
 
 it('keeps app pages and the document runtime outside the initial static graph', () => {
-  const graph = staticGraph('solid/App.tsx');
+  // From the real entry: main.tsx imports App.tsx and the shell modules it runs before it (heal-address, served-frame).
+  const graph = staticGraph('solid/main.tsx');
+  expect(graph).toContain('solid/App.tsx');
   expect(graph).toContain('solid/components/PageChrome.tsx');
   expect(graph.filter(file => file.startsWith('solid/pages/'))).toEqual([]);
   expect(graph).not.toContain('solid/pages/Document.tsx');

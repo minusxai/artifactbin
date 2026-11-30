@@ -22,7 +22,7 @@ import { createEffect, createMemo, lazy, Match, Show, Switch, untrack, type JSX 
 import { useLocation, useParams } from '@solidjs/router';
 import type { FolderPage as FolderData, AccountWorkspace } from '@/lib/workspace';
 import type { ArtifactRole } from '@artifactbin/contracts/sharing';
-import { takeBootstrap } from '@/solid/pages/bootstrap';
+import { takeBootstrap } from '@/solid/lib/bootstrap';
 import { claimServedPath } from '../lib/served-frame';
 import { isDocumentFormat, knownFormat } from '../lib/artifact-link';
 import { replaceDocument } from '../lib/document-navigation';
