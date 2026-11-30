@@ -108,10 +108,10 @@ A URL hash `#af-state=<base64url JSON>` initializes private viewer state and per
 
 ## Portable images
 
-An authorized reader can download `/a/ID/download` as one offline HTML file. For portable raster images, use a published image reference:
+An authorized reader can download `/a/ID/download` as one offline HTML file. Show an uploaded image or file with `<img src="/a/ID/raw">` or `<a href="/a/ID/raw">`. The server adds the version; never write `?v=`.
 
 ```html
-<img src="ref:abc123" alt="Garden beds after the harvest">
+<img src="/a/abc123/raw" alt="Garden beds after the harvest">
 ```
 
 Use a real admitted image ID. Download packs readable PNG, JPEG, GIF, WebP and AVIF references in `img/src`, `source/src` and `video/poster` into data URLs. Both the page version's original admission and the downloading reader's current image access are required. Unavailable images refuse the download; unsupported referenced image types return `unsupported_image` (415), and files over 25 MiB return `too_large` (413).

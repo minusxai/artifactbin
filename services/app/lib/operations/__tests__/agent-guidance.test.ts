@@ -41,7 +41,7 @@ describe('the markup field description', () => {
 
   it('shows the data vocabulary inline', () => {
     expect(text).not.toContain('afbin');
-    expect(text).toContain('<Import name="d" src="ref:<id>" />');
+    expect(text).toContain('<Import name="d" src="/a/<id>" />');
     expect(text).not.toContain('public.rows');
     // That it never sends an agent to a remote /docs/ page is retired-surfaces.test.ts's row
     // for the markup tool-schema guidance.

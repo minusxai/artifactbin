@@ -40,7 +40,7 @@ interface CompiledValue {
   columns?: DatasetColumn[];
   /** `false`: never read from or written to the address. */
   url?: false;
-  /** A user picker's options: the dataset (`source="ref:<id>"`) and user column it draws from, and that column's constraints. */
+  /** A user picker's options: the dataset (`source="/a/<id>"`) and user column it draws from, and that column's constraints. */
   source?: string;
   column?: string;
   constraints?: UserConstraints;

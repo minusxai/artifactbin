@@ -74,19 +74,21 @@ describe('user columns', () => {
   it('accepts known users, and refuses non-ids, unknown users, someone else for a self field, and non-members', async () => {
     const db = await getDb();
     const alice = await person('alice'), bob = await person('bob'), carol = await person('carol');
-    await seedArtifacts(db, { id: 'doc_m', user_id: alice, token_id: 'tok_x' });
-    await seedOwnerJoin(db, 'doc_m', bob);
+    await seedArtifacts(db, { id: 'docm01', user_id: alice, token_id: 'tok_x' });
+    await seedOwnerJoin(db, 'docm01', bob);
     await validateUserWrites(db, [column()], [{ who: alice }, { who: null }, { other: 1 }], null);
     await expect(validateUserWrites(db, [column()], [{ who: 7 }], null)).rejects.toThrow('requires a user ID');
     await expect(validateUserWrites(db, [column()], [{ who: 'usr_missing' }], null)).rejects.toThrow('unknown user');
     await validateUserWrites(db, [column({ self: true })], [{ who: alice }], alice);
     await expect(validateUserWrites(db, [column({ self: true })], [{ who: bob }], alice)).rejects.toMatchObject({ status: 403 });
     await expect(validateUserWrites(db, [column({ self: true })], [{ who: alice }], null)).rejects.toThrow('logged-in user');
-    await validateUserWrites(db, [column({ memberOf: ['ref:doc_m'] })], [{ who: alice }, { who: bob }], null);
-    await expect(validateUserWrites(db, [column({ memberOf: ['ref:doc_m'] })], [{ who: carol }], null)).rejects.toThrow('membership');
+    await validateUserWrites(db, [column({ memberOf: ['ref:docm01'] })], [{ who: alice }, { who: bob }], null);
+    await validateUserWrites(db, [column({ memberOf: ['/a/docm01'] })], [{ who: alice }, { who: bob }], null);
+    await expect(validateUserWrites(db, [column({ memberOf: ['/a/docm01'] })], [{ who: carol }], null)).rejects.toThrow('membership');
+    await expect(validateUserWrites(db, [column({ memberOf: ['ref:docm01'] })], [{ who: carol }], null)).rejects.toThrow('membership');
     await expect(validateUserWrites(db, [column({ memberOf: ['current'] })], [{ who: alice }], null)).rejects.toThrow('remain unset');
-    expect((await userOptions(db, column({ memberOf: ['ref:doc_m'] }), null)).map(o => o.value).sort()).toEqual([alice, bob].sort());
-    expect(await userOptions(db, column({ memberOf: ['ref:doc_m'], self: true }), carol)).toEqual([]);
+    expect((await userOptions(db, column({ memberOf: ['ref:docm01'] }), null)).map(o => o.value).sort()).toEqual([alice, bob].sort());
+    expect(await userOptions(db, column({ memberOf: ['ref:docm01'], self: true }), carol)).toEqual([]);
     expect((await userOptions(db, column({ self: true }), carol)).map(o => o.value)).toEqual([carol]);
     expect(await userOptions(db, column(), alice)).toEqual([]);
     const stored = await storeDatasetRows([{ who: 'usr_missing' }]);
@@ -95,13 +97,13 @@ describe('user columns', () => {
   });
 
   it('resolves the current document scope, and keeps a previous scope across a replacement', () => {
-    const columns = [column({ memberOf: ['current', 'ref:x'] }), { name: 'n', type: 'number' } as DatasetColumn];
-    expect(resolveUserColumnScope(columns, 'doc_1')[0]!.constraints!.memberOf).toEqual(['ref:doc_1', 'ref:x']);
-    expect(resolveUserColumnScope(columns, 'doc_1')[1]).toBe(columns[1]);
+    const columns = [column({ memberOf: ['current', 'ref:xdoc01'] }), { name: 'n', type: 'number' } as DatasetColumn];
+    expect(resolveUserColumnScope(columns, 'doc001')[0]!.constraints!.memberOf).toEqual(['/a/doc001', 'ref:xdoc01']);
+    expect(resolveUserColumnScope(columns, 'doc001')[1]).toBe(columns[1]);
     const input = { meta: { columns } };
     expect(retainUserScope(input, { meta: {} })).toBe(input);
-    const kept = retainUserScope(input, { meta: { userScopeDocument: 'doc_2' } });
-    expect(kept.meta).toMatchObject({ userScopeDocument: 'doc_2', columns: [{ constraints: { memberOf: ['ref:doc_2', 'ref:x'] } }, { name: 'n' }] });
+    const kept = retainUserScope(input, { meta: { userScopeDocument: 'doc002' } });
+    expect(kept.meta).toMatchObject({ userScopeDocument: 'doc002', columns: [{ constraints: { memberOf: ['/a/doc002', 'ref:xdoc01'] } }, { name: 'n' }] });
   });
 });
 

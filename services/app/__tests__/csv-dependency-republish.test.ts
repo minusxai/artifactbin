@@ -51,7 +51,7 @@ it('republishing the page with its CSV unchanged keeps the dataset as it is, new
  // Nothing was re-imported: the dataset's head is the one the write made.
  expect((await getArtifactById(w.dataset))!.version).toBe(datasetVersion);
  expect((await getArtifactById(w.page))!.source).toContain('v2: the page text changed');
- expect(body).toContain(`ref:${w.dataset}`);
+ expect(body).toContain(`/a/${w.dataset}`);
  // And again: the recorded mapping still reuses it.
  expect((await republish(w,CSV,'<p>v3</p>')).status).toBe(200);
  expect(await rows(w.dataset)).toEqual(before);

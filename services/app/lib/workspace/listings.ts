@@ -46,7 +46,7 @@ type OwnedArtifactSummary = ArtifactSummary & { views: number };
  * folder's page; they never also appear at the profile root.
  *
  * Documents and folders only: datasets, images and viz recipes are the material
- * documents are built from (bound as ref:<id>), so 'public' keeps them
+ * documents are built from (bound as /a/<id>), so 'public' keeps them
  * link-reachable for the documents that embed them — but a profile that lists
  * them reads as a junk drawer, one row of supporting files per real page.
  */

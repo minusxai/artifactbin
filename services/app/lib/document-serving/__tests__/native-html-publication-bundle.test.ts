@@ -40,7 +40,7 @@ it('publishes dependencies first, replays without duplicates, and returns the du
  const response=await send();const saved=await response.json();expect(response.status,JSON.stringify(saved)).toBe(201);expect(saved.dependencyReceipts).toHaveLength(2);
  const replay=await (await send()).json();expect(replay.id).toBe(saved.id);
  const db=await harness.db();expect((await db.query<{n:number}>('SELECT count(*)::int n FROM artifacts')).rows[0]?.n).toBe(3);
- const row=(await db.query<{source:string}>('SELECT source FROM artifacts WHERE id=$1',[saved.id])).rows[0];expect(row?.source).toContain('href="ref:');expect(row?.source).toContain('/assets?dependency=');expect(row?.source).not.toContain('./assets');
+ const row=(await db.query<{source:string}>('SELECT source FROM artifacts WHERE id=$1',[saved.id])).rows[0];expect(row?.source).toContain('href="/a/');expect(row?.source).toContain('/assets?dependency=');expect(row?.source).not.toContain('./assets');
 });
 
 it('conditionally updates changed CSS and dataset dependencies in place and exposes stale revisions',async()=>{

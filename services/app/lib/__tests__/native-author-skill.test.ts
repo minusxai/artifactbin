@@ -26,7 +26,7 @@ describe('one installable native HTML author skill',()=>{
   for(const name of ['artifactbin:pwa-enabled','-name','-short-name','-theme-color','-background-color','-icon'])expect(skill).toContain(name);
   const head='<meta name="artifactbin:pwa-enabled" content="true"><meta name="artifactbin:pwa-name" content="Garden tasks"><meta name="artifactbin:pwa-short-name" content="Garden"><meta name="artifactbin:pwa-theme-color" content="#234b35"><meta name="artifactbin:pwa-background-color" content="#ffffff"><meta name="artifactbin:pwa-icon" content="ref:Ab1234">';
   expect(htmlPwaSettings('<html><head>'+head+'</head><body></body></html>')).toEqual({enabled:true,name:'Garden tasks',shortName:'Garden',themeColor:'#234b35',backgroundColor:'#ffffff',icon:'Ab1234'});
-  const image=snippets('runtime').find(html=>html.includes('ref:abc123'))!;
+  const image=snippets('runtime').find(html=>html.includes('/a/abc123/raw'))!;
   expect(image).toBeTruthy();
   const html='<html><head></head><body>'+image+'</body></html>';
   const packed=await packOfflineHtmlImages({html,admittedIds:['abc123'],loadImage:async()=>({bytes:new Uint8Array([1,2,3]),mime:'image/png'}),maxBytes:10000});
@@ -126,7 +126,7 @@ describe('one installable native HTML author skill',()=>{
    expect(deliveries.status).toBe(0);writeFileSync(path.join(installed,'examples/deliveries.csv'),deliveries.stdout);
    for(const sample of ['report','csv-dashboard','tracker']){
     const source=readFileSync(path.join(installed,'examples',sample+'.html'),'utf8');
-    const saved=await prepareBundle({root:installed,entry:`examples/${sample}.html`,server:BASE,entryHtml:source.replaceAll('ref:DATASET_ID','ref:REALDATA123').replaceAll('ref:TARGETS_ID','ref:REALDATA123')});
+    const saved=await prepareBundle({root:installed,entry:`examples/${sample}.html`,server:BASE,entryHtml:source.replaceAll('/a/DATASET_ID','/a/REALDATA123').replaceAll('ref:TARGETS_ID','ref:REALDATA123')});
     expect(saved).not.toHaveProperty('token');expect(saved.body.publicationBundle).toBeDefined();
     const plan=planPublicationBundle(saved.body.html,saved.body.publicationBundle);
     // Systems are named by a head meta and served by the platform with its fonts: nothing local is bundled for them.
@@ -135,7 +135,7 @@ describe('one installable native HTML author skill',()=>{
     expect(plan.dependencies.length,sample).toBeLessThan(99);
     expect(readFileSync(path.join(installed,'examples',sample+'.html'),'utf8')).toBe(source);
     if(sample==='csv-dashboard'){expect(plan.dependencies.find(dep=>dep.path==='examples/deliveries.csv')).toMatchObject({kind:'dataset'});expect(saved.body.html).not.toContain('DATASET_ID');}
-    if(sample==='tracker'){expect(saved.body.html).not.toContain('af-resolver');expect(Object.keys(plan)).not.toContain('resolverSources');expect(saved.body.html).toContain('ref:REALDATA123');}
+    if(sample==='tracker'){expect(saved.body.html).not.toContain('af-resolver');expect(Object.keys(plan)).not.toContain('resolverSources');expect(saved.body.html).toContain('/a/REALDATA123');}
    }
  });
 });

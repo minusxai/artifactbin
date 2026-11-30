@@ -274,7 +274,7 @@ async function choose(page: Page, key: string, value: string) {
 }
 
 it('fills the csv dashboard from its DATA queries, each one sql statement read once, every chart an aggregate', async () => {
-  const page = await load(read('csv-dashboard.html').replace('ref:DATASET_ID', 'ref:Ab12Cd34'), sqlAnswer());
+  const page = await load(read('csv-dashboard.html').replace('/a/DATASET_ID', '/a/Ab12Cd34'), sqlAnswer());
   expect(page.error).toBeUndefined();
   const doc = page.dom.window.document, data = dataOf(page);
   // One statement per DATA query (a chart's run by its <af-chart>), its $filters bound values (never text); no

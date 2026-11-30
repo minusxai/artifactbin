@@ -15,7 +15,7 @@ const prepareSample=async(name,datasetId='abc123')=>{
  const root=path.join(installedDir,'artifactbin'),entry=`examples/${name}.html`;
  // The dashboard links its CSV by path; the skill ships the generator, so write the sample beside the page.
  if(name==='csv-dashboard')await writeFile(path.join(root,'examples/deliveries.csv'),execFileSync(process.execPath,[path.join(root,'examples/gen-deliveries.mjs')],{stdio:['ignore','pipe','ignore']}));
- const html=(await readFile(path.join(root,entry),'utf8')).replaceAll('ref:DATASET_ID',`ref:${datasetId}`).replaceAll('ref:TARGETS_ID',`ref:${datasetId}`);
+ const html=(await readFile(path.join(root,entry),'utf8')).replaceAll('/a/DATASET_ID',`/a/${datasetId}`).replaceAll('/a/TARGETS_ID',`/a/${datasetId}`);
  return prepareBundle({root,entry,server:BASE,entryHtml:html});
 };
 beforeAll(async()=>{
@@ -38,7 +38,7 @@ describe('native author resources',()=>{
    expect(script).toContain(name==='report'?"from '@afbin/state'":"from '@afbin/apollo'");
    const document=new JSDOM(saved.body.html).window.document;expect(document.doctype?.name).toBe('html');expect(document.documentElement.lang).toBe('en');
    if(name==='csv-dashboard')expect(saved.body.publicationBundle.files.map(file=>file.path)).toContain('examples/deliveries.csv');
-   if(name==='tracker'){expect(saved.body.publicationBundle.files.map(file=>file.path)).not.toContain('examples/tracker.ts');expect(saved.body.html).toContain('href="ref:abc123"');}
+   if(name==='tracker'){expect(saved.body.publicationBundle.files.map(file=>file.path)).not.toContain('examples/tracker.ts');expect(saved.body.html).toContain('href="/a/abc123"');}
   }
  });
 });

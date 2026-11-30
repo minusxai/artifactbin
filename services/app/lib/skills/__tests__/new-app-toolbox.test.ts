@@ -3,7 +3,7 @@
  * the chosen features (a preset minus --without), publishes the empty entries dataset with the template its features
  * start from, applies the rules they add and fills the page; unknown features and missing requirements are refused
  * before anything is written; a rerun
- * reuses the dataset the kept index.html links (its ref:) and changes nothing; no file is written beside another.
+ * reuses the dataset the kept index.html links (its /a/ID link) and changes nothing; no file is written beside another.
  */
 import {it,expect,onTestFinished} from 'vitest';
 import {mkdir,readFile,writeFile,rm,readdir} from 'node:fs/promises';
@@ -75,10 +75,10 @@ it('sets up the team task tracker in one call: every feature, its dataset, rules
   expect(table.delete_permissions.map((e:any)=>[e.role,e.permission.filter])).toEqual([['viewer',{}],['signed_in',{created_by:{_eq:USER}}]]);
   expect(p.calls[4]!.body.expectedPolicyRevision).toBe(2);
   const html=await readFile(path.join(p.dir,'index.html'),'utf8');
-  expect(html).toContain('href="ref:DATA0001"');expect(html).toContain('<title>Launch tasks</title>');
+  expect(html).toContain('href="/a/DATA0001"');expect(html).toContain('<title>Launch tasks</title>');
   // The name is the page's heading too, painted before any script runs.
   expect(html).toContain('<h1 class="t-display-l">Launch tasks</h1>');
-  expect(html).not.toMatch(/ref:DATASET_ID|\[Tracker name\]|@(?:feature|only|end) !/);
+  expect(html).not.toMatch(/\/a\/DATASET_ID|\[Tracker name\]|@(?:feature|only|end) !/);
   expect(html).not.toMatch(/af-resolver|\/fn\/|tracker\.ts/);
   expect(result.rules).toBe('entries: everyone reads; signed-in people add entries and change or remove only their own; a group the page is shared with by groups.mjs share --datasets changes and removes every entry; descriptions are typed in together, live');
   expect(result.next).toBe(`Next: in index.html write its [bracketed] words, in the HTML, and the groups (the stages entries move through: the <option>s); then ${CHECK}; for a team to edit every entry: node scripts/groups.mjs share PAGE --group GROUP --datasets`);
@@ -95,7 +95,7 @@ it('sets up the list preset (--kind list): own-rows only, no rule beyond the tem
   expect(p.calls[0]!.body).toMatchObject({title:'Riverside cleanup entries',dataset:'name,grp,note,created_by\n',columns:[{name:'name'},{name:'grp'},{name:'note'},{name:'created_by'}]});
   expect(p.calls[0]!.body).not.toHaveProperty('name');
   const html=await readFile(path.join(p.dir,'index.html'),'utf8');
-  expect(html).toContain('data-af-name="entries"');expect(html).toContain('href="ref:DATA0001"');
+  expect(html).toContain('data-af-name="entries"');expect(html).toContain('href="/a/DATA0001"');
   expect(html).toContain('<p class="t-label muted">[Event · dates]</p>');
   expect(html).toContain('<option>[First choice]</option><option>[Second choice]</option><option>[Third choice]</option>');
   expect(html).not.toMatch(/af-resolver|@afbin\/collab|@afbin\/data-table|@(?:feature|only) (?:team|collab|table)\b/);

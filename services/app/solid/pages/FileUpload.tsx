@@ -103,8 +103,8 @@ export function FileUploadPage(): JSX.Element {
               {(uploaded) => <Panel label="Uploaded file" padding="sm" class="mt-5">
                 <div class="flex flex-wrap items-center gap-3">
                   <p class="flex min-w-0 flex-1 items-center gap-2 text-sm text-fg"><Check aria-hidden="true" size={15} class="shrink-0 text-accent" /><span class="shrink-0">Uploaded as</span><span class="truncate font-medium">{title().trim() || selected().file.name}</span></p>
-                  <Button variant="secondary" size="sm" type="button" aria-label="Copy file reference" onClick={() => { void copyText(`ref:${uploaded().id}`); setCopied(true); }}>
-                    ref:{uploaded().id}{copied() ? <Check aria-hidden="true" size={12} /> : <Copy aria-hidden="true" size={12} />}
+                  <Button variant="secondary" size="sm" type="button" aria-label="Copy file reference" onClick={() => { void copyText(`/a/${uploaded().id}/raw`); setCopied(true); }}>
+                    /a/{uploaded().id}/raw{copied() ? <Check aria-hidden="true" size={12} /> : <Copy aria-hidden="true" size={12} />}
                   </Button>
                 </div>
                 <div class="mt-4 grid gap-2 sm:grid-cols-2">

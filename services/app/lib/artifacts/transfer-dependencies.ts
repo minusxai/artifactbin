@@ -8,7 +8,8 @@
  * actor may read; the rest is only counted.
  */
 import type { Queryable } from '../platform';
-import {DatasetError} from '../datasets';
+import {DatasetError,catalogOf,memberOfDocumentIds} from '../datasets';
+import {legacyRefScan} from '@artifactbin/contracts/legacy-ref-alias';
 import { ownerPredicate, reactionScope, type ArtifactRow } from '@/lib/artifact-access';
 import type { AccessActor } from '@/lib/accounts';
 
@@ -16,7 +17,10 @@ const dependencies=(row:ArtifactRow):string[]=>[
  ...((row.meta.refs as Array<{id:string}>|undefined)??[]).map(ref=>ref.id),
  ...((Array.isArray(row.meta.htmlLinks)?row.meta.htmlLinks:[]) as Array<{kind?:string;datasetId?:string}>).flatMap(link=>(link.kind==='dataset'||link.kind==='live-dataset')&&typeof link.datasetId==='string'?[link.datasetId]:[]),
  ...(typeof row.meta.userScopeDocument==='string'?[row.meta.userScopeDocument]:[]),
- ...[...JSON.stringify({source:row.source,document:row.document,meta:row.meta,dataset_policy:row.dataset_policy}).matchAll(/ref:([A-Za-z0-9]{6,12})/g)].map(match=>match[1]!),
+ // The documents a dataset's user columns draw people from (memberOf, `/a/<id>`).
+ ...(row.format==='dataset'?memberOfDocumentIds((catalogOf(row)?.tables??[]).flatMap(table=>table.columns).flatMap(column=>column.constraints?.memberOf??[])):[]),
+ // Anything older content still names in the deprecated form (lib contracts legacy-ref-alias).
+ ...legacyRefScan.idsIn(JSON.stringify({source:row.source,document:row.document,meta:row.meta,dataset_policy:row.dataset_policy})),
 ];
 
 /** A refusal that names what blocks: `details` is the message with every blocker, then one line per blocker. */
@@ -26,11 +30,8 @@ export class TransferConflict extends DatasetError{
 
 export const sameOwner=(row:ArtifactRow,owner:ArtifactRow):boolean=>row.group_id===owner.group_id&&row.user_id===owner.user_id&&(!!owner.group_id||!!owner.user_id||row.token_id===owner.token_id);
 
-/** The old greedy tokenizer captures a twelve-character prefix even if more letters follow. */
-function inboundRefPattern(ids:string[]):string{
- const alternatives=ids.filter(id=>/^[A-Za-z0-9]{6,12}$/.test(id)).map(id=>id.length===12?id:`${id}(?=[^A-Za-z0-9]|$)`);
- return alternatives.length?`ref:(${alternatives.join('|')})`:'$^';
-}
+/** A memberOf entry naming any of `ids` in stored JSON text: the exact string `"/a/<id>"`. */
+const memberOfPattern=(ids:string[]):string=>{const named=ids.filter(id=>/^[A-Za-z0-9]{6,12}$/.test(id));return named.length?`"/a/(${named.join('|')})"`:'$^';};
 
 /**
  * Names the blockers: a title where the actor may read the row or owns it (even trashed). An id the actor's own work
@@ -70,9 +71,9 @@ export async function transferSet(tx:Queryable,actor:AccessActor,target:Artifact
 }
 
 async function assertNoInbound(tx:Queryable,actor:AccessActor,ids:string[]):Promise<void>{
- const pattern=inboundRefPattern(ids),needle=ids.length===1?`ref:${ids[0]}`:'ref:';
+ const pattern=legacyRefScan.sqlPattern(ids),needle=legacyRefScan.sqlNeedle(ids);
  // Keep serialized-key and escaped JSON semantics of the legacy scanner. Only
- // potential ref-bearing fields run the tokenizer regex; no graph crosses the wire.
+ // potential reference-bearing fields run a regex; no graph crosses the wire.
  const inbound=await tx.query<{id:string}>(`SELECT id
   FROM artifacts WHERE NOT (id=ANY($1::text[])) AND format IN ('html','dataset','viz') AND (
    EXISTS (SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(meta->'refs')='array' THEN meta->'refs' ELSE '[]'::jsonb END) ref WHERE ref->>'id'=ANY($1::text[]))
@@ -80,7 +81,8 @@ async function assertNoInbound(tx:Queryable,actor:AccessActor,ids:string[]):Prom
    OR meta->>'userScopeDocument'=ANY($1::text[])
    OR CASE WHEN strpos(source,$3)>0 THEN source ~ $2 ELSE false END
    OR CASE WHEN strpos(meta::text,$3)>0 THEN meta::text ~ $2 ELSE false END
+   OR CASE WHEN format='dataset' AND strpos(meta::text,'"/a/')>0 THEN meta::text ~ $4 ELSE false END
    OR CASE WHEN strpos(dataset_policy::text,$3)>0 THEN dataset_policy::text ~ $2 ELSE false END
-  ) ORDER BY id COLLATE "C" LIMIT 20`,[ids,pattern,needle]);
+  ) ORDER BY id COLLATE "C" LIMIT 20`,[ids,pattern,needle,memberOfPattern(ids)]);
  if(inbound.rows.length)await refuse(tx,actor,inbound.rows.map(row=>row.id),'Transfer includes dependencies outside the selected owner closure: work that stays behind uses moved items. Transfer them together in one folder, or include that work in the transfer.',false);
 }

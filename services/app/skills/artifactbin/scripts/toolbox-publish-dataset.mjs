@@ -25,7 +25,7 @@ export async function publishConnection(client,file,values){
  const made=await client.request('/api/artifacts',{method:'POST',body:{connection,title:values.
   title??file.replace(/^.*\//,'').replace(/\.json$/,''),...destination?{destination}:{}},
   unsafe:true});
- return {id:made.id,url:made.url,ref:`ref:${made.id}`,next:`sql.mjs schema ${made.id}`};
+ return {id:made.id,url:made.url,link:`/a/${made.id}`,next:`sql.mjs schema ${made.id}`};
 }
 export const TEMPLATES=['read-only','own-rows','editors-only'];
 /** --template: the named starting permissions, applied right after the dataset is created. */

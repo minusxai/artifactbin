@@ -7,4 +7,5 @@ export interface CanonicalHtmlOptions { preserveInlineIds?: boolean; previousHtm
 export interface HtmlPageMetadata {title:string|null;description:string|null}
 /** Install presentation is authored in native head meta; app identity and scope remain platform-owned. */
 export interface HtmlPwaSettings {enabled?:boolean;name?:string;shortName?:string;icon?:string;themeColor?:string;backgroundColor?:string}
-export interface HtmlAssetLinks {refs:string[];imageUrls:string[]}
+/** lib/html-page htmlAssetLinks: what a page's byte-bearing attributes name. */
+export interface HtmlAssetLinks {refs:string[];linkRefs:string[];imageUrls:string[];misaddressed:string[]}

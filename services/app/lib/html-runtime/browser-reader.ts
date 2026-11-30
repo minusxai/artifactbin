@@ -12,6 +12,7 @@ import type {PresencePaint} from '../html-presence';
 import {refuseFileNavigation} from './frame-file-drops';
 import {followAppLinks} from '@/lib/html-runtime/frame-links';
 import {runtimeId} from '@artifactbin/utils/runtime-id';
+import {parseArtifactReference} from '@artifactbin/utils/artifact-reference';
 import type {HtmlRuntimeConfig} from './contract';
 import {HTML_VERSION_APPLIED,HTML_VERSION_MESSAGE,HTML_VERSION_REBUILT,HTML_VERSION_RECEIVED,HTML_VERSION_REFUSED} from './live-morph-contract';
 import {captureReadingPlace,takeCarriedThread} from './reading-place';
@@ -37,7 +38,7 @@ function sourceNamespaces(document:Document):{names:string[];bindings:Record<str
  for(const link of document.querySelectorAll('link[data-af-name]')){
   const rel=(link.getAttribute('rel')??'').split(/\s+/),name=link.getAttribute('data-af-name')??'';
   if(!rel.includes('af-dataset')||!/^[_A-Za-z][_0-9A-Za-z]*$/.test(name)||name.startsWith('__')||names.includes(name))continue;
-  names.push(name);const id=/^ref:([A-Za-z0-9_-]+)$/.exec(link.getAttribute('href')??'')?.[1];if(id)bindings[name]=id;
+  names.push(name);const id=parseArtifactReference(link.getAttribute('href')??'','dataset')?.id;if(id)bindings[name]=id;
   // Every dataset link mounts its generated roots flat (apollo `datasets`).
   datasets.push(name);
  }

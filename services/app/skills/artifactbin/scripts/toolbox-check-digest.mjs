@@ -134,6 +134,6 @@ function replyFacts({reply,slideLinks,checks},tested){
   ...(reply.builtWith?['Built with: '+reply.builtWith]:[]),'Tested: '+(tested||loads(checks)),
   'Not tested: '+untried.join('; '),
   ...(reply.permissions.length?['Who can do what:',...reply.permissions.flatMap(({name,id,lines})=>
-   [...(many?[`${name} (ref:${id}):`]:[]),...lines])]:[]),
+   [...(many?[`${name} (/a/${id}):`]:[]),...lines])]:[]),
   ...(slideLinks?.length?['Slide images:',...slideLinks]:[]),'',replyNext(reply.id)];
 }

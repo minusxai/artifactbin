@@ -1,4 +1,5 @@
 import { escapeSourceAttribute } from '@artifactbin/utils/escape';
+import { parseArtifactReference } from '@artifactbin/utils/artifact-reference';
 import {libraryPathForSpecifier} from '../libraries';
 import path from 'node:path';
 import {admitRuntimeModuleImports} from './runtime-module-imports';
@@ -252,7 +253,10 @@ export function authoringHtml(html:string,options:AuthoringHtmlOptions):string{
  const receipts=new Map(options.receipts.map(receipt=>[receipt.id,receipt]));
  const edits=links(html,false).flatMap(link=>{
   let receipt;let suffix='';
-  if(link.value.startsWith('ref:'))receipt=receipts.get(link.value.slice(4));
+  // A published file named by its address (`/a/<id>` for a dataset link, `/a/<id>/raw` for bytes: the one reference
+  // parser) is its project file again.
+  const named=parseArtifactReference(link.value,link.kind==='dataset'?'dataset':'bytes')?.id;
+  if(named)receipt=receipts.get(named);
   else try{
    const url=new URL(link.value,origin);
    if(url.origin!==origin||url.pathname!==`/a/${options.pageId}/assets`)return [];

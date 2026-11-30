@@ -54,7 +54,7 @@ chart that is drawing, so one held back until it scrolls into view would export 
 An image keeps its space and costs only what it shows:
 
 ```html
-<img src="ref:IMAGE_ID" alt="Garden beds after the harvest" width="1200" height="800"
+<img src="/a/IMAGE_ID/raw" alt="Garden beds after the harvest" width="1200" height="800"
   loading="lazy" decoding="async" style="width:100%;height:auto">
 ```
 
@@ -65,7 +65,7 @@ An image keeps its space and costs only what it shows:
   which should arrive first.
 - Upload it at about twice the width it shows at (a 600 px column: 1,200 px wide), as WebP or
   JPEG for photos and PNG or SVG for drawings, never a 4,000 px original.
-- `ref:` images travel into a downloaded copy ([runtime](runtime.md#portable-images)); an inline
+- Uploaded images (`/a/ID/raw`) travel into a downloaded copy ([runtime](runtime.md#portable-images)); an inline
   `<svg viewBox>` with `width:100%;height:auto` keeps its ratio the same way.
 
 ## Check it

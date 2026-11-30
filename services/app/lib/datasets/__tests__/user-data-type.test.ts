@@ -62,15 +62,15 @@ describe('native user fields',()=>{
   const archived=await (await getDb()).query<{meta:{columns:Array<{constraints?:{memberOf:string[]}}>}}> ('SELECT meta FROM artifact_versions WHERE artifact_id=$1 AND version=1',[dataset.id]);
   expect(archived.rows[0].meta.columns[1].constraints?.memberOf).toEqual(['current']);
   const column=(await getArtifactById(dataset.id))!.meta.columns as Array<{name:string;type:'user';constraints?:{memberOf:string[]}}>;
-  expect(column[1].constraints?.memberOf).toEqual([`ref:${report.id}`]);
+  expect(column[1].constraints?.memberOf).toEqual([`/a/${report.id}`]);
   const options=await userOptions(await getDb(),column[1],a.user.id);
   expect(options.map(option=>option.value).sort()).toEqual([a.user.id,b.user.id].sort());
   const replacement=await replaceRoute(await observedRequest(`/api/artifacts/${dataset.id}`,{method:'PUT',token:a.token,json:{dataset:{kind:'stored',tables:[{schema:'public',name:'rows',columns:[{name:'id',type:'number'},{name:'assignee',type:'user',constraints:{memberOf:['current']}}],rows:[{id:1,assignee:null}]}]}}}),params(dataset.id));
   expect(replacement.status,await replacement.clone().text()).toBe(200);
-  expect((await getArtifactById(dataset.id))!.source).toContain(`ref:${report.id}`);
+  expect((await getArtifactById(dataset.id))!.source).toContain(`/a/${report.id}`);
   expect((await getArtifactById(dataset.id))!.source).not.toContain('current');
   await create(a.token,{html});
-  expect(((await getArtifactById(dataset.id))!.meta.columns as typeof column)[1].constraints?.memberOf).toEqual([`ref:${report.id}`]);
+  expect(((await getArtifactById(dataset.id))!.meta.columns as typeof column)[1].constraints?.memberOf).toEqual([`/a/${report.id}`]);
  });
 
  it('refuses foreign-owner current scope binding without archiving or changing the dataset',async()=>{

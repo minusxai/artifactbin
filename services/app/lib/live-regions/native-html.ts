@@ -5,7 +5,7 @@
  * Whitespace-only text between blocks (hand-written HTML's newlines and indentation) is not content: it is dropped
  * at the top level as inside every non-textblock node; any other text outside a block still refuses.
  *
- * Images (`<img src alt [title]>`, src as lib/markdown's imageAllowed: https, relative or an upload `ref:<id>`) are
+ * Images (`<img src alt [title]>`, src as lib/markdown's imageAllowed: https, relative or an upload's `/a/<id>/raw`) are
  * read where the caller asks (`images`): stored content, revisions and saves read them; the legacy migration, which
  * never met one, refuses `node img` as before images existed.
  */

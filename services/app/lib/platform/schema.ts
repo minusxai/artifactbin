@@ -22,7 +22,7 @@ const ARTIFACTS: Table = {
   name: 'artifacts',
   columns: [
     // The one identifier: 6+ chars of [a-zA-Z0-9] (lib/ids.ts generateFileId).
-    // API handle, ref:<id> target, and URL address all at once — an address,
+    // API handle, /a/<id> reference target, and URL address all at once — an address,
     // not a secret. The PK is what makes collisions retryable (23505).
     { name: 'id', type: 'TEXT', notNull: true },
     { name: 'token_id', type: 'TEXT', relaxNotNull: true }, // creating token when present; account-owned imports may have no credential
@@ -487,7 +487,7 @@ const CODES: Table = {
  *
  * `width`/`height`/`placeholder` are what stops URL-keeping from costing the
  * reader a jumping page: they are the box the served `<img>` reserves and the
- * blur it shows while the bytes travel — exactly what an uploaded `ref:` image
+ * blur it shows while the bytes travel — exactly what an uploaded `/a/<id>/raw` image
  * has carried since the store began measuring them. `fetched_by_user_id` rides
  * beside the token because the BYTE quota is account-keyed for a claimed token
  * (all of one person's tokens share one cap) and token-keyed for an anonymous

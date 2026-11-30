@@ -127,8 +127,8 @@ export function ArtifactDataPage(props: { answer: DataAnswer }): JSX.Element {
         <h2 class={SECTION_HEADING}>owner</h2>
         <Show when={format === 'dataset'}>
           <Button variant="ghost" size="sm" type="button" aria-label="Copy dataset reference" class="w-full justify-start"
-            onClick={() => { void copyText(catalog() ? datasetQuerySnippet(id) : `ref:${id}`); setCopiedRef(true); }}>
-            {copiedRef() ? 'copied dataset reference' : catalog() ? `copy query · source="${id}"` : `copy ref:${id}`}
+            onClick={() => { void copyText(catalog() ? datasetQuerySnippet(id) : `/a/${id}`); setCopiedRef(true); }}>
+            {copiedRef() ? 'copied dataset reference' : catalog() ? `copy query · source="${id}"` : `copy /a/${id}`}
           </Button>
         </Show>
       </section>

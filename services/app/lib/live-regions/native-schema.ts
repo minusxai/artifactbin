@@ -5,7 +5,7 @@
  * and writes it, validation (native-state.ts) checks it, Markdown (native-markdown.ts) and HTML revisions write it, and
  * the editor shows it, builds it from a pasted or dropped `<img>` and inserts one by address (native-region-editor's
  * `image` command). Every writer takes only the sources lib/markdown's imageAllowed allows (https, relative, an upload
- * `ref:<id>`); a pasted image with any other source, a `data:` one included, is dropped. The editor shows an image at
+ * `/a/<id>/raw`); a pasted image with any other source, a `data:` one included, is dropped. The editor shows an image at
  * the address the served page gave it, so a copy carries its stored source beside that one (`data-af-src`), which the
  * paste rule prefers. An image carries no marks: the collaboration binding stores only a node's attributes.
  */
@@ -15,7 +15,7 @@ import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
 import { Plugin } from 'prosemirror-state';
 import { Decoration, DecorationSet } from 'prosemirror-view';
-import { ARTIFACT_REFERENCE_PATTERN } from '@artifactbin/contracts/artifact-reference';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
 import { imageAllowed } from '../markdown/href';
 import { safeHref } from './href';
 export const NATIVE_ROOT = 'native-v1';
@@ -102,8 +102,8 @@ const IdentifiedStarterKit = StarterKit.extend({
 const imageAddress = (src: string, afId: unknown, options: NativeExtensionOptions): string => {
   const shown = typeof afId === 'string' ? options.servedImages?.get(afId) : undefined;
   if (shown) return shown;
-  const id = ARTIFACT_REFERENCE_PATTERN.exec(src)?.[1];
-  if (id) return `/a/${id}/raw`;
+  const upload = parseArtifactReference(src, 'bytes');
+  if (upload) return `${artifactAddress(upload.id, 'bytes')}${upload.search ? `?${upload.search}` : ''}`;
   return options.pageId && /^https:\/\//i.test(src) ? `/a/${options.pageId}/assets?u=${encodeURIComponent(src)}` : src;
 };
 /** A pasted or dropped `<img>`'s source: the stored one a copy carries (`data-af-src`), else its `src`; null when the

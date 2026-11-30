@@ -4,6 +4,7 @@ import type {CatalogInput} from './types';
 import type { DatasetColumn, Row } from '@artifactbin/contracts/sql';
 import type {Queryable} from '@artifactbin/contracts/db';
 import { avatarUrl } from '@/lib/avatars';
+import { artifactAddress, parseArtifactReference } from '@artifactbin/utils/artifact-reference';
 import {DatasetError} from './errors';
 
 interface UserOption { value: string; label: string }
@@ -16,9 +17,19 @@ interface UserOption { value: string; label: string }
  */
 interface PersonCard { name: string; handle: string | null; image: string | null }
 
+/** The document a memberOf entry names (`/a/<id>`, read by the one reference parser), or null for `current` or any
+ * other value. */
+function memberOfDocumentId(ref:string):string|null{
+ return ref==='current'?null:parseArtifactReference(ref,'dataset')?.id??null;
+}
+/** The documents memberOf entries name, in order. */
+export function memberOfDocumentIds(refs:readonly string[]):string[]{
+ return refs.flatMap(ref=>{const id=memberOfDocumentId(ref);return id?[id]:[];});
+}
+
 /** Accepted membership plus legacy sharing/ownership; never public-link readership alone. */
 async function memberIds(db:Queryable, refs:string[],lock=false):Promise<string[]> {
- const ids=refs.filter(ref=>ref!=='current').map(ref=>ref.slice(4));
+ const ids=memberOfDocumentIds(refs);
  if(!ids.length)return [];
  // Code-unit order, as every multi-artifact lock (lib/artifact-access lockOrder); the commit locked these first.
  if(lock)await db.query('SELECT id FROM artifacts WHERE id=ANY($1::text[]) ORDER BY id COLLATE "C" FOR SHARE',[ids]);
@@ -82,7 +93,7 @@ export async function people(db:Queryable,ids:string[]):Promise<Record<string,Pe
 
 /** Resolve shorthand consistently in both the executable catalog and authored source. */
 export function resolveUserColumnScope(columns:DatasetColumn[],scope:string):DatasetColumn[] {
- return columns.map(c=>c.constraints?.memberOf?.includes('current')?{...c,constraints:{...c.constraints,memberOf:[...new Set(c.constraints.memberOf.map(ref=>ref==='current'?`ref:${scope}`:ref))]}}:c);
+ return columns.map(c=>c.constraints?.memberOf?.includes('current')?{...c,constraints:{...c.constraints,memberOf:[...new Set(c.constraints.memberOf.map(ref=>ref==='current'?artifactAddress(scope,'dataset'):ref))]}}:c);
 }
 
 /**

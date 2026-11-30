@@ -59,7 +59,8 @@ const NOTES_POLICY = { version: 3, tables: [{ table: ROWS, select_permissions: [
   { role: 'anonymous', permission: { columns: '*', filter: {} } },
 ] }] };
 
-export async function fixture() {
+/** `link`: how the page writes each dataset link's href (the deprecated `ref:` alias by default, as older pages do). */
+export async function fixture(link: (id: string) => string = id => `ref:${id}`) {
   const owner = await person('owner'), viewer = await person('viewer'), other = await person('other');
   const staff = await publish(owner, { dataset: STAFF, title: 'Staff' });
   const notes = await publish(owner, { dataset: [{ note: 'hello' }], title: 'Notes' });
@@ -67,7 +68,7 @@ export async function fixture() {
   await seedShares(db, { artifact_id: staff.body.id, user_id: viewer.userId, email: viewer.email, role: 'viewer' });
   for (const [id, policy] of [[staff.body.id, POLICY], [notes.body.id, NOTES_POLICY]] as const)
     await storePolicy(id, policy);
-  const page = await publish(owner, { html: `<html><head><link rel="af-dataset" data-af-name="staff" href="ref:${staff.body.id}"><link rel="af-dataset" data-af-name="notes" href="ref:${notes.body.id}"></head><body>Staff</body></html>` });
+  const page = await publish(owner, { html: `<html><head><link rel="af-dataset" data-af-name="staff" href="${link(staff.body.id)}"><link rel="af-dataset" data-af-name="notes" href="${link(notes.body.id)}"></head><body>Staff</body></html>` });
   expect(page.status, JSON.stringify(page.body)).toBe(201);
   return { owner, viewer, other, staff: staff.body.id, notes: notes.body.id, page: page.body.id };
 }

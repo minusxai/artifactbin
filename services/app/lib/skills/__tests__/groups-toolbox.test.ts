@@ -10,7 +10,7 @@ async function harness(sub:string,positionals:string[],values:Record<string,unkn
  const result=await groupsCommand({sub,positionals,values},{env:syntheticEnv(server),fetcher:async(url:any,init:any)=>{
   const path=new URL(String(url)).pathname;const method=init.method;const body=init.body?JSON.parse(init.body):undefined;calls.push({path,method,body});
   if(fail&&path.includes(fail))return Response.json({error:'forbidden'},{status:403});
-  if(path==='/a/PAGE12/raw')return new Response('<link rel="af-dataset" data-af-name="entries" href="ref:DATA01"><link rel="af-dataset" href="ref:DATA02">',{headers:{'Content-Type':'text/html'}});
+  if(path==='/a/PAGE12/raw')return new Response('<link rel="af-dataset" data-af-name="entries" href="/a/DATA01"><link rel="af-dataset" href="/a/DATA02">',{headers:{'Content-Type':'text/html'}});
   if(path.endsWith('/members'))return Response.json({members:[{user_id:'usr_member',username:'teammate',name:'Team Mate'}]});
   if(path.endsWith('/invitations')&&method==='GET')return Response.json({invitations:[{id:'gin_pending',email:'pending@example.test'}]});
   if(method==='GET'&&path.startsWith('/api/groups/'))return Response.json({group:{id:path.endsWith('/other')?'grp_other':'grp_stable',handle:'design_crit'},members:[]});
