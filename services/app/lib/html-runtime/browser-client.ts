@@ -1,11 +1,12 @@
-import {config,remote,onResolverChange} from './browser-reader';
+import {config,remote,onResolverChange as onFrameChange} from './browser-reader';
 import {createSql,SqlError} from './apollo/sql';
 import {SQL_WRITE_ACCESS_LIMIT,type SqlWriteAccessRequest,type SqlWriteAccess,type SqlWriteAccessStatus} from '@artifactbin/contracts/sql';
 import {SQL_FAILURES} from '@artifactbin/contracts/sql-failures';
 import {RemoteUnreachable} from './apollo/apollo-contracts';
 import {offlineSqlNoData} from './portable-chrome-contract';
-import {createDomainSql} from './domain-reads';
-export {startFrameBridge,onResolverChange,remoteReadOnly,uploadFile,watchUploadContext,bindFileUpload} from './browser-reader';
+import {createDomainSql,followDomainEvents} from './domain-reads';
+import type {QueryInvalidation} from './apollo/apollo-contracts';
+export {startFrameBridge,remoteReadOnly,uploadFile,watchUploadContext,bindFileUpload} from './browser-reader';
 /** One statement over the page's dataset links as the reader (./apollo/sql): `${…}` values are always bound parameters. */
 /**
  * `sql` (./apollo/sql) reaches the page SQL door through the reader's ONE request relay, `remote.execute`: the frame-bridge parent routes it to /api/artifacts/<page>/sql with the
@@ -35,6 +36,21 @@ const draftSql=(request:{sql?:string;query?:string;params:Record<string,string|n
   if(!config.draftLive)return Promise.reject(new SqlError('consent_required',SQL_FAILURES.consent_required.notice,`${live} reads live data, which this draft may read only once the reader allows it in the app showing it`));
   return remote.execute(request).then((reply)=>reply as never,(error:unknown)=>{throw error instanceof RemoteUnreachable?new SqlError('unavailable','live data is read through the app showing this draft'):error;});
 };
+/**
+ * The page's names-only invalidations: the app frame's (the reader's `mx:data` and authority changes), and on a
+ * publishing host, which has no frame, its own guest event stream, opened by the first subscriber and closed by the
+ * last (./domain-reads `followDomainEvents`).
+ */
+type ChangeListener=(names:readonly string[],reason?:QueryInvalidation)=>void;
+const hostListeners=new Set<ChangeListener>();
+let stopHost:(()=>void)|undefined;
+export function onResolverChange(listener:ChangeListener):{unsubscribe():void}{
+  const frame=onFrameChange(listener);
+  if(!config.domainReads||window.parent!==window||typeof EventSource!=='function')return frame;
+  hostListeners.add(listener);
+  stopHost??=followDomainEvents(config.pageId,location,EventSource,(names)=>{for(const each of [...hostListeners])try{each(names,'data');}catch{/* Independent subscriptions. */}});
+  return {unsubscribe(){frame.unsubscribe();if(hostListeners.delete(listener)&&!hostListeners.size){stopHost?.();stopHost=undefined;}}};
+}
 export const sql=Object.assign(createSql({
   run:(request)=>config.localPreview?Promise.reject(new SqlError('unavailable','sql runs in a page the app frames'))
    :config.draft?draftSql(request) as never

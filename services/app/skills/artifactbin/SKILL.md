@@ -103,9 +103,8 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
   systems stay available (the platform serves[% else %]Keep the starter's design system unless the
   user names one; then set its `<meta name="artifactbin:design-system" content="NAME">` to a name
   from the table (the platform serves[% endif %]
-  its stylesheet and fonts). Keep viewer-local state in `state` from `@afbin/state`
-  ([runtime](references/runtime.md)); state everyone sees lives in a dataset. Screens, routes,
-  dialogs and where the page runs: [page apps](references/page-apps.md).
+  its stylesheet and fonts). Viewer-local state: `@afbin/state` ([runtime](references/runtime.md)).
+  Screens, routes, dialogs and where the page runs: [page apps](references/page-apps.md).
   | Name | Mood | Fits |
   |---|---|---|
 [% if installedSystem %]
@@ -206,12 +205,13 @@ comments (every page you may see): `node scripts/events.mjs watch --help`.
 ## Optional HTML components
 
 Components are hosted modules, like the libraries: `import '@afbin/input';` registers its elements
-(an import per component you use; nothing to copy or call). To learn `af-NAME`, read the comment
+(one import per component; nothing to copy or call). To learn `af-NAME`, read the comment
 at the top of its source (`head -30 components/NAME.ts`: import line, attributes, events, usage);
 the `.ts` is readable reference, not a browser script. Every control but `af-button`, and every
-navigation, overlay and upload element, emits `af-change` with `event.detail.value`: keep the value
-in `state` (`@afbin/state`), set it back on the element (switch `checked`, overlays and
-collapsible `open`, the rest `value`) and unsubscribe when the view goes away. `af-button` fires
+navigation, overlay and upload element, emits `af-change` with `event.detail.value`. A value only
+this reader should see lives in `state`: set it back on the element (switch `checked`, overlays and
+collapsible `open`, the rest `value`) and unsubscribe when the view goes away. A value others should
+see is a dataset cell bound with `collab`. `af-button` fires
 the native click, `af-data-table` fires `af-sort-change` and `af-edit-intent`, `af-user` fires
 `af-user-state`; avatar, icon, progress, markdown and isometric emit nothing. Elements use light
 DOM and the page's design-system tokens and carry no credentials. Decks use `examples/deck.html`.
@@ -224,8 +224,8 @@ DOM and the page's design-system tokens and carry no credentials. Decks use `exa
 | Overlays | `af-dialog`, `af-popover`, `af-tooltip` |
 | Identity/status | `af-avatar`, `af-user`, `af-icon`, `af-progress` |
 | Prose/diagrams | `af-markdown`, `af-isometric` |
-| Data/media | `af-chart`, `af-data-table`, `af-file-upload`; typing in a dataset cell together:
-  `@afbin/collab` ([datasets](references/datasets.md#type-together-afbincollab)) |
+| Data/media | `af-chart`, `af-data-table`, `af-file-upload`; shared dataset cells: `@afbin/collab`
+  ([datasets](references/datasets.md#shared-values-collabvalue)) |
 
 [% if not shipped %]The same components and design systems in another web shell, outside any
 page: [host pages](references/host-pages.md).[% endif %]

@@ -22,7 +22,7 @@ bearer and durable `Idempotency-Key` outside page HTML. A standalone CSV update 
 
 ## Contents
 
-[Tables](#tables-discover-before-querying) · [Read](#read) · [Write](#write) · [Rows people change](#rows-people-change) · [Live](#live-views) · [Type together](#type-together-afbincollab) · [CSV](#csv-import) · [Files](#files-attached-to-a-dataset) · [Default](#the-default-connection)
+[Tables](#tables-discover-before-querying) · [Read](#read) · [Write](#write) · [Rows people change](#rows-people-change) · [Live](#live-views) · [Shared values](#shared-values-collabvalue) · [Type together](#type-together-afbincollab) · [CSV](#csv-import) · [Files](#files-attached-to-a-dataset) · [Default](#the-default-connection)
 
 ## Tables: discover before querying
 
@@ -67,8 +67,7 @@ your rule shows them; no `RETURNING` clause). It runs as the reader under the da
 not let them change is skipped, so `affected: 0` means "not allowed, or changed meanwhile": say
 so, never "saved". A write changes at most 100 rows atomically; `_id` is generated and never set.
 There is no upsert: read the row, then update or insert. Functions whose result changes between
-runs (`random()`, `current_timestamp`) are refused: pass the value. Each write sends its own
-`Idempotency-Key`, so a retry applies once. Refusals: `permission_denied`, `check_violation`,
+runs (`random()`, `current_timestamp`) are refused: pass the value. Refusals: `permission_denied`, `check_violation`,
 `too_many_rows`, `validation_failed`, `outcome_unknown` (read before writing again). A page link never grants writes. Pinned links and archived page versions read only.
 
 ## Rows people change
@@ -94,13 +93,26 @@ const stop=sql.watch(sql`select count(*) as open from tasks where not done`,
 or out). `examples/csv-dashboard.html` watches SQL group-bys; `examples/tracker.html` writes rows
 and counts with SQL.
 
-## Type together (`@afbin/collab`)
+## Shared values (`collab.value`)
 
-Bind a text cell to an `<input>` or `<textarea>`: everyone allowed to change it types in it live
-(no typing lost); reads and exports see a plain string.
+A value others should see, any column type, last write wins:
 
 ```js
 import {collab} from '@afbin/collab';
+const done=collab.value('tasks',row._id,'done'); // sql table, _id, column
+done.bind(checkbox); // radios, select, inputs, af-change controls too
+await done.set(true); // true once stored; .value (typed), .status, .reason
+done.on('error',e=>…); // a refused change, reverted
+```
+
+Each change is one immediate `update` under the update rule (no opt-in), seen live by every
+reader; one who may not write gets a disabled control and `reason`.
+
+## Type together (`@afbin/collab`)
+
+Long text typed together in an `<input>` or `<textarea>`, live, no typing lost:
+
+```js
 const text=collab.text('tasks',row._id,'description'); // link name, row _id, field
 const binding=text.bind(textarea); // two-way, caret kept, IME-safe
 text.on('change',value=>…); text.status; // 'synced'|'pending'|'offline'|'readonly'
@@ -110,8 +122,7 @@ binding.destroy(); text.destroy();
 
 The owner opts each text column in with the policy's table key `"collaborative_columns":["description"]`
 ([permissions](permissions.md)). Who may type is the update rule for that row and column; anyone else gets `readonly`: set the field to the value you read before `bind`.
-Typing is saved as one dataset version when someone leaves or after a quiet spell; a `sql` write
-meanwhile is merged with the typing. A deleted row, or text the update rule's `check` refuses, ends
+Typing is saved when someone leaves or after a quiet spell; a `sql` write meanwhile merges in. A deleted row, or text the update rule's `check` refuses, ends
 editing: the field turns read-only and `error` says why (`removed`, `check_violation`, `rejected`).
 
 ## CSV import
