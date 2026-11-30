@@ -110,3 +110,20 @@ it('public page readers never receive private dataset activity, including after 
  await setArtifact(db, dataset, { version: { sql: 'version+1' }, deleted_at: { sql: 'now()' } });
  expect((await opening()).find(e=>e.event==='data')?.data.revisions).toEqual({rows:'unavailable'});
 });
+it('the app page answer carries the revisions the reader\'s live stream opens with, so the frame\'s first reads are not repeated',async()=>{
+ const {artifactPageAnswer}=await import('@/lib/document-serving');
+ const {pagesSite}=await import('@/lib/http');
+ const token=await mintAccountToken('served-revisions');
+ const create=async(json:Record<string,unknown>)=>{const res=await createArtifact(request('/api/artifacts',{method:'POST',token:token.token,json:{visibility:'public',...json}}));expect(res.status).toBe(201);return (await res.json()).id as string;};
+ const dataset=await create({dataset:[{item:'one'}],access:'readwrite'});
+ const id=await create({html:'<!doctype html><html><body><p>Rows</p></body></html>'});
+ await setArtifact(await harness.db(), id, { format: 'html', document: null, source: '<p>Rows</p>', meta: JSON.stringify({htmlLinks:[{kind:'dataset',name:'rows',datasetId:dataset,mode:'live'}]}) });
+ const answer=await artifactPageAnswer(request(`/api/page/artifact/${id}`),id,{pages:pagesSite()});
+ const stamp=(answer.body as {surface?:{dataRevisions?:Record<string,string>}}).surface?.dataRevisions;
+ expect(stamp).toEqual({rows:expect.stringContaining(`dataset:${dataset}:1:`)});
+ const stream=sseStream((await eventsRoute(request(`/a/${id}/events`),routeParams(id))).body!);
+ try{expect((await stream.next(2)).find(e=>e.event==='data')?.data.revisions).toEqual(stamp);}finally{stream.close();}
+ // A page with no live dataset link carries no stamp.
+ const plain=await create({html:'<!doctype html><html><body><p>Plain</p></body></html>'});
+ expect((await artifactPageAnswer(request(`/api/page/artifact/${plain}`),plain,{pages:pagesSite()})).body).not.toHaveProperty('surface.dataRevisions');
+});

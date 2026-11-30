@@ -20,13 +20,14 @@ import { datasetRowsFor, sqlRefusal } from '@/lib/dataset-permissions';
  * A native HTML document is assembled only on its runner origin. This answer
  * carries its original sharing/comment shell and a ticketed frame, never its source.
  */
-import { admitRead, UnservableDocument, getArtifactHeaderById, hasInvitedUsersFor, type ArtifactHeader, type ArtifactRow } from '@/lib/artifacts';
+import { admitRead, readableArtifact, UnservableDocument, getArtifactHeaderById, hasInvitedUsersFor, type ArtifactHeader, type ArtifactRow } from '@/lib/artifacts';
 import { effectiveRole, managesSharing } from '@/lib/artifact-access';
 import { folderPageFor, accountWorkspaceFor } from '@/lib/workspace';
 import { resolveStoredStoryDesign } from '@/lib/html-systems';
 import { baseUrl, json, parseCookie, canonicalArtifactPath } from '@/lib/http';
 import { forkedFromCredit } from './fork-credit.server';
-import { ID_RE } from '@/lib/platform';
+import { ID_RE, getDb } from '@/lib/platform';
+import { htmlLiveLinks, htmlSharedRevisions } from '@/lib/html-publication';
 import { avatarUrl } from '@/lib/avatars';
 import { browserSessionKind, isBrowserSessionRequest, sessionActor } from '@/lib/authentication';
 import { pageSocial } from '@/lib/social';
@@ -229,7 +230,16 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
   // Keep guest cache hits, history, capture and non-frame surfaces on their original bootstrap.
   const deferChrome = !!(options.pages && admitted && admitted.canonicalPath && actor.userId && nativeHtml && !at && !exporting && !starter);
   const readerPick = options.pages && nativeHtml && !exporting ? readerPickOf(request) : null;
-  const [chrome, dataPreview, framedSrc, publishedUrl, cspRequest] = await Promise.all([
+  /*
+   * A framed head's live dataset links: each one's shared revision for this reader, taken before the frame (whose
+   * address this answer carries) can read anything. The live stream opens with every link's revision; the app forwards
+   * to the frame only a link whose revision differs from this (solid/editor/create-live-artifact `servedRevisions`).
+   * No live link, no statement. An answer kept for later holds an older stamp, which can only differ, so it reads again.
+   */
+  const servedRevisions = async () => Object.fromEntries((await htmlSharedRevisions(await getDb(), htmlLiveLinks(row.meta), {
+    mayReadDataset: async (datasetId) => !!await readableArtifact(actor, datasetId, { admission: 'account', formats: ['dataset'] }),
+  })).map((mark) => [mark.name, mark.revision]));
+  const [chrome, dataPreview, framedSrc, publishedUrl, cspRequest, dataRevisions] = await Promise.all([
     deferChrome ? null : readDocumentChrome(artifact, actor, role === 'owner', nativeHtml),
     liveConnection ? '[]' : artifact.format === 'dataset' ? (datasetDecision && !datasetDecision.full ? datasetRowsFor(datasetDecision, artifact) : loadDatasetRows(artifact)).then(rows => JSON.stringify(rows)) : (artifact.format === 'viz' ? artifact.source ?? '' : ''),
     options.pages && nativeHtml ? (async (site) => {
@@ -239,6 +249,7 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
     })(options.pages) : null,
     admitted && admitted.publishedUrl !== undefined ? admitted.publishedUrl : userPageUrl(artifact),
     nativeHtml ? cspRequestFor({artifact:{id:artifact.id,version:at?.version??artifact.version,declared:storedCspExtensions((at?.meta ?? artifact.meta).htmlCsp)},viewer:actor,request}) : undefined,
+    options.pages && nativeHtml && !at ? servedRevisions() : {},
   ] as const);
   const pwaEnabled = artifactPwaEnabled(row);
 
@@ -289,6 +300,7 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
       // name (lib/document/title) and whether it is still the starter placeholder.
       heading: row.title, starter,
       ...(options.pages ? { hasEditableRegions: /data-af-editable/i.test(row.source ?? '') } : {}),
+      ...(frame && Object.keys(dataRevisions).length ? { dataRevisions } : {}),
     } : {
       // The data tiers: their source is their content (a dataset's only for those who may edit it).
       source: artifact.format==='dataset'&&role!=='owner'&&role!=='editor'?null:row.source,

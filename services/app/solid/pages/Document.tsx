@@ -66,6 +66,8 @@ export interface DocumentAnswer {
     refs?: Array<{ id: string; kind: string; title?: string | null }>;
     template?: string | null; theme?: string | null; colorMode?: 'light' | 'dark' | null;
     heading?: string | null; hasEditableRegions?: boolean; pwaEnabled?: boolean;
+    /** Each live dataset link's shared revision for this reader when the page was served (lib/document-serving/artifact-page). */
+    dataRevisions?: Record<string, string>;
     visibility?: Visibility; hasInvitedUsers?: boolean;
     author?: DocumentChromeDetails['author'];
     /** The document's own origin, which the page frames (lib/document-serving/artifact-page). */
@@ -169,7 +171,7 @@ export function DocumentPage(): JSX.Element {
   // The framed document hears its own stream (lib/islands/live on its origin) and draws its own new versions: this
   // one keeps the page's own state — the title, the comments and the membership — current.
   const live = backend && page?.surface ? createLiveArtifact({
-    backend, id: id!, initialEditId: page.surface.editId ?? '', initialVersion: page.surface.version,
+    backend, id: id!, initialEditId: page.surface.editId ?? '', initialVersion: page.surface.version, servedRevisions: page.surface.dataRevisions,
     get enabled() { return ready() && !archivedNow() && typeof EventSource === 'function'; },
     onConnectionChange: () => refreshAdmission?.(),
     onData: (event) => {

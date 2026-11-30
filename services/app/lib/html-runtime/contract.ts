@@ -35,6 +35,13 @@ export interface HtmlRuntimeConfig {
   appOrigin?: string;
   /** Served on a anonymous owner host, unframed: reads go to this page's own host as a signed-out viewer (domain-reads). */
   domainReads?: true;
+  /**
+   * With `domainReads`, on a publishing host: each live dataset link's shared revision for this page's guest, taken
+   * before the page was sent, so before any of its reads (lib/html-publication `htmlSharedRevisions`). The guest event
+   * stream opens with a `data` frame naming every link's revision; only a link whose revision differs from this reads
+   * again (domain-reads `followDomainEvents`). A render kept for later carries an older stamp, which only re-reads.
+   */
+  dataRevisions?: Readonly<Record<string, string>>;
   /** Default publication destination for an unpublished file, never a published association. */
   publishOrigin?: string;
   /**

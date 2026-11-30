@@ -57,6 +57,30 @@ it('relays remote queries and emits explicit invalidation names without overwrit
   expect(watched.at(-1)).toMatchObject([{total:15}]);
   stop();bridge.dispose();
 });
+it('a watch refused because the page connection attached late reads again when it attaches', async () => {
+  vi.useFakeTimers();
+  try {
+    const actualWindow = window;
+    vi.stubGlobal('__AF_RUNTIME_CONFIG__', { pageId: 'p1', revision: '3', backends: ['orders'], appOrigin: 'https://platform.example' });
+    vi.stubGlobal('window', { parent: {} });
+    const runtime = await import('../browser-client');
+    const events: Array<{ kind: string; [key: string]: unknown }> = [];
+    const watched: unknown[] = [], failed: unknown[] = [];
+    const stop = runtime.sql.watch(runtime.sql`select total from orders`, rows => watched.push(rows), error => failed.push(error.code));
+    // No relay within its wait: the read is refused.
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(failed).toEqual(['unavailable']);
+    const bridge = runtime.startFrameBridge({ win: actualWindow, post: (event) => events.push(event), attach: { kind: 'attach', id: 'p1', editId: '3', source: null } });
+    bridges.push(bridge);
+    await vi.advanceTimersByTimeAsync(0);
+    const retry = events.filter(event => event.kind === 'fetch');
+    expect(retry).toHaveLength(1);
+    bridge.receive({ kind: 'fetch-result', call: retry[0]!.call as number, status: 200, headers: {}, body: JSON.stringify({ rows: [{ total: 4 }], columns: [{ name: 'total', type: 'number' }] }) });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(watched.at(-1)).toMatchObject([{ total: 4 }]);
+    stop();
+  } finally { vi.useRealTimers(); }
+});
 it('re-reads the built-in viewer and every remote read when the reader signs in or out, never on startup or an edit', async () => {
   vi.stubGlobal('__AF_RUNTIME_CONFIG__', { pageId: 'p1', revision: '3', backends: ['orders'], appOrigin: 'https://platform.example' });
   const runtime = await import('../browser-client');
