@@ -50,11 +50,13 @@ const IMMUTABLE='private, max-age=31536000, immutable';
  * (`assetVersion`). An archived version asked reads its history under its own rule.
  * `captureKey`: an export key the door already verified for this page (app/a/[id]/assets). The capture holds no session,
  * so pinned text it is served names its own-door addresses with that key, and nothing keyed is cached or revalidated.
+ * `readFile`: the statement, when the door adds its own rule on the page to it (a publishing site's, lib/user-pages
+ * readSitePageFile); every decision below still runs on what it read.
  */
-export async function serveBundleAsset(request:Request,actor:AccessActor,pageId:string,dependencyId:string,captureKey:string|null=null):Promise<Response|null>{
+export async function serveBundleAsset(request:Request,actor:AccessActor,pageId:string,dependencyId:string,captureKey:string|null=null,readFile:typeof readPageFile=readPageFile):Promise<Response|null>{
  const asked=new URL(request.url).searchParams,askedRevision=asked.get('revision');
  if(askedRevision!==null&&!/^\d+$/.test(askedRevision))return null;
- const read=await readPageFile(pageId,dependencyId,askedRevision,actor);if(!read)return null;
+ const read=await readFile(pageId,dependencyId,askedRevision,actor);if(!read)return null;
  const page=read.page;
  const admitted=await admission(request,actor,page,receiptsOf(read.page.receipts),captureKey!==null,snapshotAccessFacts(actor,page.id,read.facts));if(!admitted)return null;
  const receipt=admitted.receipts.find(item=>item.kind==='asset'&&item.id===dependencyId&&(!askedRevision||item.revision===askedRevision));if(!receipt)return null;

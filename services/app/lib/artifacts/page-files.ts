@@ -3,7 +3,8 @@
  * on, without the page's document or the file's source. The page's access columns and recorded receipts; the file's
  * access columns and its metadata at the revision asked (or recorded); and, for a private page and a signed-in reader,
  * the facts the read rule asks (lib/artifact-access READER_FACTS_SQL). Every decision is the caller's, made with the
- * access rule over these rows; both rows carry the trash gate.
+ * access rule over these rows; both rows carry the trash gate. A door with a further rule on the page (a publishing
+ * site's owner and folders, lib/user-pages) adds it to the same statement as a `PageFileScope`: no page, no row.
  */
 import { LIVE_ARTIFACT_SQL, READER_FACTS_SQL, type ArtifactRow, type ReaderFacts } from '@/lib/artifact-access';
 import type { AccessActor } from '@/lib/accounts';
@@ -23,8 +24,13 @@ export interface PageFileRead {
   facts: ReaderFacts | null;
 }
 
-const PAGE_FILE_SQL = `WITH page AS (
-  SELECT ${ACCESS}, meta->'htmlPublicationDependencies' AS receipts FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}
+/** A further rule on the page row `a`: `where`, over the common tables `with` (none named page, wanted or file), with
+ * its `params` numbered from `$<first>`. */
+interface PageFileScope { with: string; where: string; params: unknown[] }
+type PageFileScopeAt = (first: number) => PageFileScope;
+
+const pageFileSql = (scope?: PageFileScope) => `WITH ${scope ? `${scope.with},` : ''} page AS (
+  SELECT ${ACCESS}, meta->'htmlPublicationDependencies' AS receipts FROM artifacts a WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}${scope ? ` AND ${scope.where}` : ''}
 ), wanted AS (
   SELECT COALESCE($5::text, (SELECT r->>'revision' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(page.receipts) = 'array' THEN page.receipts ELSE '[]'::jsonb END) r
     WHERE r->>'kind' = 'asset' AND r->>'id' = $4 LIMIT 1)) AS revision FROM page
@@ -36,11 +42,13 @@ SELECT row_to_json(page) AS page, row_to_json(file) AS file, wanted.revision,
 FROM page CROSS JOIN wanted
 LEFT JOIN LATERAL (SELECT ${ACCESS}, meta FROM artifacts WHERE id = $4 AND ${LIVE_ARTIFACT_SQL} AND format IN ('file', 'image', 'pdf')) file ON true`;
 
-/** The page `pageId` and its file `dependencyId` at `revision` (null: the page's current receipt's), for `reader`. */
-export async function readPageFile(pageId: string, dependencyId: string, revision: string | null, reader: AccessActor): Promise<PageFileRead | null> {
+/** The page `pageId` and its file `dependencyId` at `revision` (null: the page's current receipt's), for `reader`; with
+ * `scope`, only a page that also meets it. */
+export async function readPageFile(pageId: string, dependencyId: string, revision: string | null, reader: AccessActor, scope?: PageFileScopeAt): Promise<PageFileRead | null> {
   const parse = <T,>(value: unknown): T => (typeof value === 'string' ? JSON.parse(value) : value) as T;
-  const row = (await (await getDb()).query<{ page: unknown; file: unknown; archived_meta: unknown; revision: string | null; facts: unknown }>(PAGE_FILE_SQL,
-    [pageId, reader.principalGroup ? null : reader.userId ?? null, reader.email?.toLowerCase().trim() ?? '', dependencyId, revision])).rows[0];
+  const within = scope?.(6);
+  const row = (await (await getDb()).query<{ page: unknown; file: unknown; archived_meta: unknown; revision: string | null; facts: unknown }>(pageFileSql(within),
+    [pageId, reader.principalGroup ? null : reader.userId ?? null, reader.email?.toLowerCase().trim() ?? '', dependencyId, revision, ...within?.params ?? []])).rows[0];
   if (!row?.page) return null;
   return { page: parse(row.page), file: parse(row.file) ?? null, archivedMeta: parse(row.archived_meta) ?? null, revision: row.revision, facts: parse(row.facts) ?? null };
 }

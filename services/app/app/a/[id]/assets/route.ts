@@ -38,8 +38,9 @@ import { json } from '@/lib/http';
 import { looksLikeArtifactReference, parseArtifactReference } from '@artifactbin/utils/artifact-address';
 
 /** `page`: the row an in-process door (server/user-host) already read for this request, so it is read once; every
- * access decision below still runs on it. */
-export async function GET(request: Request, ctx: { params: Promise<{ id: string }>; page?: ArtifactRow }) {
+ * access decision below still runs on it. `readPageFile`: that door's page file statement, its own rule on the page
+ * in it (lib/user-pages readSitePageFile). */
+export async function GET(request: Request, ctx: { params: Promise<{ id: string }>; page?: ArtifactRow; readPageFile?: Parameters<typeof serveBundleAsset>[5] }) {
   const { id } = await ctx.params;
   const params = new URL(request.url).searchParams;
   const managed = params.has('kind');
@@ -62,7 +63,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
     // A page's file: the page, the file and the reader's access are read in one statement and decided there (lib/html-
     // publication-bundle serveBundleAsset), the uniform 404 for anything refused. A capture's own file is admitted by
     // its verified key as its page is.
-    return dependency?await serveBundleAsset(request,actor,id,dependency,byExportKey?key:null)??missing():missing();
+    return dependency?await serveBundleAsset(request,actor,id,dependency,byExportKey?key:null,ctx.readPageFile)??missing():missing();
   }
 
   // The uniform 404 — an unreachable id and an unreadable one are the same
