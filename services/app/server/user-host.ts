@@ -8,7 +8,7 @@ import { ownerHostServes } from '@artifactbin/contracts/url-space';
 import { ownerHostSqlRead } from '@/lib/page-doors';
 import { getArtifactById, getArtifactHeaderById, type ArtifactRow } from '@/lib/artifacts';
 import { PUBLIC_BASE_URL, USER_PAGES_HOST, IS_DEV } from '@/lib/platform';
-import { isUserPagesHost, ownerForHandle, siteDestination, siteAddress, siteOwner, hasPublicSiteAncestors, inSiteScope, documentOwner, userPagesOrigin, publicHomeFiles, eligibleDocument, servesDocument, servesEmbeddedArtifact, servesWebAsset, type UserPagesOwner } from '@/lib/user-pages';
+import { isUserPagesHost, ownerForHandle, siteDestination, siteAddress, siteOwner, hasPublicSiteAncestors, readSitePageFile, inSiteScope, documentOwner, userPagesOrigin, publicHomeFiles, eligibleDocument, servesDocument, servesEmbeddedArtifact, servesWebAsset, type UserPagesOwner } from '@/lib/user-pages';
 import { DOMAIN_HOME_CSP, siteFilePath, renderDomainHome, type ProfileListingData } from '@/lib/user-pages';
 import { PayloadTooLarge, baseUrl, readBody, trustedForwarded } from '@/lib/http';
 import { ID_RE } from '@/lib/platform';
@@ -24,7 +24,7 @@ import { GET as webAssetGet } from '@/app/assets/[hash]/route';
 import { GET as exportGet } from '@/app/a/[id]/export/route';
 import { GET as avatarGet } from '@/app/api/users/[id]/avatar/route';
 
-type Handler = (request: Request, ctx: { params: Promise<{ id: string }>; page?: ArtifactRow }) => Promise<Response> | Response;
+type Handler = (request: Request, ctx: { params: Promise<{ id: string }>; page?: ArtifactRow; readPageFile?: ReturnType<typeof readSitePageFile> }) => Promise<Response> | Response;
 
 /**
  * The public files a served document and its runtime load from, passed on to the app's own static handlers: the
@@ -95,8 +95,18 @@ async function asGuest(request: Request, body?: Uint8Array<ArrayBuffer> | null):
 
 
 /** `page`: the row this request already read, handed to a door that reads it (assets) so it is read once. */
-const call = (handler: Handler, request: Request, id: string, page?: ArtifactRow) =>
-  runWithRequest(request, async () => handler(request, { params: Promise.resolve({ id }), ...(page ? { page } : {}) }));
+const call = (handler: Handler, request: Request, id: string, page?: ArtifactRow, readPageFile?: ReturnType<typeof readSitePageFile>) =>
+  runWithRequest(request, async () => handler(request, { params: Promise.resolve({ id }), ...(page ? { page } : {}), ...(readPageFile ? { readPageFile } : {}) }));
+
+/**
+ * A published page's own file (`/a/<id>/assets?dependency=`), the request a page makes most: the site's owner, the
+ * page's place on the site and the file are one statement (lib/user-pages readSitePageFile) behind the app's own
+ * door, to a guest. GET alone, never an export key, as `documentRoute` answers its other assets.
+ */
+async function pageFile(request: Request, id: string, address: { handle: string; label: string }): Promise<Response> {
+  if (request.method !== 'GET' || !ID_RE.test(id) || new URL(request.url).searchParams.has('key')) return notFound();
+  return call(assetsGet, await asGuest(request), id, undefined, readSitePageFile(address));
+}
 
 /** The owner's served page, as a guest, through the app's own raw handler; the app stays canonical (lib/document-serving). */
 async function servePage(request: Request, id: string, hostname: string, owner: UserPagesOwner): Promise<Response> {
@@ -257,12 +267,14 @@ export function userHostBoundary(options: UserHostOptions = {}): MiddlewareHandl
     if (!hostname || !isUserPagesHost(hostname,base)) return next();
     const address=siteAddress(hostname,base);
     if(!address)return notFound();
+    const request = c.req.raw;
+    const url = new URL(request.url), path = url.pathname;
+    if (/%|\\/.test(path)) return notFound();
+    const document = ownerDocumentDoor(path);
+    if (document?.door === 'assets' && url.searchParams.has('dependency')) return privacy(await pageFile(request, document.id, address));
     const owner=await siteOwner(address);
     if(!owner && (address.label || await ownerForHandle(address.handle)))return notFound();
     // Posts resolve their true owner first, so renamed/reclaimed names cannot relabel a page.
-    const request = c.req.raw;
-    const path = new URL(request.url).pathname;
-    if (/%|\\/.test(path)) return notFound();
     const readable = request.method === 'GET' || request.method === 'HEAD';
 
     if (userHostStaticPath(path) && readable) {
@@ -274,7 +286,6 @@ export function userHostBoundary(options: UserHostOptions = {}): MiddlewareHandl
       c.res = passed.status === 404 ? notFound() : withoutCookies(passed);
       return;
     }
-    const document = ownerDocumentDoor(path);
     if (readable && owner) {
       const bytes = await embedded(request, path, document, owner);
       if (bytes) {
