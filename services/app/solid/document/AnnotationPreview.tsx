@@ -20,7 +20,7 @@ import Reply from 'lucide-solid/icons/reply';
 import X from 'lucide-solid/icons/x';
 import type { ArtifactBackend } from '@/lib/artifact-backend';
 import { commentPlainText } from './comment-display';
-import { agentNameColor } from '../lib/agent-identity';
+import { agentNameColor } from './agent-identity';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
 import { ChatGPTIcon, ClaudeAIIcon, ClaudeCodeIcon, CodexIcon, PiIcon, OpenCodeIcon } from '../ui/brand-icons';

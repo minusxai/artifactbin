@@ -9,7 +9,7 @@
 import { createRenderEffect, useContext, type JSX } from 'solid-js';
 import { insert } from 'solid-js/web';
 import { Tooltip } from '../ui/Tooltip';
-import { agentNameColor } from '../lib/agent-identity';
+import { agentNameColor } from './agent-identity';
 import { PersonMention } from './PersonMention';
 import { CommentDocument, commentHtml } from './comment-display';
 

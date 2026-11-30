@@ -9,7 +9,7 @@
  *
  */
 import { createEffect, createSignal, onCleanup } from 'solid-js';
-import { adoptServedFrame } from '@/solid/lib/served-frame';
+import { adoptServedFrame } from '@/solid/pages/served-frame';
 import { framedDocumentFor } from '../document/frame-src';
 
 export function createFramedPage(options: { origin: string | null; top: number; right: () => number; ground: () => string }) {

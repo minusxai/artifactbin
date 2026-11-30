@@ -13,7 +13,7 @@ import { history, redo, undo } from 'prosemirror-history';
 import { markdownExtensions } from '@/lib/markdown/editor';
 import { isSessionMentionHref } from '@/lib/annotations/session-mentions';
 import { isPersonMentionHref } from '@/lib/document/person-mentions';
-import { agentNameColor } from '../lib/agent-identity';
+import { agentNameColor } from './agent-identity';
 
 export const isMentionHref = (href: string): boolean => isSessionMentionHref(href) || isPersonMentionHref(href);
 
