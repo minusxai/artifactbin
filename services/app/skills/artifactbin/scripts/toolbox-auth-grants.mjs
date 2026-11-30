@@ -75,7 +75,9 @@ export async function statusGrant({server, root, shared, env, fetcher, audience,
   // A saved grant is always refreshed, exactly as any other script would when its token is due,
   // so status proves the grant with the server: one revoked or ended elsewhere reads as signed
   // out, never as a still-unexpired local token. A refused refresh means log in again.
-  if (!environment && saved) {
+  // A sign-in without refresh lines (one a host mounted for its agent) has nothing to refresh:
+  // it is read as it is, and reading it already drops it once it expires.
+  if (!environment && saved?.refreshToken) {
     try {
       saved = await shared.refreshCredentials(saved, root, {fetch: fetcher});
     } catch (error) {
@@ -84,7 +86,8 @@ export async function statusGrant({server, root, shared, env, fetcher, audience,
     }
   }
   return {server, ...(audience ? {audience} : {}), authenticated: environment || !!saved,
-    actsAs: actsAs(saved), ...(refresh ? {refresh} : {}),
+    actsAs: actsAs(saved), ...(refresh ? {refresh} : saved && !saved.refreshToken && !environment ?
+      {refresh: 'none'} : {}),
     source: environment ? 'environment' : stored ? 'private-store' : 'none',
     expired: saved?.expiresAt ? Date.now() >= saved.expiresAt : null};
 }

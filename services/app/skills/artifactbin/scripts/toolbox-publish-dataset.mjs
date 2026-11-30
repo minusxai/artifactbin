@@ -5,6 +5,7 @@
  */
 import {readFileSync} from 'node:fs';
 import {ToolError} from './toolbox-client.mjs';
+import {newDestination} from './toolbox-groups.mjs';
 /** --type connection: a live dataset from FILE (its connector JSON, no secret) and the secret from
  * --secret-file (- reads stdin). Sent once: never journaled, printed or kept. An install that
  * lets no dataset have its own connection (ownConnections: false) gets no secret: its refusal
@@ -14,8 +15,7 @@ export async function publishConnection(client,file,values){
   values[flag]!==undefined);
  if(unfit)throw new ToolError('flag_not_supported',`A connection takes no --${unfit}.`,2);
  const connection=JSON.parse(readFileSync(file,'utf8'));
- let destination;if(values.group!==undefined){const g=(await client.request('/api/groups/'+
-  encodeURIComponent(values.group.replace(/^@/,'')))).group;destination={type:'group',id:g.id};}
+ const destination=values.group===undefined?undefined:await newDestination(client,values);
  if(values['dry-run'])return {dryRun:true,server:client.server,type:'connection',method:'POST',
   ...destination?{destination}:{}};
  const listed=await client.request('/api/connections'),secret=listed.ownConnections!==false&&
