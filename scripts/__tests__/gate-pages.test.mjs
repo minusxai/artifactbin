@@ -16,6 +16,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { GATE_SPECS } from '../gates.manifest.mjs';
 import { gateInputs, pageProblems, pageScripts, servedModules } from '../lib/gate-pages.mjs';
+import { trackerFeatures, trackerFiles } from '../../services/app/skills/artifactbin/scripts/toolbox-tracker.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..', '..');
 const read = (file) => readFileSync(path.join(ROOT, file), 'utf8');
@@ -48,6 +49,18 @@ describe('the pages browser gates build', () => {
     expect(published?.body.html).toContain('import "@afbin/dialog";');
     expect(published?.body.html).toContain('import "@afbin/tabs";');
     expect(published?.body.html).toContain('import "@afbin/select";');
+  });
+
+  // A gate that fills a skill example's [bracketed] words may change only those words: #1586's fill also rewrote
+  // the tracker script's `g=>[g,…]`, its lists never loaded, and live-cells failed on main.
+  it('publishes the generated tracker with its words filled and its script and ids untouched', async () => {
+    const tracker = inputs.publishes.find(({ at, body }) => at.startsWith('scripts/gates/gate-live-cells.mjs:') && body.html?.includes('id="lists"'));
+    const files = await trackerFiles(trackerFeatures({}));
+    const code = (html) => pageScripts(html).map((script) => script.code.replace(/ref:\w+/g, 'ref:ID'));
+    expect(code(tracker.body.html)).toEqual(code(files['index.html']));
+    const text = tracker.body.html.replace(/<(script|style)\b[\s\S]*?<\/\1>/g, '');
+    expect(text.match(/\[[^\]<>]+\]/g)).toBeNull();
+    for (const id of ['lists', 'add', 'add-name', 'add-group', 'add-button', 'status', 'view-table']) expect(text).toContain(`id="${id}"`);
   });
 
   it('parses every inline script and imports only modules and hosted components the build ships', () => {
