@@ -40,12 +40,15 @@ const APP_BUILD_PREFIX = '/af/app/';
 /**
  * How a public file may be cached. `immutable`: the address is its content (a year). `revalidate`: a stable
  * name whose bytes change on deploy (`no-cache` with a strong ETag). `versioned`: a version-addressed build that
- * may be rebuilt (a day, stale for a week). `day`: plain files (a day).
+ * may be rebuilt (a day, stale for a week). `day`: plain files (a day). `stylesheet`: a stable name every page links
+ * before it can paint, so a repeat view never waits on it: ten minutes fresh, then served from cache while it
+ * revalidates against its strong ETag (a deploy's sheet shows within ten minutes, or on the next load after that).
  */
-export type CacheClass = 'immutable' | 'revalidate' | 'versioned' | 'day';
+export type CacheClass = 'immutable' | 'revalidate' | 'versioned' | 'day' | 'stylesheet';
 export const CACHE_CONTROL: Readonly<Record<CacheClass, string>> = {
   immutable: 'public, max-age=31536000, immutable',
   revalidate: 'no-cache',
+  stylesheet: 'public, max-age=600, stale-while-revalidate=604800',
   versioned: 'public, max-age=86400, stale-while-revalidate=604800',
   day: 'public, max-age=86400',
 };
@@ -70,7 +73,8 @@ const PUBLIC_FILE_CLASSES: readonly PublicFileClass[] = [
   { prefix: '/af/img/', what: 'the app\'s images: logos, design-system previews', cache: 'day', staticDirectory: true, ownerHost: null },
   { prefix: '/af/shell/', what: 'a custom shell\'s own scripts and styles (APP__SHELL_FILE), `/af/shell/<sha256>/<name>`', cache: 'immutable', staticDirectory: false, ownerHost: null },
   { prefix: '/af/v1/', what: 'pinned host, component and style builds, and this build\'s runtime modules by content address', cache: 'immutable', staticDirectory: false, ownerHost: '^/af/v1/runtime/[a-f0-9]{64}/(?:apollo|reader|state)\\.js$' },
-  { prefix: PUBLIC_FILES_PREFIX, what: 'runtime modules (`/af/<name>.js`), styles.css, import-map.json, manifest.json, host.js, host-comments.js, url-space.json', cache: 'revalidate', staticDirectory: false, ownerHost: '^/af/(?:apollo|reader|state)\\.js$|^/af/styles\\.css$' },
+  { prefix: '/af/styles.css', what: 'the platform stylesheet, whole and one system\'s (`?system=<name>`)', cache: 'stylesheet', staticDirectory: false, ownerHost: '^/af/styles\\.css$' },
+  { prefix: PUBLIC_FILES_PREFIX, what: 'runtime modules (`/af/<name>.js`), import-map.json, manifest.json, host.js, host-comments.js, url-space.json', cache: 'revalidate', staticDirectory: false, ownerHost: '^/af/(?:apollo|reader|state)\\.js$' },
 ];
 
 /** A short link a person clicks (from an e-mail, a mention): a GET that answers a 302/303, never JSON on success. */

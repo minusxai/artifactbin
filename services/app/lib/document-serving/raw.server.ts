@@ -92,7 +92,12 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
   const archived = search.has(VERSION_PARAM);
   const asked = request.headers.get('if-none-match');
   const actor = await requestOrSessionActor(request);
-  const cacheable = request.method === 'GET' && !domain && !fragment && !key && !archived && !search.has('v')
+  /*
+   * A shared render is kept for the pages origin, a publishing host and an anonymous reader alike: none of their bodies
+   * names its viewer (a publishing host's reader is always a guest, server/user-host). Its key names everything the body
+   * depends on, the host and its owner included (`frameKey`), and every access check runs before it is read.
+   */
+  const cacheable = request.method === 'GET' && !fragment && !key && !archived && !search.has('v')
     && (!!pages || anonymousReader(actor));
   /*
    * A reader's own browser keeps the document (`private, no-cache`) and revalidates it: on its own origin and on a
@@ -121,25 +126,35 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
   // Declarations belong to each immutable version; current viewer grants remain dynamic.
   const policyFor=async(row:Pick<ArtifactRow,'id'|'version'|'meta'>)=>nativeHtmlPolicy(id,base,pages?{self:pages.self,app:pages.site.app}:undefined,await cspExtensionsFor({artifact:{id:row.id,version:row.version,declared:storedCspExtensions(row.meta.htmlCsp)},viewer:actor,request,carried:pages?.carried}),{domainReads:directReads});
   let policy=await policyFor(header);
+  // The canonical address (its owner's live handle and the title path): one owner read per request, for the validator,
+  // the render key and the presentation alike, unless the row read for the render names another title or owner.
+  const canonicals=new Map<string,Promise<string>>();
+  const canonicalFor=(row:Pick<ArtifactRow,'id'|'title'|'user_id'|'group_id'>)=>{
+    const facts=JSON.stringify([row.id,row.title,row.user_id,row.group_id??null]);
+    let found=canonicals.get(facts);if(!found)canonicals.set(facts,found=canonicalDocumentUrl(row));return found;
+  };
+  const host = domain && { hostname: domain.hostname, owner: { kind: domain.owner.kind, id: domain.owner.id, handle: domain.owner.handle, folderId: domain.owner.folderId ?? null } };
   const validator = async (row: ArtifactHeader, at = live) => etagOf({
     id: row.id, version: row.version, edit: row.edit_id, updated: row.updated_at, live: at,
     // Source is immutable within a published version; bindings are header metadata.
     links: row.meta.htmlLinks ?? [], designSystem: designSystemChoice(row.meta), runtime: await nativeHtmlRuntimeIdentity(), policy, actor,
     // What presentation writes around the source (native-html-presentation): the head's title and description, the
     // canonical address (its owner's live handle and title path) and, on a publishing host, whose host it is.
-    title: row.title, description: row.description, canonical: await canonicalDocumentUrl(row),
-    domain: domain && { hostname: domain.hostname, owner: { kind: domain.owner.kind, id: domain.owner.id, handle: domain.owner.handle, folderId: domain.owner.folderId ?? null } },
+    title: row.title, description: row.description, canonical: await canonicalFor(row), domain: host,
   });
   const responseHeaders = (etag: string | null) => ({
     ...COMMON, 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': policy,
     // The per-render script nonce changes bytes, while these facts retain semantic identity.
     ...(etag ? { ETag: `W/${etag}`, 'Cache-Control': REVALIDATE } : {}),
   });
-  // Everything a shared render's bytes depend on: the row's version, edit and metadata, who frames it, its policy and the runtime.
+  // Everything a shared render's bytes depend on: the row's version, edit and metadata, who frames it, its policy and the
+  // runtime; on a publishing host also whose host it is and the canonical address its presentation writes (its footer,
+  // its direct reads and its connect-src are in the host, the policy and the base).
   const frameKey = async (row: ArtifactHeader) => renderKey({
     kind: 'frame', base, self: pages?.self ?? null, app: pages?.site.app ?? null, search: new URL(request.url).search,
     id: row.id, version: row.version, edit: row.edit_id, updated: row.updated_at, title: row.title, description: row.description, meta: row.meta,
     live, policy, runtime: await nativeHtmlRuntimeIdentity(),
+    ...(host ? { domain: host, directReads, canonical: await canonicalFor(row) } : {}),
   });
   // An open page reading its own newest version (lib/html-runtime/live-morph) is the same view, not another. A 304 is a view.
   const counted = () => { if (!key && request.method !== 'HEAD' && !request.headers.has(LIVE_VERSION_HEADER)) void recordView(header.id, { userId: actor.userId }); };
@@ -170,7 +185,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
       // Retained only when the row rendered is the one the key was read from (it, or its live text, may have moved since).
       const retained = cacheable && !at && sameHead && page?.live === live ? await frameKey(header) : null;
       // The owner's design-system choice is page metadata, current for every version shown (not part of the source).
-      const rendered = await nativeHtmlDocument({ row: renderRow, presentation: nativeHtmlPresentation(renderRow, domain), designSystem: designSystemChoice(artifact.meta), ...(page ? { live: page.live, unsavedIds: page.unsavedIds } : {}), ...(pages ? { appOrigin: pages.site.app } : {}), ...(directReads ? { domainReads: true } : {}), ...(capture && key ? { captureKey: key } : {}), ...(retained ? { platformScriptNonce: NONCE_PLACEHOLDER } : {}) });
+      const rendered = await nativeHtmlDocument({ row: renderRow, current: !at, presentation: canonicalFor(renderRow).then(canonical => nativeHtmlPresentation(renderRow, domain, canonical)), designSystem: designSystemChoice(artifact.meta), ...(page ? { live: page.live, unsavedIds: page.unsavedIds } : {}), ...(pages ? { appOrigin: pages.site.app } : {}), ...(directReads ? { domainReads: true } : {}), ...(capture && key ? { captureKey: key } : {}), ...(retained ? { platformScriptNonce: NONCE_PLACEHOLDER } : {}) });
       counted();
       const { html } = rendered;
       if (!retained) return new Response(html, { headers: responseHeaders(etag) });

@@ -427,3 +427,27 @@ it('revalidates a personal-site page the same way under brotli',async()=>{
  const first=await server.request(`${base}/${post.id}`,{headers:br});expect(first.status).toBe(200);
  const again=await server.request(`${base}/${post.id}`,{headers:{...br,'if-none-match':first.headers.get('etag')!}});expect(again.status).toBe(304);
 });
+it('renders a personal-site page once per version for every guest, reading its row and owner once, after every access check',async()=>{
+ const user=await owner(),post=await page(user.token),server=app(),db=await getDb(),statements:string[]=[];
+ const query=db.query.bind(db);
+ vi.spyOn(db,'query').mockImplementation((async(text:string,values?:unknown[])=>{statements.push(text);return query(text,values);}) as typeof db.query);
+ const rowReads=()=>statements.filter(text=>/^\s*SELECT (?:artifacts\.)?\*[\s,]/.test(text)&&/\bFROM artifacts WHERE id = \$1/.test(text)).length;
+ const userReads=()=>statements.filter(text=>/FROM users WHERE id = \$1\s*$/.test(text)).length;
+ // Two bodies of one render differ only in their nonces.
+ const shape=(html:string)=>html.replace(/[0-9a-f]{32}/g,'N');
+ const first=await server.request(`${base}/${post.id}`);expect(first.status).toBe(200);const html=await first.text();
+ expect([rowReads(),userReads()]).toEqual([1,1]);
+ statements.length=0;
+ const again=await server.request(`${base}/${post.id}`);expect(again.status).toBe(200);const repeat=await again.text();
+ expect(rowReads()).toBe(0);expect(shape(repeat)).toBe(shape(html));expect(repeat).not.toBe(html);
+ expect(repeat).toContain('<footer data-mx-domain-footer="">');
+ vi.restoreAllMocks();
+ // The app's own anonymous copy is another body: no publishing-host footer, whichever was rendered first.
+ const raw=await server.request(`https://app.example.test/a/${post.id}/raw`);expect(raw.status).toBe(200);expect(await raw.text()).not.toContain('data-mx-domain-footer');
+ expect(await (await server.request(`${base}/${post.id}`)).text()).toContain('<footer data-mx-domain-footer="">');
+ // Another owner's host never reads this owner's render, and a page made private is gone at once, cached or not.
+ const other=await owner('bob');await setArtifact(db,post.id,{user_id:other.id});
+ const moved=await server.request(`https://bob.u.example.test/${post.id}`);expect(moved.status).toBe(200);expect(await moved.text()).toContain('https://app.example.test/@bob/');
+ await setVisibility(post.id,'private');
+ expect((await server.request(`https://bob.u.example.test/${post.id}`)).status).toBe(404);
+});

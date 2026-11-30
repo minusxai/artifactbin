@@ -10,7 +10,8 @@ import {MARKDOWN_CSS} from '../html-components/markdown-styles.ts';
 import {HTML_SYSTEM_MODES,defaultHtmlSystemName,htmlSystemMode,installationDesignSystem,isKnownHtmlSystem} from '../validation/index.ts';
 export {installationDesignSystem,setDefaultHtmlSystem,setInstallationDesignSystem} from '../validation/index.ts';
 
-/** The platform stylesheet's one address: no version or hash, so a deploy shows up on the next load (ETag + no-cache). */
+/** The platform stylesheet's one address: no version or hash, so it is fresh for ten minutes, then revalidated by its ETag
+ * while the cached copy serves (contracts url-space `CACHE_CONTROL.stylesheet`): a deploy shows within ten minutes. */
 export const PLATFORM_STYLES_PATH = '/af/styles.css';
 
 /** D17: platform font files, by name with no version or hash (lib/html-systems/fonts.server serves them, immutable). */

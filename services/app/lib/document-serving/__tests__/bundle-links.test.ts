@@ -28,14 +28,15 @@ function addressOf(html:string,tag:string,saved:{dependencyReceipts:{path:string
  expect(href,html.match(/<(?:a|link) [^>]*>/g)?.join('\n')).toBeTruthy();
  return href!.replaceAll('&amp;','&');
 }
-const ASSET_PATTERN=/^\/a\/[A-Za-z0-9]+\/assets\?dependency=[A-Za-z0-9]+&revision=1&version=1$/;
+// A current page names a file whose bytes are its own by its revision alone: a save of the page keeps the address.
+const ASSET_PATTERN=/^\/a\/[A-Za-z0-9]+\/assets\?dependency=[A-Za-z0-9]+&revision=1$/;
 const appRead=(address:string,id:string,token?:string)=>assetGet(request(address,token?{token}:{}),params(id));
 
 const DATA='{"total":42}';
 const SCRIPT='<script type="module">const data=await (await fetch(\'./data.json\')).json();document.querySelector(\'#total\').textContent=String(data.total);</script>';
 const FETCH_PAGE=`<!doctype html><html><head><title>Totals</title></head><body><p id="total">…</p>${SCRIPT}</body></html>`;
 const runtimeOf=(html:string)=>JSON.parse(new JSDOM(html).window.document.querySelector('[data-af="runtime"]')!.textContent!) as {files?:Record<string,string>};
-const ASSET=(page:string,dependency:string)=>`/a/${page}/assets?dependency=${dependency}&revision=1&version=1`;
+const ASSET=(page:string,dependency:string)=>`/a/${page}/assets?dependency=${dependency}&revision=1`;
 
 async function publishedFetch(visibility:'unlisted'|'private',name:string,entryPath='index.html',files=[file(entryPath.replace(/[^/]*$/,'')+'data.json',DATA,'application/json')]){
  return publishBundleAndOpen('script_fetch','fetch',visibility,name,FETCH_PAGE,{entryPath,files});
@@ -155,7 +156,7 @@ describe('a file a page script fetches by its path',()=>{
   // An owner host renders the same document with domain reads; the table is the same.
   const {nativeHtmlDocument}=await import('@/lib/document-serving');const {getArtifactById}=await import('@/lib/artifacts');
   const row=(await getArtifactById(saved.id))!;
-  expect((await nativeHtmlDocument({row,domainReads:true})).config.files).toEqual({'data.json':address});
+  expect((await nativeHtmlDocument({row,domainReads:true,current:true})).config.files).toEqual({'data.json':address});
  });
 
  it('maps the path as the page reads it when the page sits in a folder of its project',async()=>{

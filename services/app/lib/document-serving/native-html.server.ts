@@ -3,11 +3,12 @@ import {hasImportedSourceObservation} from '../html-runtime/server';
 import {type HtmlAssemblyInput, type HtmlRuntimeConfig, assembleHtmlPage, downloadableHtml} from '@/lib/html-runtime';
 import {buildHtmlAssets,runtimeModuleAddresses} from '@/lib/html-runtime/server';
 import {nativeHtmlAssets} from './native-html-assets.server';
-import {publishedFileTable,type PublicationRecord} from '@/lib/html-publication-bundle';
+import {publishedFileTable,revisionAddressedFiles,type PublicationRecord} from '@/lib/html-publication-bundle';
 import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { etagOf, publicRevalidatedResponse } from '@/lib/http';
+import { CACHE_CONTROL } from '@artifactbin/contracts/url-space';
 const JS='application/javascript; charset=utf-8';
 import type { ArtifactRow } from '@/lib/artifacts';
 import { scriptFingerprint } from '@/lib/html-autofix';
@@ -51,6 +52,8 @@ export interface NativeHtmlRender {
    * stored source or a shared render.
    */
   captureKey?: string;
+  /** The row is the page's head (not an archived version): files whose bytes are their own are addressed by revision alone. */
+  current?: boolean;
 }
 export interface NativeHtmlDocument { html: string; config: HtmlRuntimeConfig }
 
@@ -66,7 +69,9 @@ export async function nativeHtmlDocument(input: NativeHtmlRender, keepOfflineSql
   // A page script's fetch of a file its publication recorded reads it at the page's asset door, on every surface
   // (html-runtime page-fetch); the address is relative, so it resolves on whichever origin serves the page.
   const captureKey=input.offline?null:input.captureKey??null;
-  const files=input.offline?input.files:publishedFileTable(input.row.meta as PublicationRecord,input.row.id,input.row.version,captureKey?receipt=>`/a/${input.row.id}/assets?dependency=${receipt.id}&revision=${receipt.revision}&version=${input.row.version}&key=${encodeURIComponent(captureKey)}`:undefined);
+  // A current page's own-bytes files are read at their revision's address, as its markup names them (./native-html-assets).
+  const byRevision=input.current&&!captureKey?revisionAddressedFiles((input.row.meta as PublicationRecord).htmlPublicationDependencies):null;
+  const files=input.offline?input.files:publishedFileTable(input.row.meta as PublicationRecord,input.row.id,input.row.version,captureKey?receipt=>`/a/${input.row.id}/assets?dependency=${receipt.id}&revision=${receipt.revision}&version=${input.row.version}&key=${encodeURIComponent(captureKey)}`:byRevision?.size?receipt=>`/a/${input.row.id}/assets?dependency=${receipt.id}&revision=${receipt.revision}${byRevision.has(receipt.id)?'':`&version=${input.row.version}`}`:undefined);
   if(files&&Object.keys(files).length)config.files=files;
   const source=input.row.source??'';
   // The hosts the page declares it connects to: its core sends a GET to one through the page's own fetch door
@@ -77,7 +82,7 @@ export async function nativeHtmlDocument(input: NativeHtmlRender, keepOfflineSql
   config.scriptFingerprint=typeof stored==='string'?stored:scriptFingerprint(source);
   const portable={version:1 as const,source,...(input.appOrigin?{identity:{platformOrigin:new URL(input.appOrigin).origin,artifactId:input.row.id,baseRevision:String(input.row.version),sourceDigest:createHash('sha256').update(source).digest('hex'),dependencyIdentity:config.bindings}}:{})};
   const [rendered, core, decorate, modules] = await Promise.all([
-    input.offline ? input.renderedHtml ?? source : nativeHtmlAssets(input.row,captureKey),
+    input.offline ? input.renderedHtml ?? source : nativeHtmlAssets(input.row,{captureKey,current:input.current===true}),
     htmlCore(), input.presentation,
     // A served page names this build's runtime modules at their content addresses (immutable); an export embeds them.
     input.offline ? undefined : runtimeModuleAddresses(),
@@ -156,13 +161,16 @@ export async function nativeHtmlModuleResponse(request:Request,module:NativeHtml
  return publicRevalidatedResponse(request,source,JS);
 }
 
-/** The platform stylesheet (lib/html-systems) at its one stable address: public, revalidated on every load by its content hash.
- * `?system=NAME` answers that one system's sheet (what an offline copy or the skill's local preview inlines). */
+/** The platform stylesheet (lib/html-systems) at its one stable address: public, fresh for ten minutes and then
+ * revalidated by its content hash while the cached copy serves (contracts url-space `CACHE_CONTROL.stylesheet`), so a
+ * repeat view never waits on it before painting. `?system=NAME` answers that one system's sheet (what an offline copy
+ * or the skill's local preview inlines). */
+const CSS='text/css; charset=utf-8',sheet=(request:Request,css:string)=>publicRevalidatedResponse(request,css,CSS,CACHE_CONTROL.stylesheet);
 export async function nativeHtmlSystemsResponse(request:Request):Promise<Response>{
  const system=new URL(request.url).searchParams.get('system');
- if(system!==null)return isHtmlSystem(system)?publicRevalidatedResponse(request,htmlSystemsCss([system]),'text/css; charset=utf-8'):new Response('Not found',{status:404});
+ if(system!==null)return isHtmlSystem(system)?sheet(request,htmlSystemsCss([system])):new Response('Not found',{status:404});
  // A supplied build's sheet predates the boot's installation system: with one, the whole sheet is assembled here.
  const systems=installationDesignSystem()?htmlSystemsCss():(await htmlAssets()).systems;
  if(!systems)return new Response('Not found',{status:404});
- return publicRevalidatedResponse(request,systems,'text/css; charset=utf-8');
+ return sheet(request,systems);
 }
