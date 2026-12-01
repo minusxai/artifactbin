@@ -3,6 +3,11 @@
  * verification key by issuer and allowed Origin. Each issuer has one audience and one live parent ceiling. Each group's
  * parent_handles runs outermost first and must resolve inside that ceiling. The receiver checks audience and time,
  * spends the jti once, then writes identities and membership changes in ../identity-store/trusted-sign-in.
+ *
+ * Handles an issuer signs (handle subjects, previous_handle, group and parent handles, active_group) have each run of
+ * underscores collapsed to one before they are checked: issuers that hashed ids into `prefix__<hash>` keep working
+ * under the handle rule that forbids `__`. Two signed handles that differ only in underscores name the same person or
+ * group; a collapsed group handle that already carries another tenancy is refused (../identity-store/trusted-sign-in).
  */
 import {createPublicKey, verify, type KeyObject} from 'node:crypto';
 import {isValidHandle} from '@artifactbin/contracts/handles';
@@ -70,7 +75,11 @@ function isOrigin(value: string): boolean {
   try { const url = new URL(value); return (url.protocol === 'https:' || url.protocol === 'http:') && url.origin === value; } catch { return false; }
 }
 
-export interface TrustedGroup { handle: string; name?: string; tenancyId: string; parentHandles: string[] }
+/** `collapsed`: the signed handle had a run of underscores, so it may name a group another signed handle created. */
+export interface TrustedGroup { handle: string; name?: string; tenancyId: string; parentHandles: string[]; collapsed?: boolean }
+
+/** A signed handle with each run of underscores made one (the module header says why); anything else unchanged. */
+const collapseSignedHandle = <T>(value: T): T => (typeof value === 'string' ? value.replace(/_{2,}/g, '_') : value) as T;
 export interface TrustedClaims {
   issuer: TrustedIssuer; subject: string; groups: TrustedGroup[]; activeGroup?: string;
   name?: string; previousHandle?: string; jti: string;
@@ -107,15 +116,17 @@ function membershipClaims(payload: Record<string, unknown>): Pick<TrustedClaims,
   const handles = new Set<string>();
   for (const [index, entry] of list.entries()) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return `group_${index}:not_an_object`;
-    const {handle, name, tenancy_id, parent_handles} = entry;
+    const {handle: signed, name, tenancy_id} = entry;
+    const handle = collapseSignedHandle(signed);
+    const parent_handles = Array.isArray(entry.parent_handles) ? entry.parent_handles.map(collapseSignedHandle) : entry.parent_handles;
     if (typeof handle !== 'string' || !isValidHandle(handle)) return `group_${index}:handle`;
     if (handles.has(handle)) return `group_${index}:duplicate_handle`;
     if (!plain(tenancy_id,200)) return `group_${index}:tenancy_id`;
     if (!validPath(parent_handles) || parent_handles.includes(handle)) return `group_${index}:parent_handles`;
     handles.add(handle);
-    groups.push({handle, name:displayName(name), tenancyId:tenancy_id, parentHandles:parent_handles});
+    groups.push({handle, name:displayName(name), tenancyId:tenancy_id, parentHandles:parent_handles, ...(handle !== signed ? {collapsed:true} : {})});
   }
-  const active = payload.active_group;
+  const active = collapseSignedHandle(payload.active_group);
   if (active !== undefined && (typeof active !== 'string' || !handles.has(active))) return 'active_group';
   return {groups, activeGroup: typeof active === 'string' ? active : groups[0]?.handle};
 }
@@ -153,8 +164,8 @@ export function createTrustedTokenVerifier(issuers: ReadonlyMap<string, TrustedI
         : exp <= iat || exp - iat > MAX_LIFETIME_S ? 'lifetime' : !plain(jti, 200) ? 'jti' : !plain(sub, 254) ? 'sub' : null;
       if (claimFault) return {ok: false, refusal: 'invalid_token', reason: claimFault, issuer: issuerName, ...times};
       // Every check above held: plain() proved jti and sub strings, `timed` the two numbers.
-      const subject = sub as string, expires = exp as number;
-      const previousHandle = payload.previous_handle;
+      const subject = (sub as string).includes('@') ? sub as string : collapseSignedHandle(sub as string), expires = exp as number;
+      const previousHandle = collapseSignedHandle(payload.previous_handle);
       if (previousHandle !== undefined && (typeof previousHandle !== 'string' || !isValidHandle(previousHandle) || !subject.includes('@')))
         return {ok:false, refusal:'invalid_token', reason:'previous_handle', issuer: issuerName};
       const membership = membershipClaims(payload);

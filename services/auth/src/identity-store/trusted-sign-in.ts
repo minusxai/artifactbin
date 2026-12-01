@@ -253,6 +253,8 @@ async function ensureGroup(tx: Queryable, input: TrustedPerson, claim: TrustedGr
     `SELECT id,parent_id,deleted_at,trusted_issuer,tenancy_id FROM ${t.groups} WHERE handle=$1 FOR UPDATE`, [claim.handle])).rows[0];
   if (existing) {
     if (existing.deleted_at || existing.trusted_issuer !== input.issuer || existing.parent_id !== parentId) throw new Refused('group_conflict');
+    // A collapsed handle (../identity/trusted-issuers) never moves a group to another tenant: it may be another signed handle's group.
+    if (claim.collapsed && existing.tenancy_id !== claim.tenancyId) throw new Refused('group_conflict');
     if (existing.tenancy_id !== claim.tenancyId) {
       await tx.query(`UPDATE ${t.groups} SET tenancy_id=$2 WHERE id=$1`, [existing.id, claim.tenancyId]);
       await tx.query(`INSERT INTO ${t.host_tenancy_changes}(group_id,issuer,person_id,previous_tenancy_id,tenancy_id)
