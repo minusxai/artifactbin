@@ -33,8 +33,7 @@ import { artifactLink } from '../lib/artifact-link';
 type Actions = 'none' | 'share' | 'full';
 interface Props {
   rows: ShelfRow[];
-  liked?: boolean;
-  onLiked?: (value: boolean) => void;
+  personalFilter?: { value: string; onChange: (value: string) => void; likedRows: ShelfRow[] };
   groupId?: string | null;
   actions?: Actions;
   scopeParentId?: string | null;
@@ -48,7 +47,7 @@ interface Props {
 }
 const nameOf = (row: ShelfRow) => row.title ?? row.id;
 const VISIBILITIES = ['public', 'unlisted', 'private'];
-const visibilityOptions = ['all', ...VISIBILITIES].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
+const personalOptions = ['all', ...VISIBILITIES, 'liked'].map(value => ({ value, label: value[0].toUpperCase() + value.slice(1) }));
 
 function Visibility(props: { row: ShelfRow }): JSX.Element {
   return <Show when={props.row.visibility}><Tooltip content={props.row.visibility}><span role="img" tabIndex={0} aria-label={`${nameOf(props.row)} is ${props.row.visibility}`} class="relative z-10 inline-flex shrink-0 bg-surface/85"><Badge><VisibilityGlyph visibility={props.row.visibility} /></Badge></span></Tooltip></Show>;
@@ -136,14 +135,23 @@ export default function Shelf(props: Props): JSX.Element {
   const [creating, setCreating] = createSignal(false);
   const all = createMemo(() => { revision(); return [...props.rows.filter(row => !removed().includes(row.id)), ...added()]; });
   const scoped = createMemo(() => props.scopeParentId === undefined ? all() : all().filter(row => parentOfRow(row) === props.scopeParentId));
-  const [visibility, setVisibility] = createSignal('all');
-  const filtered = createMemo(() => {
-    const needle = query().trim().toLowerCase();
-    const selected = props.onLiked ? (visibility() === 'all' ? [] : [visibility()]) : filters();
-    return scoped().filter(row => `${row.title ?? ''} ${row.id}`.toLowerCase().includes(needle)
-      && (!selected.length || selected.includes(row.visibility ?? '')));
+  const selection = () => props.personalFilter?.value ?? 'all';
+  const needle = createMemo(() => query().trim().toLowerCase());
+  const matchesQuery = (row: ShelfRow) => `${row.title ?? ''} ${row.id}`.toLowerCase().includes(needle());
+  const shelf = createMemo(() => {
+    if (selection() === 'liked') return buildShelf<ShelfRow>([]);
+    const selected = props.personalFilter ? (selection() === 'all' ? [] : [selection()]) : filters();
+    return buildShelf(scoped().filter(row => matchesQuery(row) && (!selected.length || selected.includes(row.visibility ?? ''))));
   });
-  const shelf = createMemo(() => props.liked ? { documents: filtered(), folders: [] } : buildShelf(filtered()));
+  const ownedDocuments = createMemo(() => new Map(shelf().documents.map(row => [row.id, row])));
+  const likedDocuments = createMemo(() => {
+    if (!props.personalFilter || (selection() !== 'all' && selection() !== 'liked')) return [];
+    return props.personalFilter.likedRows.filter(row => !removed().includes(row.id)).map(row => ownedDocuments().get(row.id) ?? row).filter(matchesQuery);
+  });
+  const documents = createMemo(() => {
+    const likedIds = new Set(likedDocuments().map(row => row.id));
+    return [...likedDocuments(), ...shelf().documents.filter(row => !likedIds.has(row.id))];
+  });
   const folders = createMemo(() => all().filter(row => row.format === 'folder'));
   const availableFilters = createMemo(() => VISIBILITIES.filter(value => scoped().some(row => row.visibility === value)));
   const toggle = (value: string) => { setFilters(current => current.includes(value) ? current.filter(item => item !== value) : [...current, value]); setPage(0); };
@@ -160,16 +168,40 @@ export default function Shelf(props: Props): JSX.Element {
     setAdded(current => [...current, { id: body.id, url: body.url ?? `/a/${body.id}`, title: body.title ?? title, format: 'folder', version: body.version ?? 1, visibility: body.visibility ?? 'private', updated_at: body.updated_at ?? new Date().toISOString(), parent_id: body.parent_id ?? props.parentId ?? null }]);
     setName(''); setNaming(false); pageDataChanged();
   };
-  const docs = () => shelf().documents.slice(view() === 'list' ? page() * 10 : 0, view() === 'list' ? page() * 10 + 10 : undefined);
+  const pageCount = () => Math.ceil(documents().length / 10);
+  const currentPage = () => Math.min(page(), Math.max(0, pageCount() - 1));
+  const start = () => view() === 'list' ? currentPage() * 10 : 0;
+  const documentPage = createMemo(() => documents().slice(start(), view() === 'list' ? start() + 10 : undefined));
+  const likedOnPage = () => Math.max(0, likedDocuments().length - start());
+  const DocumentSection = (section: { rows: ShelfRow[]; liked?: boolean }): JSX.Element => {
+    const level = (row: ShelfRow) => section.liked && !ownedDocuments().has(row.id) ? 'none' : props.actions ?? 'none';
+    const listLabel = () => view() === 'grid' ? 'grid' : 'list';
+    return <Show when={section.rows.length}><section aria-label={section.liked ? 'Liked' : 'Artifacts'} class={section.liked ? 'mb-6' : undefined}>
+      <div class="mb-2"><MicroLabel>{section.liked ? 'liked' : 'artifacts'}</MicroLabel></div>
+      <ul aria-label={section.liked ? `Liked artifact ${listLabel()}` : `Artifact ${listLabel()}`} class={view() === 'grid' ? 'grid grid-cols-2 gap-3 lg:grid-cols-4' : 'flex flex-col gap-2'}>
+        <For each={section.rows}>{row => <li class={view() === 'grid' ? 'group relative min-w-0 rounded-md p-3 hover:bg-raised/60' : 'group relative'}>
+          <Show when={view() === 'grid'} fallback={<Panel padding="none" class="flex items-center gap-3 px-3 py-2">
+            <a {...artifactLink(row.url, row.format)} aria-label={`Open ${nameOf(row)}`} class="flex min-w-0 flex-1 items-center gap-2 font-mono text-sm font-medium text-fg hover:text-accent"><img src={`/a/${row.id}/export?format=jpg&mode=card&v=${row.version}&r=${CARD_RENDER_GENERATION}`} alt="" width={24} height={24} loading="lazy" class="size-6 shrink-0 rounded-sm border border-edge bg-raised object-cover object-top" /><span class="truncate">{nameOf(row)}</span></a>
+            <Show when={props.showVisibility !== false}><Visibility row={row} /></Show>
+            <span class="font-mono text-micro text-faint">{timeAgo(row.updated_at)}</span>
+            <RowActions groupId={props.groupId} row={row} level={level(row)} folders={folders()} childCount={0} onRemoved={remove} onChanged={() => setRevision(value => value + 1)} />
+          </Panel>}>
+            <ArtifactCover row={row} showVisibility={props.showVisibility !== false}>
+              <RowActions groupId={props.groupId} row={row} level={level(row)} folders={folders()} childCount={0} onRemoved={remove} onChanged={() => setRevision(value => value + 1)} />
+            </ArtifactCover>
+          </Show>
+        </li>}</For>
+      </ul>
+    </section></Show>;
+  };
   return <div aria-label="Shelf" class="min-w-0">
     <Panel padding="none" class="mb-5 flex flex-col gap-2 px-3 py-1.5 sm:flex-row sm:flex-wrap sm:items-center">
       <div class="min-w-0 sm:flex-1"><SearchField label="Search artifacts" value={query()} onValue={value => { setQuery(value); setPage(0); props.onQuery?.(value); }} /></div>
       <div class="flex flex-wrap items-center gap-2 sm:contents">
-        <Show when={props.onLiked}>
-          <Select size="sm" ariaLabel={`Artifact visibility, ${visibility()}`} value={visibility()} class="w-24" options={visibilityOptions} onChange={value => { setVisibility(value); setPage(0); }} />
-          <Button size="sm" variant="secondary" pressed={props.liked} onClick={() => { setPage(0); props.onLiked?.(!props.liked); }}>Liked by me</Button>
+        <Show when={props.personalFilter}>
+          <Select size="sm" ariaLabel={`Filter artifacts, ${selection()}`} value={selection()} class="w-24" options={personalOptions} onChange={value => { setPage(0); props.personalFilter?.onChange(value); }} />
         </Show>
-        <Show when={!props.onLiked && availableFilters().length >= 2}><For each={availableFilters()}>{value => <Button size="sm" variant="ghost" aria-label={`Filter ${value}`} pressed={filters().includes(value)} onClick={() => toggle(value)}>{value}</Button>}</For></Show>
+        <Show when={!props.personalFilter && availableFilters().length >= 2}><For each={availableFilters()}>{value => <Button size="sm" variant="ghost" aria-label={`Filter ${value}`} pressed={filters().includes(value)} onClick={() => toggle(value)}>{value}</Button>}</For></Show>
         <ToggleGroup label="Shelf view" iconOnly value={view()} onChange={next => setView(next as 'grid' | 'list')} class="ml-auto shrink-0 border-l border-edge pl-1.5"
           options={[{ value: 'grid', label: 'Grid view', icon: () => <GridIcon size={14} /> }, { value: 'list', label: 'List view', icon: () => <ListIcon size={14} /> }]} />
         <Show when={props.canCreateFolders}>
@@ -180,6 +212,7 @@ export default function Shelf(props: Props): JSX.Element {
         </Show>
       </div>
     </Panel>
+    <DocumentSection rows={documentPage().slice(0, likedOnPage())} liked />
     <Show when={shelf().folders.length}><section aria-label="Folders" class="relative z-20 mb-6"><div class="mb-2"><MicroLabel>folders</MicroLabel></div><ul class={view() === 'grid' ? 'grid grid-cols-2 gap-3 lg:grid-cols-4' : 'grid grid-cols-1 gap-3 sm:grid-cols-2'}><For each={shelf().folders}>{row => {
       const papers = () => all().filter(item => parentOfRow(item) === row.id && item.format === 'html').slice(0, 5);
       return <li class={view() === 'grid' ? 'group relative rounded-md p-3 hover:bg-raised/60' : 'group relative min-w-0'}>
@@ -196,24 +229,8 @@ export default function Shelf(props: Props): JSX.Element {
         </Show>
       </li>;
     }}</For></ul></section></Show>
-    <Show when={docs().length}><section aria-label="Artifacts">
-      <div class="mb-2"><MicroLabel>artifacts</MicroLabel></div>
-      <ul aria-label={view() === 'grid' ? 'Artifact grid' : 'Artifact list'} class={view() === 'grid' ? 'grid grid-cols-2 gap-3 lg:grid-cols-4' : 'flex flex-col gap-2'}>
-        <For each={docs()}>{row => <li class={view() === 'grid' ? 'group relative min-w-0 rounded-md p-3 hover:bg-raised/60' : 'group relative'}>
-          <Show when={view() === 'grid'} fallback={<Panel padding="none" class="flex items-center gap-3 px-3 py-2">
-            <a {...artifactLink(row.url, row.format)} aria-label={`Open ${nameOf(row)}`} class="flex min-w-0 flex-1 items-center gap-2 font-mono text-sm font-medium text-fg hover:text-accent"><img src={`/a/${row.id}/export?format=jpg&mode=card&v=${row.version}&r=${CARD_RENDER_GENERATION}`} alt="" width={24} height={24} loading="lazy" class="size-6 shrink-0 rounded-sm border border-edge bg-raised object-cover object-top" /><span class="truncate">{nameOf(row)}</span></a>
-            <Show when={props.showVisibility !== false}><Visibility row={row} /></Show>
-            <span class="font-mono text-micro text-faint">{timeAgo(row.updated_at)}</span>
-            <RowActions groupId={props.groupId} row={row} level={props.actions ?? 'none'} folders={folders()} childCount={0} onRemoved={remove} onChanged={() => setRevision(value => value + 1)} />
-          </Panel>}>
-            <ArtifactCover row={row} showVisibility={props.showVisibility !== false}>
-              <RowActions groupId={props.groupId} row={row} level={props.actions ?? 'none'} folders={folders()} childCount={0} onRemoved={remove} onChanged={() => setRevision(value => value + 1)} />
-            </ArtifactCover>
-          </Show>
-        </li>}</For>
-      </ul>
-    </section></Show>
-    <Show when={view() === 'list' && shelf().documents.length > 10}><div class="mt-3 flex items-center justify-between font-mono text-xs"><span aria-label="Page range">{page() * 10 + 1}-{Math.min((page() + 1) * 10, shelf().documents.length)} of {shelf().documents.length}</span><span class="flex gap-2"><Button size="sm" variant="secondary" aria-label="Previous page" disabled={page() === 0} onClick={() => setPage(value => value - 1)}>Previous</Button><Button size="sm" variant="secondary" aria-label="Next page" disabled={(page() + 1) * 10 >= shelf().documents.length} onClick={() => setPage(value => value + 1)}>Next</Button></span></div></Show>
-    <Show when={!shelf().folders.length && !shelf().documents.length && (query() || filters().length || visibility() !== 'all')}><p aria-label="No matches" class="font-mono text-xs text-faint">nothing matches the active {query() ? 'search' : 'filters'}</p></Show>
+    <DocumentSection rows={documentPage().slice(likedOnPage())} />
+    <Show when={view() === 'list' && pageCount() > 1}><div class="mt-3 flex items-center justify-between font-mono text-xs"><span aria-label="Page range">{start() + 1}-{start() + documentPage().length} of {documents().length}</span><span class="flex gap-2"><Button size="sm" variant="secondary" aria-label="Previous page" disabled={currentPage() === 0} onClick={() => setPage(currentPage() - 1)}>Previous</Button><Button size="sm" variant="secondary" aria-label="Next page" disabled={currentPage() + 1 >= pageCount()} onClick={() => setPage(currentPage() + 1)}>Next</Button></span></div></Show>
+    <Show when={!shelf().folders.length && !documents().length && (query() || filters().length || (selection() !== 'all' && selection() !== 'liked'))}><p aria-label="No matches" class="font-mono text-xs text-faint">nothing matches the active {query() ? 'search' : 'filters'}</p></Show>
   </div>;
 }

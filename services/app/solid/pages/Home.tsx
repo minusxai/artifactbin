@@ -92,17 +92,18 @@ function PersonalHomePage(props:{core:PersonalCore;defaultControl?:JSX.Element})
   const empty = () => Boolean(account() && account()!.artifacts.length === 0 && account()!.shared.length === 0 && !detail()?.stats?.assets);
   const failed = () => wrongAccount() || Boolean(core.error());
   const greeting = () => { const name = session()?.user?.name?.trim() || session()?.user?.email?.split('@')[0] || ''; return `${name ? `hi ${name}, l` : 'l'}et’s create your first artifact!`; };
-  const [liked, setLiked] = createSignal(false);
-  const likes = usePageData<{ accountId: string; artifacts: ShelfRow[] }>('/api/page/home?part=liked', { enabled: liked });
-  const likedRows = () => !likes.pending() && !likes.error() && likes.data()?.accountId === account()?.accountId ? likes.data()?.artifacts ?? [] : [];
-  const refreshLikes = () => { if (liked()) void likes.refresh(true); };
+  const [filter, setFilter] = createSignal('all');
+  const liked = () => filter() === 'liked';
+  const likes = usePageData<{ accountId: string; artifacts: ShelfRow[] }>('/api/page/home?part=liked', { enabled: () => Boolean(account()) });
+  const likedRows = () => !likes.error() && likes.data()?.accountId === account()?.accountId ? likes.data()?.artifacts ?? [] : [];
+  const refreshLikes = () => { if (account()) void likes.refresh(true); };
   onMount(() => {
     window.addEventListener('focus', refreshLikes);
     onCleanup(() => window.removeEventListener('focus', refreshLikes));
   });
   const toolbarShelf = () => <>
-    <Shelf rows={liked() ? likedRows() : account()?.artifacts ?? []} actions={liked() ? 'none' : 'full'}
-      scopeParentId={liked() ? undefined : null} liked={liked()} onLiked={setLiked} onQuery={setSharedQuery} />
+    <Shelf rows={account()?.artifacts ?? []} actions="full" scopeParentId={null}
+      personalFilter={{ value: filter(), onChange: setFilter, likedRows: likedRows() }} onQuery={setSharedQuery} />
     <Show when={liked()}><Show when={!likes.pending()} fallback={<p role="status">Loading liked artifacts…</p>}>
       <Show when={!likes.error()} fallback={<p role="alert">Could not load liked artifacts. <Button size="sm" variant="link" onClick={refreshLikes}>Retry</Button></p>}>
         <Show when={!likedRows().length}><p>No liked artifacts.</p></Show>
