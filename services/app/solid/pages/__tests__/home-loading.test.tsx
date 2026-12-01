@@ -40,9 +40,9 @@ it.each(['core', 'insights'])('refuses a mismatched %s account stamp', async par
   open(); await screen.findByLabelText('Retry workspace'); expect(screen.queryByLabelText('Open Private document')).toBeNull();
 });
 
-it('paints core before deferred insights and restores it on remount', async () => {
+it('paints core before deferred insights and likes and restores it on remount', async () => {
   const pending = deferred(); let visits = 0;
-  homeFetch(fetchRoutes({ '/api/page/home?part=insights': () => pending.promise, '/api/page/home*': () => ++visits === 1 ? response(core) : pending.promise }, { session, fallback: () => response({}) }));
+  homeFetch(fetchRoutes({ '/api/page/home?part=insights': () => pending.promise, '/api/page/home?part=liked': () => pending.promise, '/api/page/home?part=core': () => ++visits === 1 ? response(core) : pending.promise }, { session, fallback: () => response({}) }));
   const view = open(); expect(screen.getByLabelText('Loading workspace')).toBeInTheDocument(); await screen.findByLabelText('Open Private document');
   expect(screen.getByLabelText('Loading workspace insights')).toBeInTheDocument(); expect(screen.queryByLabelText('Dashboard metrics')).toBeNull();
   view.remount(); expect(screen.getByLabelText('Open Private document')).toBeInTheDocument(); await waitFor(() => expect(visits).toBe(2));
@@ -72,7 +72,7 @@ it('shows a retryable core failure', async () => {
 
 it('revokes private rows immediately on identity reload despite late responses', async () => {
   const old = deferred(); let visits = 0; let identity: unknown = session;
-  homeFetch(fetchRoutes({ '/api/page/session': () => response(identity), '/api/page/home?part=insights': () => old.promise, '/api/page/home*': () => ++visits === 1 ? response(core) : old.promise }, { fallback: () => response({}) }));
+  homeFetch(fetchRoutes({ '/api/page/session': () => response(identity), '/api/page/home?part=insights': () => old.promise, '/api/page/home?part=core': () => ++visits === 1 ? response(core) : old.promise }, { fallback: () => response({}) }));
   const view = open(); await screen.findByLabelText('Open Private document'); view.remount(); identity = { kind: 'none', user: null };
   fireEvent.click(screen.getByLabelText('Reload identity')); expect(screen.queryByLabelText('Open Private document')).toBeNull();
   old.resolve(response(core)); await waitFor(() => expect(screen.queryByLabelText('Open Private document')).toBeNull());
@@ -95,7 +95,7 @@ it('rejects late responses from a prior account', async () => {
   homeFetch(fetchRoutes({
     '/api/page/session': () => response({ ...session, user: { id: owner, email: `${owner}@example.com` } }),
     '/api/page/home?part=insights': () => owner === 'one' ? oldInsights.promise : response({ signedIn: true, accountId: 'two' }),
-    '/api/page/home*': () => owner === 'two' ? response(next) : ++visits === 1 ? response(core) : oldCore.promise,
+    '/api/page/home?part=core': () => owner === 'two' ? response(next) : ++visits === 1 ? response(core) : oldCore.promise,
   }, { fallback: () => response({}) }));
   const view = open(); await screen.findByLabelText('Open Private document'); view.remount(); owner = 'two'; fireEvent.click(screen.getByLabelText('Reload identity'));
   await screen.findByLabelText('Open Next account document'); oldCore.resolve(response(core)); oldInsights.resolve(response({ signedIn: true, accountId: 'one' }));
@@ -106,7 +106,7 @@ it('an older same-account refresh cannot overwrite the newer shelf', async () =>
   const old = deferred(); let visits = 0;
   homeFetch(fetchRoutes({
     '/api/page/home?part=insights': { signedIn: true, accountId: 'one' },
-    '/api/page/home*': () => ++visits === 2 ? old.promise : response(visits === 1 ? core : { ...core, artifacts: [{ ...core.artifacts[0], title: 'Newest document' }] }),
+    '/api/page/home?part=core': () => ++visits === 2 ? old.promise : response(visits === 1 ? core : { ...core, artifacts: [{ ...core.artifacts[0], title: 'Newest document' }] }),
   }, { session, fallback: () => response({}) }));
   open(); await screen.findByLabelText('Open Private document'); window.dispatchEvent(new Event(REFRESH_EVENT)); window.dispatchEvent(new Event(REFRESH_EVENT));
   await screen.findByLabelText('Open Newest document'); old.resolve(response(core)); expect(screen.getByLabelText('Open Newest document')).toBeInTheDocument();
