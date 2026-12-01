@@ -194,26 +194,46 @@ it('puts creation and all workspace destinations in the left navigation, separat
   expect(screen.getByLabelText('Dashboard rail')).not.toContainElement(screen.getByRole('button', { name: 'Create' }));
 });
 
-it('filters the liked collection independently with the visibility keyboard picker', async () => {
-  const liked = { ...doc('external'), visibility: 'unlisted' };
-  workspaceFetch(fetchRoutes({ '/api/page/home?part=core': core, '/api/page/home?part=liked': { accountId:'one', artifacts:[...Array.from({ length: 12 }, (_, i) => doc('prior' + i)), liked] } }, { session, fallback: () => response(richInsights) }));
+it('shows liked artifacts above folders, then switches collections with the keyboard picker', async () => {
+  const own = core.artifacts[0];
+  const folder = { ...doc('folder'), format: 'folder' };
+  const external = { ...doc('external'), visibility: 'unlisted' };
+  const liked = [own, ...Array.from({ length: 11 }, (_, i) => doc('prior' + i)), external];
+  workspaceFetch(fetchRoutes({
+    '/api/page/home?part=core': { ...core, artifacts: [own, folder, doc('regular')] },
+    '/api/page/home?part=liked': { accountId: 'one', artifacts: liked },
+  }, { session, fallback: () => response(richInsights) }));
   open();
-  const toggle = await screen.findByRole('button', { name:'Liked by me' });
-  fireEvent.click(toggle);
-  await screen.findByLabelText('Open Doc external');
+
+  const likedSection = await screen.findByRole('region', { name: 'Liked' });
+  const folders = screen.getByRole('region', { name: 'Folders' });
+  expect(likedSection.compareDocumentPosition(folders) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(within(likedSection).getByRole('link', { name: 'Open Doc external' })).toBeInTheDocument();
+  expect(within(likedSection).getByRole('button', { name: 'More actions for Private document' })).toBeInTheDocument();
+  expect(screen.getAllByRole('link', { name: 'Open Private document' })).toHaveLength(1);
+  expect(screen.queryByRole('button', { name: 'Liked by me' })).toBeNull();
+
+  const picker = screen.getByRole('button', { name: /Filter artifacts/ });
+  for (const key of ['ArrowDown', 'End', 'Enter']) fireEvent.keyDown(picker, { key });
+  expect(picker).toHaveTextContent('Liked');
+  expect(screen.queryByRole('region', { name: 'Folders' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Open Doc regular' })).toBeNull();
+
   fireEvent.click(screen.getByRole('button', { name: 'List view' }));
-  expect(screen.queryByLabelText('Open Doc external')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Open Doc external' })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(screen.getByRole('link', { name: 'Open Doc external' })).toBeInTheDocument();
   const search = screen.getByRole('searchbox', { name: 'Search artifacts' });
   fireEvent.input(search, { target: { value: 'external' } });
-  expect(screen.getByLabelText('Open Doc external')).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Open Doc external' })).toBeInTheDocument();
   fireEvent.input(search, { target: { value: '' } });
-  expect(toggle).toHaveAttribute('aria-pressed','true');
-  const picker = screen.getByRole('button', { name:/Artifact visibility/ });
+
+  for (const key of ['ArrowDown', 'ArrowUp', 'Enter']) fireEvent.keyDown(picker, { key });
+  expect(picker).toHaveTextContent('Private');
+  expect(screen.queryByRole('region', { name: 'Liked' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Open Private document' })).toBeInTheDocument();
+
+  for (const key of ['ArrowDown', 'Home', 'Enter']) fireEvent.keyDown(picker, { key });
   expect(picker).toHaveTextContent('All');
-  for (const key of ['ArrowDown','End','Enter']) fireEvent.keyDown(picker, { key });
-  expect(picker).toHaveTextContent('Private');
-  expect(screen.queryByLabelText('Open Doc external')).toBeNull();
-  fireEvent.click(toggle);
-  await screen.findByLabelText('Open Private document');
-  expect(picker).toHaveTextContent('Private');
+  expect(within(screen.getByRole('region', { name: 'Liked' })).getByRole('list', { name: 'Liked artifact list' })).toBeInTheDocument();
 });
