@@ -12,7 +12,7 @@ import type { AccessActor } from '@/lib/accounts';
 import {DatasetError} from '../datasets';
 import { notifyArtifactSql } from './table';
 import { ownerPredicate, type ArtifactRow } from '@/lib/artifact-access';
-import {COMPANY_ROOT_OWNS_NO_PAGES,isCompanyRoot,mailGroupChanges,recordGroupMutation,getGroupRole} from '../groups';
+import {COMPANY_ROOT_OWNS_NO_PAGES,isCompanyRoot,mailGroupChanges,recordGroupMutation,actorGroupRole} from '../groups';
 import type {GroupChange} from '@artifactbin/contracts/identity-module';
 import {sameOwner,transferSet} from './transfer-dependencies';
 import {endQueryApprovals} from '@/lib/query-approvals';
@@ -74,5 +74,7 @@ export async function transferArtifact(actor:AccessActor,id:string,destination:A
 
 /** The actor directly edits the live group, read at decision time (identity rows are never locked by the app). */
 async function requireTransferGroup(tx:Queryable,actor:AccessActor,id:string):Promise<void>{
- if(!canEditGroupContent(await getGroupRole(actor.userId,id,tx)))throw new DatasetError('Destination requires group Admin access',403);
+ // The actor's role there, acting or not (lib/groups `actorGroupRole`); a legacy editor level edits no group content.
+ const role=await actorGroupRole(actor,id,tx);
+ if(!canEditGroupContent(role==='editor'?'member':role))throw new DatasetError('Destination requires group Admin access',403);
 }

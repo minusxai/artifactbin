@@ -51,7 +51,7 @@ export async function GET(request: Request, ctx: { params: Promise<{ user: strin
   // is no listing below the handle any more, so it is the uniform 404 — the
   // same answer an unreadable id-path falls through to.
   if (path.length > 0) return notFound();
-  const group = await getGroupDetail(actor.userId, handle);
+  const group = await getGroupDetail(actor.userId, handle, actor.acting);
   if (group) return json({kind:'group',handle:group.group.id},200,{'Cache-Control':'no-store'});
   const owner = await getUserByUsername(handle);
   if (!owner) return notFound();

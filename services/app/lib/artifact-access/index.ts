@@ -8,7 +8,7 @@
  */
 export type { ArtifactRow, Scope } from './scopes';
 export {
-  LIVE_ARTIFACT_SQL, SHARE_PREDICATE, annotationScope, commentMonitorScope, editorScope, groupMemberPredicate, ownerPredicate, ownerScope,
+  LIVE_ARTIFACT_SQL, SHARE_PREDICATE, actingAudiencePredicate, actingSharePredicate, annotationScope, commentMonitorScope, editorScope, groupMemberPredicate, ownerPredicate, ownerScope,
   policyReaderSql, reactionScope, sharingScope, writerFor,
 } from './scopes';
 export { documentEditorReaches, effectiveRole, holdsCreatingToken, linkRoleOf, managesSharing, ownsArtifact, reachesAsAccount, roleWithoutLink } from './access';

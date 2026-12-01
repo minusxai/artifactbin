@@ -132,7 +132,8 @@ function audienceSegment(audience: ExportReader | null): string {
   // A group's sign-in: its render read as that group at that level, kept apart from every person's and the other level's.
   if (audience?.principalGroup) return `-a${createHmac('sha256', AUTH_SECRET).update('export-audience/v1\0').update(JSON.stringify([`g:${audience.principalGroup.id}:${audience.principalGroup.role}`, null])).digest('hex').slice(0, 16)}`;
   if (!audience || (!audience.userId && !audience.tokenId)) return '';
-  const who = JSON.stringify([audience.userId ? `u:${audience.userId}` : `t:${audience.tokenId}`, audience.email ?? null]);
+  // A person's render while acting (contracts acting) read with a Member's access: kept apart from their own, absent otherwise.
+  const who = JSON.stringify([audience.userId ? `u:${audience.userId}` : `t:${audience.tokenId}`, audience.email ?? null, ...(audience.acting ? [`acting:${audience.acting.groupId}:${audience.acting.role}`] : [])]);
   return `-a${createHmac('sha256', AUTH_SECRET).update('export-audience/v1\0').update(who).digest('hex').slice(0, 16)}`;
 }
 

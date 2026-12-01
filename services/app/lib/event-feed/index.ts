@@ -17,7 +17,7 @@
 import { createHash } from 'node:crypto';
 import { EVENT_CATEGORIES, EVENT_FEED_MAX_WAIT_SECONDS, EVENT_FEED_SCHEMA_VERSION, EVENT_FEED_TYPES, type EventFeedEvent, type EventFeedPage, type EventFeedType } from '@artifactbin/contracts/event-feed';
 import type { EventOrigin } from '@artifactbin/contracts/events';
-import { accountOf, type AccessActor } from '@/lib/accounts';
+import { accountOf, actingKey, type AccessActor } from '@/lib/accounts';
 import { commentMonitorScope } from '@/lib/artifact-access';
 import { EVENTS_SCHEMA, getDb, publishEventOutbox } from '@/lib/platform';
 
@@ -100,7 +100,7 @@ const EVENTS = `${EVENTS_SCHEMA}.events`;
 
 /** A cursor is bound to the caller and the filter: `{v, s: scope, p: position}`, base64url JSON. */
 const scopeOf = (actor: AccessActor, query: EventFeedQuery) => createHash('sha256')
-  .update(JSON.stringify([actor.principalGroup ? accountOf(actor) : actor.userId ?? actor.tokenId, query.artifactId, [...query.types].sort()])).digest('hex').slice(0, 32);
+  .update(JSON.stringify([actor.principalGroup ? accountOf(actor) : actor.userId ?? actor.tokenId, query.artifactId, [...query.types].sort(), ...(actor.acting ? [actingKey(actor)] : [])])).digest('hex').slice(0, 32);
 const encode = (scope: string, position: bigint) => Buffer.from(JSON.stringify({ v: 1, s: scope, p: String(position) })).toString('base64url');
 const POSITION = /^(0|[1-9]\d{0,17})$/;
 function decode(raw: string, scope: string): bigint {

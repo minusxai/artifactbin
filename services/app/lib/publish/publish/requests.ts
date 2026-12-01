@@ -10,7 +10,7 @@ import type {ParsedHtml} from '@/lib/html-page/html-source';
 import { trackEvent } from '@/lib/analytics';
 import {authorizeDatasetBinding,DatasetBindingUnsupportedError} from '@/lib/dataset-access';
 import type {HtmlDatasetLink, HtmlDeclaredQuery, HtmlDefaultConnectionLink, HtmlLiveDatasetLink} from '@artifactbin/contracts/html-page';
-import {getGroupRole} from '@/lib/groups';
+import {actorGroupRole} from '@/lib/groups';
 import {hasDefaultConnection} from '@/lib/connections';
 import {LiveDatasetRefusal,livePageDeclarations,prepareLiveDataset,withoutSecrets} from '@/lib/live-datasets';
 import {liveConnectionOf} from '@/lib/datasets';
@@ -398,7 +398,7 @@ async function createArtifactFromBodyPrepared(
   // A group publishes as the group: the creating token, no account, the group as owner (never the actor's grant).
   // A group's sign-in resolves what it publishes as itself, by its own rule (never as the group's owner).
   const groupId=destination.type==='group'?destination.id:null;
-  const asGroupOwner=!!groupId && !actor.principalGroup && await getGroupRole(actor.userId,groupId)==='admin';
+  const asGroupOwner=!!groupId && !actor.principalGroup && await actorGroupRole(actor,groupId)==='admin';
   pagePublication.asGroupOwner=asGroupOwner;
   const publicationActor:AccessActor=asGroupOwner?{...identityForUser(null,actor.tokenId),groupId}:actor;
   const prepared: PreparedContent | Reply = live ? {content:live.content,objects:[]} : await prepareContentInput(body, {
@@ -424,7 +424,7 @@ async function createArtifactFromBodyPrepared(
     ...(access ? { access } : {}),
     ancestor_ids: placement.ancestor_ids,
     destination,
-  }, {persistPrepared,pagePublication,...(actor.principalGroup?{principalActor:actor}:{}),...(live?{liveConnection:live.connection}:{}),reservedId:body.reserved_id as string|undefined,operation,shares,...(link?{linkRole:link}:{}),...(forkedFrom?{forkedFrom}:{})}));}catch(error){if(error instanceof LiveRegionRefusal)return reply({error:error.code,details:error.details},409);if(error instanceof CreationReplay)return reply(error.reply.body,error.reply.status);if(error instanceof DatasetError)return reply({error:'dataset_error',details:[error.message]},error.status);throw error;}
+  }, {persistPrepared,pagePublication,...(actor.principalGroup?{principalActor:actor}:{}),...(actor.acting?{acting:actor.acting}:{}),...(live?{liveConnection:live.connection}:{}),reservedId:body.reserved_id as string|undefined,operation,shares,...(link?{linkRole:link}:{}),...(forkedFrom?{forkedFrom}:{})}));}catch(error){if(error instanceof LiveRegionRefusal)return reply({error:error.code,details:error.details},409);if(error instanceof CreationReplay)return reply(error.reply.body,error.reply.status);if(error instanceof DatasetError)return reply({error:'dataset_error',details:[error.message]},error.status);throw error;}
   return reply(responseBody(row), 201);
 }
 

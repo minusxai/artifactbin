@@ -12,6 +12,7 @@
  * origin rule and are JSON only (lib/trust write-guard).
  */
 import { groupRoute } from '@/lib/group-routes';
+import { actingGroupWriteRefusal } from '@/lib/groups';
 import { json, readJson } from '@/lib/http';
 import { listGroupAddresses, parseGroupAddresses, refusedTrustWrite, setGroupAddresses, TrustError } from '@/lib/trust';
 
@@ -22,14 +23,16 @@ const refusal = (error: unknown): Response => {
   throw error;
 };
 
-export const GET = groupRoute(async (_request, userId, params) => {
-  try { return json({ addresses: await listGroupAddresses(userId, String(params.id)) }, 200, NO_STORE); }
+export const GET = groupRoute(async (_request, userId, params, actor) => {
+  try { return json({ addresses: await listGroupAddresses(userId, String(params.id), actor.acting) }, 200, NO_STORE); }
   catch (error) { return refusal(error); }
 }, true);
 
 const write = (present: boolean) => groupRoute(async (request, userId, params, actor) => {
   const refused = refusedTrustWrite(request);
   if (refused) return refused;
+  // Acting as a Member of one group (contracts acting): a Member changes no approval (lib/groups `actingGroupWriteRefusal`).
+  if (actor.acting) { const acted = await actingGroupWriteRefusal({ userId, acting: actor.acting }, 'admin', String(params.id)); return json(acted.body, acted.status, NO_STORE); }
   const body = await readJson(request);
   try {
     const { changed } = await setGroupAddresses(userId, String(params.id), parseGroupAddresses(body), present, { tokenId: actor.tokenId ?? null });

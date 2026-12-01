@@ -37,6 +37,7 @@ import { chartImageSeam } from './chart-image-seam';
 import { draftCheckSeam } from './draft-check-seam';
 import { createGithubResponse } from './external/github';
 import { groupAdmitted, groupRefusal } from './group-admission';
+import { actingAdmission } from './acting-admission';
 import { mountRoutes } from './api';
 import { createListingPreloader } from './reader-preloads';
 import { appBuildId, mountBuildAssets } from './build-assets';
@@ -148,6 +149,9 @@ export function createAppServer(opts: AppServerOptions = {}): Hono {
   // Transport identity must be attached before any app middleware or route
   // asks viewer.ts who is calling.
   if (opts.actorSecret) actorReceiver(opts.actorSecret).mount(app);
+  // ACTING AT A LOWER ROLE (contracts acting): a header that cannot be applied is refused before anything reads it, and a
+  // refusal acting caused says so (./acting-admission). Before the group sign-in's list, which it refuses outright.
+  app.use('*', actingAdmission);
   // AN AGENT SIGNED IN AS A GROUP (contracts `GroupActor`) reaches only the routes ./group-admission lists: one refusal
   // for every other, before any door, page or asset, in-process and across the signed hop alike.
   app.use('*', async (c, next) => {

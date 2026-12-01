@@ -5,7 +5,8 @@
  * shortcuts describe the account as a whole, so they are computed once here
  * and travel unchanged to either page.
  */
-import {getGroupRole} from '@/lib/groups';
+import {actorGroupRole} from '@/lib/groups';
+import type {ActingGrant} from '@/lib/accounts';
 import { forkCountByUser, likeSummaryByUser, VIEW_SERIES_DAYS, viewSeriesByUser } from './analytics';
 import { count } from '@/lib/social';
 import type { SharedArtifactSummary } from './';
@@ -16,8 +17,9 @@ import { workspaceCountsFor, workspaceDocumentsFor, workspaceSharedFor } from '.
 // Discovery keeps the same ownership/share/trash gates as the general listings.
 export type WorkspaceSharedItem = Pick<SharedArtifactSummary, 'id' | 'title' | 'description' | 'format' | 'version' | 'visibility' | 'updated_at' | 'owner_username' | 'role'> & { owner_name?: string | null };
 
-export async function accountWorkspaceCoreFor(userId: string, email?: string | null, groupId?:string) {
-  if(groupId && !(await getGroupRole(userId,groupId)))return null;
+export async function accountWorkspaceCoreFor(userId: string, email?: string | null, groupId?:string, acting?: ActingGrant | null) {
+  // The reader's role in the group, acting or not (lib/groups `actorGroupRole`).
+  if(groupId && !(await actorGroupRole({userId,acting},groupId)))return null;
   const [artifacts, shared] = await Promise.all([
     workspaceDocumentsFor(userId,groupId),
     email && !groupId ? workspaceSharedFor(userId, email) : [],

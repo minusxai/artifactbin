@@ -9,7 +9,7 @@
 import { isCrossSiteRequest, json, unauthorized } from '../http';
 import type { Harness } from '@/lib/accounts';
 import { accountOf, matchesWorkspaceAccount, type RequestIdentity, type TokenHoldingActor } from '@/lib/accounts';
-import { isCookieCredential, resolveRequestIdentity, requestOrSessionActor, sessionActor } from './request-identity';
+import { actingInvalid, isCookieCredential, resolveRequestIdentity, requestOrSessionActor, sessionActor } from './request-identity';
 
 /** The identity a token door admits: always a token, the presented bearer or the browser's agent cookie. */
 export type TokenIdentity = RequestIdentity & TokenHoldingActor;
@@ -56,6 +56,7 @@ export function withTokenAuth(handler: TokenHandler, options: {readOnly?:boolean
     const resolved=await resolveRequestIdentity(request,'token',{dryRun,readOnly:options.readOnly});
     if(resolved.kind==='bearer-invalid')return unauthorized(request);
     if(resolved.kind==='refused')return resolved.response;
+    if(resolved.kind==='acting-invalid')return actingInvalid();
     const actor=resolved.identity;
     if (!holdsToken(actor) && !holdsGroupSignIn(actor)) return unauthorized(request);
     // A cookie authorizes a mutation only from our own site.

@@ -1,5 +1,5 @@
-import {canUseDeploymentIdentity} from '../accounts';
-import {effectiveRoleSql,groupReachSql,recordGroupChanges,recordGroupMutation} from '../groups';
+import {canUseDeploymentIdentity,noteActingDecision,type ActingGrant} from '../accounts';
+import {readerRoleSql,groupReachSql,recordGroupChanges,recordGroupMutation} from '../groups';
 import {validateDefaultConnection} from '../connections';
 /** Durable company bootstrap and admission. All state transitions hold the singleton row lock. */
 import type {ArtifactDestination, DeploymentState, GroupSummary} from '@artifactbin/contracts/groups';
@@ -23,16 +23,20 @@ async function state(db:Queryable,lock=false):Promise<State> {
  await db.query('INSERT INTO deployment_state(id) VALUES ($1) ON CONFLICT DO NOTHING',[ID]);
  return (await db.query<State>('SELECT owner_user_id,default_group_id,setup_complete FROM deployment_state WHERE id=$1'+(lock?' FOR UPDATE':''),[ID])).rows[0]!;
 }
-/** The live group and the reader's role in it (lib/groups `effectiveRoleSql`: admin through an ancestor counts), read at decision time (identity rows are never locked here). */
-async function group(db:Queryable,id:string|null,userId:string|null):Promise<GroupSummary|null> {
+/**
+ * The live group and the reader's role in it (lib/groups `readerRoleSql`: admin through an ancestor counts; acting, the
+ * acting role on the acting group alone), read at decision time (identity rows are never locked here).
+ */
+async function group(db:Queryable,id:string|null,userId:string|null,acting?:ActingGrant|null):Promise<GroupSummary|null> {
  if(!id)return null;
- return (await db.query<GroupSummary>(`SELECT g.id,g.handle,g.name,g.description,g.parent_id,${effectiveRoleSql('$2')} AS role FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL`,[id,userId])).rows[0]??null;
+ if(acting)noteActingDecision('group',id);
+ return (await db.query<GroupSummary>(`SELECT g.id,g.handle,g.name,g.description,g.parent_id,${readerRoleSql('$2',acting?{group:'$2',role:acting.role}:null)} AS role FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL`,[id,acting?acting.groupId:userId])).rows[0]??null;
 }
-export async function getDeploymentState(userId:string|null):Promise<DeploymentState> {
+export async function getDeploymentState(userId:string|null,acting?:ActingGrant|null):Promise<DeploymentState> {
  const {mode}=deploymentConfig(),login_sso=loginLink();
  const info=login_sso?{mode,login_sso}:{mode};
  if(mode==='public')return {...info,setup_complete:true,is_owner:false,default_group:null};
- const db=await getDb(),s=await state(db),default_group=await group(db,s.default_group_id,userId);
+ const db=await getDb(),s=await state(db),default_group=await group(db,s.default_group_id,userId,acting);
  return {...info,setup_complete:s.setup_complete&&!!default_group,is_owner:!!userId&&s.owner_user_id===userId,default_group};
 }
 export async function getDeploymentDefaultDestination():Promise<ArtifactDestination|undefined> {
@@ -41,16 +45,16 @@ export async function getDeploymentDefaultDestination():Promise<ArtifactDestinat
  if(!s.setup_complete||!s.default_group)throw new DeploymentError('default_group_unavailable',409,'Default group unavailable; deployment owner must confirm a group they administer.');
  return {type:'group',id:s.default_group.id};
 }
-export async function setupDeployment(userId:string,groupId:string):Promise<DeploymentState> {
+export async function setupDeployment(userId:string,groupId:string,acting?:ActingGrant|null):Promise<DeploymentState> {
  if(deploymentConfig().mode!=='company')throw new DeploymentError('company_required',400,'Company deployment required');
  const db=await getDb();await db.transaction(async tx=>{
   const s=await state(tx,true);if(s.owner_user_id!==userId)throw new DeploymentError('deployment_owner_required',403,'Deployment owner required');
-  const g=await group(tx,groupId,userId);if(g?.role!=='admin')throw new DeploymentError('default_group_unavailable',403,'Default group requires Admin membership');
+  const g=await group(tx,groupId,userId,acting);if(g?.role!=='admin')throw new DeploymentError('default_group_unavailable',403,'Default group requires Admin membership');
   if(g.parent_id)throw new DeploymentError('default_group_unavailable',409,'Choose a group with no parent for company setup');
   if(s.setup_complete&&s.default_group_id===groupId)return;
   await tx.query('UPDATE deployment_state SET default_group_id=$2,setup_complete=true WHERE id=$1',[ID,groupId]);
   if(s.setup_complete)await recordGroupMutation(tx,userId,groupId,'company_default_changed',{previous_default_group_id:s.default_group_id});
- });return getDeploymentState(userId);
+ });return getDeploymentState(userId,acting);
 }
 /**
  * The verdict a plain read already settles, or undefined when only the writing path can decide. Every

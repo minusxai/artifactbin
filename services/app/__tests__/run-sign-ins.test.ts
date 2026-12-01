@@ -14,6 +14,7 @@ import {DEFAULT_TOKEN_TTL_MS, MAX_TOKEN_TTL_MS, MIN_TOKEN_TTL_MS} from '@artifac
 import {IDENTITY_INTROSPECT_PATH} from '@artifactbin/contracts/identity-service';
 import {CHAT_SIGN_IN_PATH, RUN_SIGN_IN_PATH, SCHEDULE_SIGN_IN_PATH, SERVICE_TOKEN_PATH, type ChatSignInRequest, type RunSignIn, type ScheduleSignInRequest} from '@artifactbin/contracts/service-audiences';
 import {SERVICE_AUTH_HEADER} from '@artifactbin/contracts/routes';
+import {ACTING_HEADER,ACTING_INVALID} from '@artifactbin/contracts/acting';
 import {createAuthComposedHost} from '@/test/helpers/auth-host';
 import {AUTH_SECRET,getDb} from '@/lib/platform';
 import { syncIdentitySettings } from '@/lib/platform/testing';
@@ -221,6 +222,21 @@ it('confines explicit interactive Admin consent to its owner, context, service a
  expect(await host.introspect(tokenRun)).toEqual({active:false});
  expect(await host.introspect(tokenExchange)).toEqual({active:false});
  expect((await call(tokenIssue)).status).toBe(401);
+});
+
+it('a person\'s run sign-in may act as a Member of one group (contracts acting); a run signed in as a group may not',async()=>{
+ const host=await composed(),email='mxmx_test_run_acting@example.test';
+ const {cookie,grant}=await host.signIn(email), user=await userIdOf(email);
+ await sql("INSERT INTO auth.groups(id,handle,name,created_by,parent_id) VALUES('grp_run_parent','run_parent','Parent',$1,NULL),('grp_run_child','run_child','Child',$1,'grp_run_parent')",[user]);
+ await sql("INSERT INTO auth.group_members(group_id,user_id,role) VALUES('grp_run_parent',$1,'admin')",[user]);
+ const run=String((await host.runSignIn({token:await host.exchange('warehouse',{bearer:grant.access_token})})).body!.access_token);
+ const groups=async(token:string,acting?:string)=>{const response=await host.fetch(new Request(origin+'/api/groups',{headers:{authorization:`Bearer ${token}`,...(acting?{[ACTING_HEADER]:acting}:{})}}));return {status:response.status,body:await response.json() as {groups?:Array<{id:string;role:string}>;error?:string}};};
+ expect((await groups(run)).body.groups?.map(g=>[g.id,g.role])).toEqual([['grp_run_parent','admin']]);
+ expect((await groups(run,'grp_run_child; role=member')).body.groups?.map(g=>[g.id,g.role])).toEqual([['grp_run_child','member']]);
+ // A schedule's run signs in as the group itself: no person to act, so the header is refused.
+ const consent=await host.runSignIn({action:'consent',token:await host.exchange('warehouse',{cookie}),group_id:'grp_run_parent',schedule_id:'acting-demo',revision:'r1'},WAREHOUSE_SECRET,SCHEDULE_SIGN_IN_PATH);
+ const asGroup=String((await host.runSignIn({action:'issue',grant_id:String(consent.body!.grant_id),schedule_id:'acting-demo',revision:'r1',expires_in:600},WAREHOUSE_SECRET,SCHEDULE_SIGN_IN_PATH)).body!.access_token);
+ expect(await groups(asGroup,'grp_run_parent; role=member')).toMatchObject({status:400,body:{error:ACTING_INVALID}});
 });
 
 it('the happy path: a stored API token for the person, issued_by the service, no refresh family, listed and revocable by them',async()=>{

@@ -24,6 +24,13 @@
  * bearer, never under the browser-session header, never for an agent cookie or a direct session), and
  * recorded as `documentEditor`; nothing downstream sees a claim.
  *
+ * ACTING AT A LOWER ROLE (contracts acting, `X-Artifactbin-Acting`): applied here, at every door, to a person's own
+ * request alone (an account session, or a bearer of theirs that is not a browser session's scripted browser), once the
+ * named group is live and in their reach (a seat on it, or Admin of it through an ancestor: lib/groups `getGroupRole`),
+ * re-read on every resolution and re-check. The identity then carries `acting` and no host document-editor grant. A
+ * header that cannot be applied resolves to `acting-invalid`: the token door answers 400 `ACTING_INVALID`, every other
+ * door no one (the app's edge has already answered 400: server/acting-admission).
+ *
  * MEMOISED per request (`answeredOnce`, lib/accounts tokens), so the side effects — token touch, profile
  * sync, invitations, guest merge, admission, hosted refusal — run once however many times a request asks.
  * Only while the request is the current one (the server runs every handler inside `runWithRequest`), and
@@ -31,14 +38,15 @@
  * re-checks access mid-run (a long query) asks with `revalidate`: no memo, no side effects.
  */
 import { BROWSER_SESSION_HEADER } from '@artifactbin/contracts/browser-sessions';
+import { ACTING_HEADER, ACTING_INVALID, parseActing } from '@artifactbin/contracts/acting';
 import { CREDENTIALS, isGroupActor, type Credential } from '@artifactbin/contracts/actor';
 import { actorOf } from '@artifactbin/utils/upstream';
 import { admitDeploymentIdentity } from '../deployment';
-import { acceptGroupInvitations } from '../groups';
+import { acceptGroupInvitations, getGroupRole } from '../groups';
 import { pagesRequestOf } from '../http';
 import { identifyClient, ARTIFACTBIN_AGENT_HEADER, type Harness } from '../accounts';
 import { currentRequest } from '../platform';
-import { DuplicateProfileEmail, NO_IDENTITY, answeredOnce, liveGroupSignIn, recordBearerUse, resolveToken, resolveTokenById, syncProfile, touchToken, type GroupPrincipal, type RequestIdentity } from '@/lib/accounts';
+import { DuplicateProfileEmail, NO_IDENTITY, answeredOnce, noteRequestActing, liveGroupSignIn, recordBearerUse, resolveToken, resolveTokenById, syncProfile, touchToken, type GroupPrincipal, type RequestIdentity } from '@/lib/accounts';
 import { canAuthenticateUser } from '../user-kinds';
 import { hasDocumentEditorAccess } from './document-editor';
 import { hostedRequestAdmission } from './request-authority';
@@ -68,21 +76,47 @@ export type IdentityResolution =
   /** An explicit bearer that names no live token: the token door's uniform 401. */
   | { kind: 'bearer-invalid' }
   /** The hosted request authority refused (or deferred) an explicit bearer on the token door. */
-  | { kind: 'refused'; response: Response };
+  | { kind: 'refused'; response: Response }
+  /** An acting header this identity cannot act with (see the header): 400 at the token door, no one elsewhere. */
+  | { kind: 'acting-invalid' };
 
 const nobody = (): IdentityResolution => ({ kind: 'identity', identity: NO_IDENTITY, clientHarness: null });
 
-export function resolveRequestIdentity(request: Request | undefined, door: Door, options: ResolveOptions = {}): Promise<IdentityResolution> {
+export async function resolveRequestIdentity(request: Request | undefined, door: Door, options: ResolveOptions = {}): Promise<IdentityResolution> {
   const carrying = request ?? currentRequest() ?? undefined;
   const effects = !options.revalidate;
   if (door !== 'session' && carrying) {
     const presented = explicitBearer(carrying);
     if (presented !== null) {
       const variant = door === 'token' ? `token:${options.dryRun ? 'd' : ''}${options.readOnly ? 'r' : ''}` : 'request';
-      return remembered(carrying, `bearer:${variant}`, effects, () => bearerIdentity(carrying, presented, door, { ...options, effects }));
+      return withActing(carrying, await remembered(carrying, `bearer:${variant}`, effects, () => bearerIdentity(carrying, presented, door, { ...options, effects })), effects);
     }
   }
-  return sessionIdentity(carrying, options.headerOnly === true, effects);
+  return withActing(carrying, await sessionIdentity(carrying, options.headerOnly === true, effects), effects);
+}
+
+/** The 400 a header that cannot be applied answers (contracts acting). */
+export const actingInvalid = (): Response => new Response(JSON.stringify({ error: ACTING_INVALID, message: 'X-Artifactbin-Acting needs a person\'s own request and "<group id>; role=member" for a group they belong to or administer.' }), { status: 400, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+
+/**
+ * The resolved identity with the request's acting header applied (the module header): unchanged without one;
+ * `acting-invalid` for a header this identity cannot act with. Its reach is read now (memoised with the request's
+ * other answers, never on a re-check), so a seat lost since refuses the next request.
+ */
+async function withActing(request: Request | undefined, resolution: IdentityResolution, effects: boolean): Promise<IdentityResolution> {
+  const value = request?.headers.get(ACTING_HEADER) ?? null;
+  if (value === null || resolution.kind === 'bearer-invalid' || resolution.kind === 'refused') return resolution;
+  if (resolution.kind !== 'identity') return resolution;
+  const identity = resolution.identity, asked = parseActing(value), userId = identity.userId;
+  const person = !!userId && !identity.principalGroup && (identity.credential === 'session' || identity.credential === 'bearer') && !request!.headers.has(BROWSER_SESSION_HEADER);
+  // The access scopes bind the person and the group as one space-separated value (lib/artifact-access `actingReader`):
+  // an account id holding whitespace could not be split back, so it never acts.
+  if (!asked || !person || /\s/.test(userId)) return { kind: 'acting-invalid' };
+  const ask = () => getGroupRole(userId, asked.groupId);
+  const role = effects && request === currentRequest() ? await answeredOnce(`acting:${userId}:${asked.groupId}`, ask) : await ask();
+  if (!role) return { kind: 'acting-invalid' };
+  if (request === currentRequest()) noteRequestActing(userId, asked);
+  return { ...resolution, identity: { ...identity, documentEditor: false, acting: { groupId: asked.groupId, role: asked.role } } };
 }
 
 /** The memo: the current request's, unless this is a re-check. */
@@ -265,6 +299,7 @@ async function directIdentity(): Promise<IdentityResolution> {
 
 // ── The doors that answer with an identity ───────────────────────────────────
 
+/** Every door but the token door: a refusal of any kind is no one. */
 const identityOrNobody = (resolution: IdentityResolution): RequestIdentity => resolution.kind === 'identity' ? resolution.identity : NO_IDENTITY;
 
 /**

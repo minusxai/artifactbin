@@ -129,9 +129,14 @@ export const groupViewer = (groupId: string, role: 'member' | 'editor'): Connect
 async function viewerOf(actor: AccessActor): Promise<ConnectorViewer> {
   if (actor.principalGroup) return groupViewer(actor.principalGroup.id, actor.principalGroup.role === 'admin' ? 'editor' : actor.principalGroup.role);
   const user = await getUserById(actor.userId!);
-  const groups = (await listGroups(actor.userId!)).map((g) => g.id);
-  return { id: actor.userId!, email: (user as { email?: string | null } | null)?.email ?? actor.email ?? null, groups, groupRole: '' };
+  // Acting as a Member of one group (lib/accounts `ActingGrant`): that group is the person's only one here.
+  const groups = (await listGroups(actor.userId!, actor.acting)).map((g) => g.id);
+  const viewer = { id: actor.userId!, email: (user as { email?: string | null } | null)?.email ?? actor.email ?? null, groups, groupRole: '' as const };
+  if (actor.acting) actingViewers.set(viewer, actor.acting.groupId);
+  return viewer;
 }
+/** Viewers built for a person acting in one group, and that group: `scopedTarget` offers it alone. */
+const actingViewers = new WeakMap<ConnectorViewer, string>();
 
 /** The reader values a declared query binds, filled by the server for every run; a caller never sends one. */
 export const VIEWER_PARAMS = ['viewer_id', 'viewer_email', 'viewer_groups', 'viewer_group_role'] as const;
@@ -186,7 +191,11 @@ async function scopedTarget(c: NonNullable<ReturnType<typeof selected>>, viewer:
       throw new ConnectorFailure('permission_denied', 'the database names another group');
     return { namespace: database + '/' + group };
   }
-  const groups = (await (await getDb()).query<ReaderGroup>(`
+  // Acting, the one group it acts in, as its default; otherwise every group the person belongs to or administers.
+  const acting = actingViewers.get(viewer);
+  const groups = acting
+    ? (await (await getDb()).query<ReaderGroup>('SELECT g.id,g.name,g.handle,g.id AS default_group_id FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL', [acting])).rows
+    : (await (await getDb()).query<ReaderGroup>(`
     SELECT g.id,g.name,g.handle,u.default_group_id FROM users u
     JOIN groups g ON g.id IN (
       SELECT m.group_id FROM group_members m WHERE m.user_id=$1

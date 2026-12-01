@@ -6,23 +6,25 @@
  */
 import { json, readJson, unauthorized } from '@/lib/http';
 import { refusesCrossSite, sessionActor } from '@/lib/authentication';
-import { GroupError, approveServiceGroupSignIn, listServiceGroupSignIns } from '@/lib/groups';
+import { GroupError, actingGroupWriteRefusal, approveServiceGroupSignIn, listServiceGroupSignIns } from '@/lib/groups';
 
-async function admin(request: Request) {
+async function admin(request: Request, ctx: { params: Promise<Record<string, string>> }) {
   const actor = await sessionActor(request);
   if (actor.credential !== 'session' || !actor.userId) return unauthorized(request);
   if (refusesCrossSite(request, actor)) return json({ error: 'forbidden' }, 403);
+  // Acting as a Member of one group (contracts acting): an Admin's act, answered as that Member's (lib/groups `actingGroupWriteRefusal`).
+  if (actor.acting) { const acted = await actingGroupWriteRefusal({ userId: actor.userId, acting: actor.acting }, 'admin', String((await ctx.params).id)); return json(acted.body, acted.status); }
   return { userId: actor.userId, tokenId: actor.tokenId ?? null };
 }
 const refused = (error: unknown) => { if (error instanceof GroupError) return json({ error: error.code }, error.status); throw error; };
 
 export async function GET(request: Request, ctx: { params: Promise<Record<string, string>> }) {
-  const who = await admin(request); if (who instanceof Response) return who;
+  const who = await admin(request, ctx); if (who instanceof Response) return who;
   try { return json(await listServiceGroupSignIns(who.userId, String((await ctx.params).id))); } catch (error) { return refused(error); }
 }
 
 export async function POST(request: Request, ctx: { params: Promise<Record<string, string>> }) {
-  const who = await admin(request); if (who instanceof Response) return who;
+  const who = await admin(request, ctx); if (who instanceof Response) return who;
   const body = await readJson(request) as { service_id?: unknown; role?: unknown } | null;
   if (!body) return json({ error: 'invalid_json' }, 400);
   // Audited (the group's change) with the credential the Admin used.

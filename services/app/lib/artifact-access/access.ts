@@ -127,8 +127,9 @@ export async function reachesAsAccount(row: Pick<ArtifactRow, 'user_id'>, actor:
  * the holder its editor. Never a private artifact of any kind, never a dataset, never ownership (delete,
  * sharing). Like the link, it lists nothing: a listing reads `roleWithoutLink`, which this is not part of.
  */
-export function documentEditorReaches(row: Partial<Pick<ArtifactRow, 'format' | 'visibility'>>, actor: Pick<AccessActor, 'documentEditor'>): boolean {
-  return actor.documentEditor && row.format === 'html' && row.visibility !== undefined && row.visibility !== 'private';
+export function documentEditorReaches(row: Partial<Pick<ArtifactRow, 'format' | 'visibility'>>, actor: Pick<AccessActor, 'documentEditor' | 'acting'>): boolean {
+  // Never while acting as a Member of one group (contracts acting): a Member holds no host grant (./scopes `actingScope`).
+  return actor.documentEditor && !actor.acting && row.format === 'html' && row.visibility !== undefined && row.visibility !== 'private';
 }
 
 /**

@@ -40,7 +40,8 @@ export async function commitDatasetWrite(q: Queryable, commit: DatasetCommit): P
   const scope = editorScope(actor);
   // The policy reader's fence: a person's (or token's) read access, or for a group's sign-in its group's (lib/artifact-access).
   // $19 is the group's id (the head's `actor_group_id`), which is also what a group principal's scope binds.
-  const reader = actor.principalGroup ? reactionScope(actor).where('$19') : policyReaderSql('$12', '$13');
+  // Acting as a Member of one group (lib/accounts `ActingGrant`), $20 is that group: the reader's group facts are its.
+  const reader = actor.principalGroup ? reactionScope(actor).where('$19') : policyReaderSql('$12', '$13', actor.acting ? '$20' : undefined);
   const result = await artifactQuery<ArtifactRow>(q,
     `WITH updated AS (
        UPDATE artifacts
@@ -67,7 +68,7 @@ export async function commitDatasetWrite(q: Queryable, commit: DatasetCommit): P
       current.version, current.title, current.description, current.format, current.source,
       JSON.stringify(current.meta), WRITE_SNAPSHOT_WINDOW_MS,
       actor.userId, actor.tokenId ?? actor.principalGroup?.tokenId ?? null, scope.val, current.policy_revision??0, commit.policyDeclared, commit.policyRole, commit.granted,
-      actor.principalGroup?.id ?? null,
+      actor.principalGroup?.id ?? null, ...(actor.acting ? [actor.acting.groupId] : []),
     ],
   );
   return result.rows[0];

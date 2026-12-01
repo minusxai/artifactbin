@@ -1,0 +1,51 @@
+/**
+ * ACTING AT A LOWER ROLE IN ONE GROUP. A person's request may carry
+ *
+ *   X-Artifactbin-Acting: <group id>; role=member
+ *
+ * and is then decided as if that person were a direct Member of that one group and of nothing else: no Admin or Editor
+ * right anywhere, no role on any other group (ancestors, descendants, siblings), so everything a group decides (its
+ * pages, datasets, comments, publishing, members, invitations, settings, sharing) is decided as for a plain Member of
+ * it. Their own personal space (pages they own, their account, shares that name them) is unchanged. It only ever
+ * lowers: a request it would raise is refused.
+ *
+ * Accepted only on a person's own request: their browser session, or a bearer of theirs (a run sign-in a service
+ * obtained for them included). Refused with 400 `ACTING_INVALID`: on a group's sign-in, a browser session's scripted
+ * browser, a pages-host agent cookie, nobody; on a malformed value or a role other than those listed; on a group the
+ * person neither belongs to directly nor administers through an ancestor; on a route that would hand out something
+ * outliving the request (a credential), which could not carry it. A request refused BECAUSE of it (the same decision
+ * without it would have allowed) answers 403 `{"error": <the refusal's code>, "acting_role": <role>}`.
+ */
+
+/** The request header, lower-case as `Headers` reads it. */
+export const ACTING_HEADER = 'x-artifactbin-acting';
+/** The roles a request may act at. Only `member` for now; a later `viewer` joins this list and the access rules. */
+export const ACTING_ROLES = ['member'] as const;
+export type ActingRole = (typeof ACTING_ROLES)[number];
+/** The 400 a header that cannot be applied answers. */
+export const ACTING_INVALID = 'acting_invalid';
+/** The field a refusal caused by acting carries, beside the refusal's own `error`. */
+export const ACTING_REFUSAL_FIELD = 'acting_role';
+
+/** What a valid header asks for: the group, by id, and the role. */
+export interface ActingRequest { groupId: string; role: ActingRole }
+
+/** A group id as the header may name one: the identity module's ids are of these characters. */
+const GROUP_ID = /^[A-Za-z0-9_-]{1,128}$/;
+/** One parameter, `name=value`, of the tokens a header parameter is made of. */
+const PARAMETER = /^([A-Za-z][A-Za-z0-9_-]*)=([A-Za-z][A-Za-z0-9_-]*)$/;
+
+/**
+ * The header's value parsed: the request, or null for anything malformed or unsupported (an absent header is
+ * the caller's to tell apart, `null` from `Headers.get`). Grammar: `<group id>` `;` `role=<role>`, optional whitespace
+ * around each part, exactly one `role` parameter and no other, names compared case-insensitively, values exactly.
+ */
+export function parseActing(value: string): ActingRequest | null {
+  const [group, ...parameters] = value.split(';').map((part) => part.trim());
+  if (!group || !GROUP_ID.test(group) || parameters.length !== 1) return null;
+  const parameter = PARAMETER.exec(parameters[0]!);
+  if (!parameter || parameter[1]!.toLowerCase() !== 'role') return null;
+  const role = parameter[2]!;
+  return (ACTING_ROLES as readonly string[]).includes(role) ? { groupId: group, role: role as ActingRole } : null;
+}
+

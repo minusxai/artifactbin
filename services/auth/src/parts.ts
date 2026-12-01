@@ -3,6 +3,7 @@ import {CODE_DELIVERY_HEADER} from '@artifactbin/contracts/cli-auth';
 import {REVALIDATE_ACTOR_HEADER, ANONYMOUS, isGroupActor, isGroupActorRole, type Actor} from '@artifactbin/contracts/actor';
 import {IDENTITY_SCHEMA} from '@artifactbin/contracts/identity-service';
 import {isInternalApiPath} from '@artifactbin/contracts/routes';
+import {ACTING_HEADER,ACTING_INVALID} from '@artifactbin/contracts/acting';
 import {parseAliasOrigins} from '@artifactbin/contracts/server-identity';
 import {parseServiceAudiences, type ServiceAudience} from '@artifactbin/contracts/service-audiences';
 import type {EventsService} from '@artifactbin/contracts/events';
@@ -354,7 +355,22 @@ function tokenFitsRequest(token: { audience?: string; scope?: string }, request:
   return (path === '/api' || path.startsWith('/api/') || artifactRead) && origins.some((origin) => token.audience === `${origin}/api`) && (token.scope?.split(/\s+/).includes('artifacts') ?? false);
 }
 
+/**
+ * ACTING AT A LOWER ROLE (contracts acting) is the app's, per request: no sign-in, token, service token or identity call
+ * answered here could carry it, so a request to one of this host's own routes that carries the header is refused 400
+ * rather than answered as the person in full. Requests passing through to the application are the app's to decide.
+ */
+const ACTING_REFUSED=/^\/(?:api\/auth|api\/authentication|oauth|\.well-known)(?:\/|$)/;
+function actingBoundary(): Part<AuthEnv> {
+ return {name:'actingBoundary',mount:app=>app.use('*',async(c,next)=>{
+  const path=new URL(c.req.url).pathname;
+  if(c.req.raw.headers.has(ACTING_HEADER)&&(ACTING_REFUSED.test(path)||isInternalApiPath(path)))
+   return new Response(JSON.stringify({error:ACTING_INVALID,message:'This route does not act at a lower role; send it without X-Artifactbin-Acting.'}),{status:400,headers:{'content-type':'application/json','cache-control':'no-store'}});
+  await next();
+ })};
+}
+
 export function authParts(o:AuthOptions):Part<AuthEnv>[] {
- return [sessionAuthority(o),publicBuildAssets(o),session(o),internalBoundary(),loginRoutes(o),oauthRoutes(o),{name:'application',mount:app=>app.all('*',c=>o.upstream(c.req.raw,c.get('actor')))}];
+ return [actingBoundary(),sessionAuthority(o),publicBuildAssets(o),session(o),internalBoundary(),loginRoutes(o),oauthRoutes(o),{name:'application',mount:app=>app.all('*',c=>o.upstream(c.req.raw,c.get('actor')))}];
 }
 export const createAuthHost=(o:AuthOptions):AuthApp=>assemble(authParts(o));

@@ -83,7 +83,8 @@ export async function forkArtifact(
   catch(error){if(error instanceof DatasetError)return reply({error:'invalid_destination',details:[error.message]},error.status);throw error;}
   overrides={...overrides,destination};
   // Created BY the forker's token, owned BY the owner's account: a row principal, never a request's grant.
-  const creator = identityForUser(owner.userId, actor.tokenId);
+  // Acting as a Member of one group (contracts acting), the owner's grant rides along: the creation decides as that Member.
+  const creator = {...identityForUser(owner.userId, actor.tokenId), acting: owner.acting ?? null};
   /*
    * A FOLDER IS NOT FORKABLE, and the refusal lives HERE so both doors — the
    * one a person clicks and the `fork_artifact` operation — inherit it from the
@@ -117,7 +118,7 @@ export async function forkArtifact(
   let reservedId: string | undefined;
   if (input.format === 'html' && receiptsOf(source.meta).some((receipt) => receipt.kind === 'asset')) ({ input, reservedId } = await forkPublication(creator, source, input, copied));
   let row: ArtifactRow;
-  try { row = await createArtifact(creator.tokenId, creator.userId, input, { forkedFrom: source.id, linkRole: source.link_role, ...(reservedId ? { reservedId } : {}), ...(source.format==='dataset'?{datasetPolicy:{policy:source.dataset_policy??null,revision:source.policy_revision??0}}:{}) }); }
+  try { row = await createArtifact(creator.tokenId, creator.userId, input, { acting: creator.acting, forkedFrom: source.id, linkRole: source.link_role, ...(reservedId ? { reservedId } : {}), ...(source.format==='dataset'?{datasetPolicy:{policy:source.dataset_policy??null,revision:source.policy_revision??0}}:{}) }); }
   catch (error) { if(error instanceof LiveRegionRefusal)return reply({error:error.code,details:error.details},409); throw error; }
   // Against the SOURCE: "this was forked" is a fact about the original, and the
   // forker is who did it. Never inside a transaction (PGLite deadlock).
@@ -168,7 +169,7 @@ async function forkPublication(creator: TokenHoldingActor, source: ArtifactRow, 
     await createArtifact(creator.tokenId, creator.userId, {
       ...file, title: name, description: null, visibility: input.visibility,
       ...(input.destination ? { destination: input.destination } : {}), ...(input.ancestor_ids ? { ancestor_ids: input.ancestor_ids } : {}),
-    }, { reservedId: renames.get(key)!.id });
+    }, { reservedId: renames.get(key)!.id, acting: creator.acting });
   }
   const receipts = receiptsOf(input.meta).map(({ page: _page, ...receipt }) => {
     const renamed = renames.get(receipt.id + '@' + receipt.revision);

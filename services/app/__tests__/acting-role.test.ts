@@ -1,0 +1,245 @@
+/**
+ * `X-Artifactbin-Acting: <group>; role=member` END TO END (contracts acting), through the composed host (the identity host
+ * in front of the app). The tree is Root > Team > Squad: Ada created all three, Eve administers Team and so Squad, Sam is
+ * a direct Member of Squad and of nothing else. Eve acting as a Member of Squad must get, route by route, what Sam gets;
+ * where Sam is refused and Eve, not acting, would not be, she is refused 403 with `acting_role`. A refusal she would get
+ * anyway keeps its own answer. Her personal space is hers; the header refuses 400 wherever it cannot be applied.
+ */
+import {ACTING_HEADER,ACTING_INVALID} from '@artifactbin/contracts/acting';
+import {describe,expect,it} from 'vitest';
+import {admitGroupMember,request,useAppHarness} from './harness';
+import {composed,origin,page,sql,useGroupPrincipalHost,world} from './group-principal-fixture';
+import {createGroup} from '@/lib/groups';
+import {exportKeyReader,mintExportKey} from '@/lib/export';
+useAppHarness();
+useGroupPrincipalHost();
+
+type Host=Awaited<ReturnType<typeof composed>>;
+type Reply={status:number;body:Record<string,unknown>|null};
+interface Caller {token:string;cookie:string;userId:string}
+/** One request as `who`, by bearer (default) or by browser session (same-site), optionally acting: the harness's request. */
+async function send(host:Host,who:Caller,method:string,path:string,body?:unknown,options:{acting?:string;session?:boolean}={}):Promise<Reply>{
+ const response=await host.fetch(request(path,{method,...(body===undefined?{}:{json:body}),...(options.session?{cookie:who.cookie,origin:'same' as const}:{token:who.token}),
+  headers:options.acting===undefined?{}:{[ACTING_HEADER]:options.acting}}));
+ return {status:response.status,body:await response.json().catch(()=>null) as Record<string,unknown>|null};
+}
+const member=(group:{id:string})=>`${group.id}; role=member`;
+
+async function setting(){
+ const host=await composed(),w=await world(host);
+ const sam=await host.signIn('mxmx_test_ga_sam@example.test');
+ await admitGroupMember(w.ada.userId,w.squad.id,sam.userId,'member');
+ // A Squad-owned dataset everyone may read and Editors write; a page outside every group Eve or Sam is in.
+ const data=String((await host.call('POST','/api/artifacts',w.ada.token,{title:'Squad data',dataset:[{n:1}],access:'readwrite',destination:{type:'group',id:w.squad.id},visibility:'private'})).body!.id);
+ const elsewhere=await createGroup(w.ada.userId,{handle:'ga_elsewhere',name:'Elsewhere'});
+ const outside=String((await host.call('POST','/api/artifacts',w.ada.token,{title:'Elsewhere page',html:page('Elsewhere'),destination:{type:'group',id:elsewhere.id},visibility:'private'})).body!.id);
+ return {host,...w,sam,data,outside,elsewhere};
+}
+
+/** Sam's answer and Eve's acting answer to the same request: equal when Sam's succeeds; Sam's refusal, flagged, when not. */
+async function sameAsTwin(s:Awaited<ReturnType<typeof setting>>,method:string,path:string,body?:unknown|(()=>Promise<unknown>),label=`${method} ${path}`){
+ const fresh=async()=>typeof body==='function'?await (body as ()=>Promise<unknown>)():body;
+ const twin=await send(s.host,s.sam,method,path,await fresh());
+ const acting=await send(s.host,s.eve,method,path,await fresh(),{acting:member(s.squad)});
+ if(twin.status<400){
+  expect(acting.status,`${label}: ${JSON.stringify(acting.body)}`).toBe(twin.status);
+ }else{
+  expect(acting.status,`${label}: ${JSON.stringify(acting.body)}`).toBeGreaterThanOrEqual(400);
+  expect(acting.body?.error,label).toBe(twin.body?.error);
+  if(acting.body?.acting_role!==undefined)expect(acting.status,label).toBe(403);
+ }
+ return {twin,acting};
+}
+
+describe('acting as a Member of a subgroup she administers through its parent',()=>{
+ it('reads, comments and edits exactly as its direct Member does, and is told when acting refused her',async()=>{
+  const s=await setting();
+  const anchor=async(id:string)=>{const row=(await sql<{source:string;version:number}>('SELECT source,version FROM artifacts WHERE id=$1',[id]))[0]!;return {kind:'html-node',v:1,revision:String(row.version),nodeId:row.source.match(/<p data-af-id="([^"]+)"/)![1]};};
+  for(const [name,id] of Object.entries(s.pages)){
+   // Her own pages are hers either way; a share to Squad never reached her, an Admin above it (below).
+   if(['personal','emailed','sharedSquad'].includes(name))continue;
+   await sameAsTwin(s,'GET',`/api/artifacts/${id}`,undefined,`read ${name}`);
+   await sameAsTwin(s,'GET',`/api/artifacts/${id}/versions`,undefined,`versions ${name}`);
+   await sameAsTwin(s,'GET',`/api/artifacts/${id}/annotations`,undefined,`comments ${name}`);
+   await sameAsTwin(s,'GET',`/api/events?artifact_id=${id}&category=comments`,undefined,`feed ${name}`);
+   await sameAsTwin(s,'POST',`/api/artifacts/${id}/annotations`,{body:`On ${name}`,anchor:await anchor(id)},`comment ${name}`);
+   // Each edit against the page as it stands then: the twin's may have moved it.
+   const edit=async()=>{const current=await send(s.host,s.ada,'GET',`/api/artifacts/${id}`);return {html:page(`${name} edited`),expectedVersion:current.body?.version,expectedState:current.body?.state};};
+   await sameAsTwin(s,'PUT',`/api/artifacts/${id}`,edit,`edit ${name}`);
+   await sameAsTwin(s,'PUT',`/api/artifacts/${id}/group-shares/${s.squad.id}`,{role:'viewer'},`group share ${name}`);
+   await sameAsTwin(s,'GET',`/api/my/artifacts/${id}/sharing`,undefined,`sharing ${name}`);
+  }
+  // Reads that need more than viewing: the history (an editor's) and the invitations (an Admin's), refused saying so.
+  for(const path of [`/api/artifacts/${s.pages.squad}/versions`,`/api/groups/${s.squad.id}/invitations`]){
+   const {acting}=await sameAsTwin(s,'GET',path);
+   expect(acting,path).toMatchObject({status:403,body:{acting_role:'member'}});
+  }
+  // Squad's own page: its Admin (Eve, through Team) edits and shares it; acting she may not, and is told why.
+  const squadEdit=await send(s.host,s.eve,'PUT',`/api/artifacts/${s.pages.squad}/group-shares/${s.team.id}`,{role:'viewer'},{acting:member(s.squad)});
+  expect(squadEdit).toMatchObject({status:403,body:{acting_role:'member'}});
+  // Acting never raises: a direct Member of Squad reads its share; she, Admin of Team and no member of Squad, reads it
+  // neither way, and acting says nothing.
+  expect((await send(s.host,s.sam,'GET',`/api/artifacts/${s.pages.sharedSquad}`)).status).toBe(200);
+  expect((await send(s.host,s.eve,'GET',`/api/artifacts/${s.pages.sharedSquad}`)).status).toBe(404);
+  const share=await send(s.host,s.eve,'GET',`/api/artifacts/${s.pages.sharedSquad}`,undefined,{acting:member(s.squad)});
+  expect(share.status).toBe(404);
+  expect(share.body?.acting_role).toBeUndefined();
+  // A refusal that is not about her access keeps its own answer, though she holds more on the page without acting:
+  // an unknown comment image on a page she reads either way, and a cookie write from another site.
+  const image=await send(s.host,s.eve,'GET',`/api/artifacts/${s.pages.squad}/comment-images/nope`,undefined,{acting:member(s.squad)});
+  expect(image.status).toBe(404);
+  expect(image.body?.acting_role).toBeUndefined();
+  const crossSite=await s.host.fetch(new Request(origin+`/api/artifacts/${s.pages.squad}/group-shares/${s.team.id}`,{method:'PUT',headers:{cookie:s.eve.cookie,origin:'https://elsewhere.example','content-type':'application/json',[ACTING_HEADER]:member(s.squad)},body:JSON.stringify({role:'viewer'})}));
+  expect(crossSite.status).toBe(403);
+  expect((await crossSite.json() as Record<string,unknown>).acting_role).toBeUndefined();
+  // A page no relationship of hers reaches is refused as it always was: no `acting_role`.
+  const outside=await send(s.host,s.eve,'GET',`/api/artifacts/${s.outside}`,undefined,{acting:member(s.squad)});
+  expect(outside.status).toBe(404);
+  expect(outside.body?.acting_role).toBeUndefined();
+ });
+
+ it('publishes, and reads and writes data, as its direct Member does',async()=>{
+  const s=await setting();
+  await sameAsTwin(s,'POST','/api/artifacts',{title:'Into Squad',html:page('Into Squad'),destination:{type:'group',id:s.squad.id}},'publish into Squad');
+  const intoTeam=await sameAsTwin(s,'POST','/api/artifacts',{title:'Into Team',html:page('Into Team'),destination:{type:'group',id:s.team.id}},'publish into Team');
+  expect(intoTeam.acting).toMatchObject({status:403,body:{acting_role:'member'}});
+  await sameAsTwin(s,'POST',`/api/artifacts/${s.data}/query`,{name:'rows'},'query');
+  // Page actions on a Squad page whose dataset's rules let a reader insert: a Member writes, and so does she, acting.
+  const ROLES=['viewer','signed_in'];
+  const records=String((await s.host.call('POST','/api/artifacts',s.ada.token,{title:'Records',dataset:[{n:1}],access:'readwrite',destination:{type:'group',id:s.squad.id},visibility:'private'})).body!.id);
+  await sql('UPDATE artifacts SET dataset_policy=$2::jsonb, policy_revision=policy_revision+1 WHERE id=$1',[records,JSON.stringify({version:3,tables:[{table:{schema:'public',name:'rows'},
+   select_permissions:ROLES.map(role=>({role,permission:{columns:'*',filter:{},allow_aggregations:true}})),insert_permissions:ROLES.map(role=>({role,permission:{columns:'*',check:{}}}))}]})]);
+  const form=String((await s.host.call('POST','/api/artifacts',s.ada.token,{title:'Form',destination:{type:'group',id:s.squad.id},visibility:'private',
+   html:`<!doctype html><html><head><link rel="af-dataset" data-af-name="records" href="ref:${records}" data-af-mode="live"></head><body><h1>Form</h1></body></html>`})).body!.id);
+  const insert=await sameAsTwin(s,'POST',`/api/artifacts/${form}/sql`,{revision:'1',sql:'insert into records(n) values($v)',params:{v:2}},'page action insert');
+  expect(insert.acting.status,JSON.stringify(insert.acting.body)).toBe(200);
+  expect(await sql('SELECT actor_user_id FROM artifacts WHERE id=$1',[records])).toEqual([{actor_user_id:s.eve.userId}]);
+  expect((await send(s.host,s.eve,'POST',`/api/artifacts/${form}/sql`,{revision:'1',sql:'select n from records order by n'},{acting:member(s.squad)})).body!.rows).toEqual([{n:1},{n:2},{n:2}]);
+  const write=await sameAsTwin(s,'POST',`/api/artifacts/${s.data}/mutate`,{sql:'insert into public.rows (n) values (2)'},'mutate');
+  expect(write.acting.status).not.toBe(200);
+  expect(await sql('SELECT count(*)::int AS n FROM artifacts WHERE id=$1 AND actor_user_id=$2',[s.data,s.eve.userId])).toEqual([{n:0}]);
+ });
+
+ it('sees the groups, members and settings a direct Member sees, and administers none',async()=>{
+  const s=await setting();
+  const groups=(reply:Reply)=>(reply.body!.groups as Array<{id:string;role:string}>).map(({id,role})=>({id,role})).sort((a,b)=>a.id.localeCompare(b.id));
+  const listed=await sameAsTwin(s,'GET','/api/groups');
+  expect(groups(listed.acting)).toEqual(groups(listed.twin));
+  const detail=(reply:Reply)=>{const body=reply.body as {group:{id:string;role:string;can_publish_pages?:boolean};members:Array<{user_id:string}>;invitations?:unknown;subgroups:unknown[];admin_via?:unknown;can_publish_pages?:boolean};
+   return {group:body.group.id,role:body.group.role,members:body.members.map(m=>m.user_id).sort(),invitations:body.invitations!==undefined,subgroups:body.subgroups.length,admin_via:body.admin_via??null,can_publish_pages:body.can_publish_pages};};
+  const squad=await sameAsTwin(s,'GET',`/api/groups/${s.squad.id}`);
+  expect(detail(squad.acting)).toEqual(detail(squad.twin));
+  // Team she administers: acting refused her. Root she has no role on: refused as it always was.
+  expect((await sameAsTwin(s,'GET',`/api/groups/${s.team.id}`)).acting).toMatchObject({status:403,body:{acting_role:'member'}});
+  const root=(await sameAsTwin(s,'GET',`/api/groups/${s.root.id}`)).acting;
+  expect(root.status).toBe(404);
+  expect(root.body?.acting_role).toBeUndefined();
+  for(const path of [`/api/groups/${s.squad.id}/members`,`/api/groups/${s.squad.id}/artifacts`,`/api/groups/${s.squad.id}/collection`])await sameAsTwin(s,'GET',path);
+  const writes:Array<[string,string,unknown]>=[
+   ['PUT',`/api/groups/${s.squad.id}/members/${s.sam.userId}`,{role:'admin'}],
+   ['POST',`/api/groups/${s.squad.id}/invitations`,{email:'mxmx_test_ga_new@example.test',role:'member'}],
+   ['PATCH',`/api/groups/${s.squad.id}`,{name:'Renamed'}],
+   ['POST','/api/groups',{handle:'ga_below',name:'Below',parent_id:s.squad.id}],
+   ['PUT',`/api/groups/${s.squad.id}/parent`,{parent_id:s.root.id,from_parent_id:s.team.id}],
+   ['PATCH',`/api/groups/${s.team.id}`,{name:'Renamed'}],
+   ['DELETE',`/api/groups/${s.squad.id}/members/${s.ada.userId}`,undefined],
+  ];
+  for(const [method,path,body] of writes){
+   const {acting}=await sameAsTwin(s,method,path,body);
+   expect(acting,`${method} ${path}`).toMatchObject({status:403,body:{acting_role:'member'}});
+  }
+  expect(await sql('SELECT name FROM groups WHERE id=$1',[s.squad.id])).toEqual([{name:'Squad'}]);
+  expect(await sql("SELECT role FROM group_members WHERE group_id=$1 AND user_id=$2",[s.squad.id,s.sam.userId])).toEqual([{role:'member'}]);
+ });
+
+ it('over a browser session as over a bearer',async()=>{
+  const s=await setting();
+  const read=await send(s.host,s.eve,'GET',`/api/groups/${s.team.id}`,undefined,{acting:member(s.squad),session:true});
+  expect(read).toMatchObject({status:403,body:{acting_role:'member'}});
+  expect((await send(s.host,s.eve,'GET',`/api/groups/${s.team.id}`,undefined,{session:true})).status).toBe(200);
+ });
+});
+
+describe('her personal space, and the record',()=>{
+ it('keeps her own pages, her account and the shares that name her; what she does is recorded as done acting',async()=>{
+  const s=await setting(),acting={acting:member(s.squad)};
+  // Ada's page shared with Eve by name stays hers to edit.
+  const emailed=await send(s.host,s.eve,'GET',`/api/artifacts/${s.pages.emailed}`,undefined,acting);
+  expect(emailed.status).toBe(200);
+  expect((await send(s.host,s.eve,'GET','/api/my/profile',undefined,{...acting,session:true})).status).toBe(200);
+  const own=await send(s.host,s.eve,'POST','/api/artifacts',{title:'Eve own',html:page('Eve own'),destination:{type:'personal'}},acting);
+  expect(own.status,JSON.stringify(own.body)).toBe(201);
+  const id=String(own.body!.id);
+  const current=await send(s.host,s.eve,'GET',`/api/artifacts/${id}`,undefined,acting);
+  const edited=await send(s.host,s.eve,'PUT',`/api/artifacts/${id}`,{html:page('Eve own, edited'),expectedVersion:current.body?.version,expectedState:current.body?.state},acting);
+  expect(edited.status,JSON.stringify(edited.body)).toBe(200);
+  const recorded=async()=>sql<{verb:string;subject_id:string;acting:unknown}>("SELECT verb,subject_id,payload->'acting' AS acting FROM events.events WHERE object_id=$1 ORDER BY at",[id]);
+  await expect.poll(async()=>(await recorded()).map(row=>row.verb),{timeout:3000}).toEqual(expect.arrayContaining(['created','edited']));
+  for(const row of await recorded())expect(row,row.verb).toMatchObject({subject_id:s.eve.userId,acting:{group:s.squad.id,role:'member'}});
+ });
+});
+
+describe('a live stream',()=>{
+ it('opens for her acting where a direct Member\'s would, and is refused, saying so, where only her Admin role reaches',async()=>{
+  const s=await setting();
+  const beside=await createGroup(s.ada.userId,{handle:'ga_beside',name:'Beside',parent_id:s.team.id});
+  const besidePage=String((await s.host.call('POST','/api/artifacts',s.ada.token,{title:'Beside page',html:page('Beside'),destination:{type:'group',id:beside.id},visibility:'private'})).body!.id);
+  const stream=async(id:string,acting?:string)=>{
+   const response=await s.host.fetch(new Request(origin+`/a/${id}/events`,{headers:{cookie:s.eve.cookie,...(acting?{[ACTING_HEADER]:acting}:{})}}));
+   const body=response.headers.get('content-type')?.includes('json')?await response.json() as Record<string,unknown>:(await response.body?.cancel(),null);
+   return {status:response.status,body};
+  };
+  expect((await stream(s.pages.squad,member(s.squad))).status).toBe(200);
+  expect((await stream(besidePage)).status).toBe(200);
+  expect(await stream(besidePage,member(s.squad))).toMatchObject({status:403,body:{acting_role:'member'}});
+ });
+});
+
+describe('what outlives the request carries acting, or is not handed out',()=>{
+ it('an export\'s capture reads as the acting reader; a document frame or an app page refuses the header',async()=>{
+  const s=await setting();
+  const reader={userId:s.eve.userId,tokenId:null,email:null,acting:{groupId:s.squad.id,role:'member' as const}};
+  expect(exportKeyReader(s.pages.squad,mintExportKey(s.pages.squad,60_000,Date.now(),reader))).toMatchObject({userId:s.eve.userId,acting:{groupId:s.squad.id,role:'member'}});
+  expect((await send(s.host,s.eve,'GET',`/api/page/frame/${s.pages.team}`,undefined,{session:true})).status).toBe(200);
+  expect(await send(s.host,s.eve,'GET',`/api/page/frame/${s.pages.team}`,undefined,{session:true,acting:member(s.squad)})).toMatchObject({status:400,body:{error:ACTING_INVALID}});
+  for(const path of [`/a/${s.pages.team}`,'/'])expect((await s.host.fetch(new Request(origin+path,{headers:{cookie:s.eve.cookie,[ACTING_HEADER]:member(s.squad)}}))).status,path).toBe(400);
+ });
+});
+
+describe('the header refuses 400 wherever it cannot be applied',()=>{
+ it('a malformed value, another role, or a group out of the person\'s reach',async()=>{
+  const s=await setting();
+  for(const value of ['',s.squad.id,`${s.squad.id}; role=viewer`,`${s.squad.id}; role=admin`,`${s.squad.id}; role=editor`,`${s.squad.id}; role=member; x=y`,`${s.squad.id} role=member`,'bad id; role=member','nope; role=member']){
+   expect(await send(s.host,s.eve,'GET','/api/groups',undefined,{acting:value}),JSON.stringify(value)).toMatchObject({status:400,body:{error:ACTING_INVALID}});
+  }
+  // Sam belongs to Squad only: Team above it and an unrelated group are out of his reach; Eve's reach does not include Root.
+  for(const group of [s.team,s.root,s.elsewhere])expect((await send(s.host,s.sam,'GET','/api/groups',undefined,{acting:member(group)})).status).toBe(400);
+  expect((await send(s.host,s.eve,'GET','/api/groups',undefined,{acting:member(s.root)})).status).toBe(400);
+  // His own group he may act in.
+  expect((await send(s.host,s.sam,'GET','/api/groups',undefined,{acting:member(s.squad)})).status).toBe(200);
+ });
+
+ it('on a group\'s sign-in, on nobody, and where a credential would outlive the request',async()=>{
+  const s=await setting();
+  const agent=await s.eve.asGroup(s.team.id,'member');
+  const asGroup=await s.host.fetch(new Request(origin+'/api/groups',{headers:{authorization:`Bearer ${agent.token}`,[ACTING_HEADER]:member(s.team)}}));
+  expect(asGroup.status).toBe(400);
+  const nobody=await s.host.fetch(new Request(origin+`/api/artifacts/${s.pages.team}`,{headers:{[ACTING_HEADER]:member(s.team)}}));
+  expect(nobody.status).toBe(400);
+  // The identity host's own credential routes: a token or a service token minted here would not carry it.
+  for(const path of ['/api/authentication/token','/api/authentication/service-token']){
+   const minted=await s.host.fetch(new Request(origin+path,{method:'POST',headers:{cookie:s.eve.cookie,origin,'content-type':'application/json',[ACTING_HEADER]:member(s.squad)},body:'{}'}));
+   expect(minted.status,path).toBe(400);
+  }
+  // The app's: a browser session browsing as her.
+  expect((await send(s.host,s.eve,'POST','/api/browser-sessions',{},{acting:member(s.squad)})).status).toBe(400);
+ });
+
+ it('cannot raise: a direct Member acting in her own group is herself, and in a group above hers is refused',async()=>{
+  const s=await setting();
+  const self=await send(s.host,s.sam,'GET',`/api/groups/${s.squad.id}`,undefined,{acting:member(s.squad)});
+  const plain=await send(s.host,s.sam,'GET',`/api/groups/${s.squad.id}`);
+  expect(self).toEqual(plain);
+  expect((await send(s.host,s.sam,'GET',`/api/artifacts/${s.pages.team}`,undefined,{acting:member(s.team)})).status).toBe(400);
+ });
+});

@@ -1,5 +1,6 @@
 import {admissionPolicyOf} from '@artifactbin/auth';
 import {isGroupRole} from '@artifactbin/contracts/groups';
+import {ACTING_REFUSAL_FIELD} from '@artifactbin/contracts/acting';
 import {GroupError} from './errors';
 import {groupAttempt,recordGroupChanges,type GroupMutationActor} from './mutations';
 import {groupAdminSql,groupReachSql,subtreeSql} from './hierarchy';
@@ -14,6 +15,7 @@ import {normalizeCreateGroup} from '@artifactbin/contracts/groups';
 import type {UpdateGroupInput, AccountPreferences, CreateGroupInput, DefaultDestination, GroupAudienceMember, GroupDetail, GroupInvitation, GroupMember, GroupRelative, GroupRole, GroupSummary} from '@artifactbin/contracts/groups';
 import type {Queryable as ContractQueryable} from '@artifactbin/contracts/db';
 import { getDb, services, deploymentConfig, env, emit, serviceAudiences } from '../platform';
+import { noteActingDecision, type ActingGrant } from '../accounts';
 import {groupSignInServiceConfigured} from '@artifactbin/contracts/service-audiences';
 interface GroupRecord {trusted_issuer:string|null;tenancy_id:string|null;id:string;handle:string;name:string;description:string;created_by:string;deleted_at:string|null;parent_id:string|null;}
 export {GroupError} from './errors';
@@ -24,7 +26,7 @@ export async function getGroupById(id:string,query?:ContractQueryable):Promise<G
  * administer it directly or through an ancestor (./hierarchy `groupAdminSql`), else their direct membership's role, else
  * null. Member never come from the tree.
  */
-export const effectiveRoleSql=(user:string)=>`CASE WHEN ${groupAdminSql(user,'g.id')} THEN 'admin' ELSE (SELECT CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END FROM group_members m WHERE m.group_id=g.id AND m.user_id=${user}) END`;
+const effectiveRoleSql=(user:string)=>`CASE WHEN ${groupAdminSql(user,'g.id')} THEN 'admin' ELSE (SELECT CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END FROM group_members m WHERE m.group_id=g.id AND m.user_id=${user}) END`;
 /**
  * The reader's role in a live group, the one every access decision asks (lib/artifact-access facts): `admin` for an
  * admin of it or of any ancestor, else the direct membership's role, else null. An inherited admin is not a member:
@@ -36,10 +38,19 @@ export async function getGroupRole(userId:string|null,groupId:string,query?:Cont
  * `getGroupRole`; a group's sign-in (lib/accounts `GroupPrincipal`) holds its level on its own group and nothing on any
  * other, as a direct member of that group alone would.
  */
-export async function actorGroupRole(actor:{userId:string|null;principalGroup?:{id:string;role:GroupRole|'editor'}|null},groupId:string,query?:ContractQueryable):Promise<GroupRole|'editor'|null>{
+export async function actorGroupRole(actor:RoleActor,groupId:string,query?:ContractQueryable):Promise<GroupRole|'editor'|null>{
  if(actor.principalGroup)return actor.principalGroup.id===groupId&&await getGroupById(groupId,query)?actor.principalGroup.role:null;
+ // A person acting as a Member of one group (lib/accounts `ActingGrant`): that role there, nothing anywhere else.
+ if(actor.acting&&actor.userId){noteActingDecision('group',groupId);return actor.acting.groupId===groupId&&await getGroupById(groupId,query)?actor.acting.role:null;}
  return getGroupRole(actor.userId,groupId,query);
 }
+/** Who a content decision is asked for: a person (acting in one group or not), or a group's sign-in. */
+type RoleActor={userId:string|null;principalGroup?:{id:string;role:GroupRole|'editor'}|null;acting?:ActingGrant|null};
+/**
+ * SQL over a live `groups` row aliased `g`: the reader's role there, `effectiveRoleSql(user)`; or, ACTING (`acting.group`
+ * the placeholder of the acting group), the acting role on that group and null on every other.
+ */
+export const readerRoleSql=(user:string,acting?:{group:string;role:ActingGrant['role']}|null)=>acting?`(CASE WHEN g.id=${acting.group} THEN '${acting.role}' END)`:effectiveRoleSql(user);
 const companyRootSql=()=>deploymentConfig().mode==='company'
  ? `g.parent_id IS NULL AND g.id IN (${groupReachSql("(SELECT default_group_id FROM deployment_state WHERE id='company' AND setup_complete)")})`
  : 'false';
@@ -55,10 +66,32 @@ export async function isCompanyRoot(groupId:string,query:ContractQueryable):Prom
 export async function groupPublicationRole(actor:Parameters<typeof actorGroupRole>[0],groupId:string,query:ContractQueryable):Promise<GroupRole|'editor'|null>{
  if(actor.principalGroup||deploymentConfig().mode!=='company')return actorGroupRole(actor,groupId,query);
  if(!actor.userId)return null;
+ if(actor.acting){
+  // Acting: a Member's publication rule on the acting group, the company root included (a Member publishes nothing there).
+  const role=await actorGroupRole(actor,groupId,query);
+  const root=role?(await query.query<{company_root:boolean}>(`SELECT (${companyRootSql()}) AS company_root FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL`,[groupId])).rows[0]:undefined;
+  return role&&root&&canPublishGroupPages(role==='editor'?'member':role,root.company_root)?role:null;
+ }
  const group=(await query.query<{role:GroupRole|null;company_root:boolean}>(`
   SELECT ${effectiveRoleSql('$2')} AS role, (${companyRootSql()}) AS company_root
   FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL`,[groupId,actor.userId])).rows[0];
  return group&&canPublishGroupPages(group.role,group.company_root)?group.role:null;
+}
+/**
+ * A GROUP WRITE WHILE ACTING (contracts acting): never made. The identity module decides group writes with the person's
+ * real role, so an acting request is answered here, before it: as a direct Member of the acting group alone would be by
+ * identity's admin rule (`forbidden` 403 on that group, `missing` 404 on any other or a missing one, `forbidden` for a
+ * new root), and, when the person not acting would have been allowed (an Admin of the target; any seat, to leave; anyone,
+ * for a root), as a refusal of acting's: 403 with `acting_role`. Leaving and creating change real seats and roles, which
+ * a view as a Member never does, so they are refused too.
+ */
+export async function actingGroupWriteRefusal(actor:{userId:string;acting:ActingGrant},kind:'admin'|'leave'|'create',groupId:string|null,missing='not_found'):Promise<{status:number;body:Record<string,unknown>}>{
+ const target=groupId&&await getGroupById(groupId)?groupId:null;
+ if(target)noteActingDecision('group',target);
+ const asMember=!groupId?{status:403,error:'forbidden'}:!target?{status:404,error:missing}:target===actor.acting.groupId?{status:403,error:'forbidden'}:{status:404,error:missing};
+ const real=target?await getGroupRole(actor.userId,target):null;
+ const allowed=kind==='create'?(!groupId||real==='admin'):kind==='leave'?!!real:real==='admin';
+ return allowed?{status:403,body:{error:asMember.error,[ACTING_REFUSAL_FIELD]:actor.acting.role}}:{status:asMember.status,body:{error:asMember.error}};
 }
 /** The ancestor the reader administers live `groupId` through when they hold no direct `admin` row on it (an inherited admin), or null. */
 async function inheritedAdminVia(userId:string,groupId:string,query:ContractQueryable):Promise<{id:string;handle:string;name:string}|null>{
@@ -87,8 +120,13 @@ export async function setGroupParent(actorId:string,id:string,parentId:string|nu
  return {changed:moved.changed,parent_id:moved.parent_id,...(moved.hierarchy_revision!==undefined?{hierarchy_revision:moved.hierarchy_revision}:{})};
 }
 /** The reader's DIRECT memberships. An inherited admin reaches a subgroup from its parent's page (`subgroups`), and is no member of it. */
-export async function listGroups(userId:string):Promise<GroupSummary[]>{return (await (await getDb()).query<GroupSummary>(`SELECT g.id,g.handle,g.name,g.description,CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END AS role,g.parent_id FROM groups g JOIN group_members m ON m.group_id=g.id WHERE m.user_id=$1 AND g.deleted_at IS NULL ORDER BY g.name,g.id`,[userId])).rows;}
-const RELATIVE_SQL=`SELECT g.id,g.handle,g.name,${effectiveRoleSql('$2')} AS role FROM groups g WHERE g.deleted_at IS NULL AND `;
+export async function listGroups(userId:string,acting?:ActingGrant|null):Promise<GroupSummary[]>{
+ // Acting: the one group, at the acting role, as its direct Member's only membership.
+ if(acting)return (await (await getDb()).query<GroupSummary>(`SELECT g.id,g.handle,g.name,g.description,$2::text AS role,g.parent_id FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL`,[acting.groupId,acting.role])).rows;
+ return (await (await getDb()).query<GroupSummary>(`SELECT g.id,g.handle,g.name,g.description,CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END AS role,g.parent_id FROM groups g JOIN group_members m ON m.group_id=g.id WHERE m.user_id=$1 AND g.deleted_at IS NULL ORDER BY g.name,g.id`,[userId])).rows;}
+/** A related group with the reader's role there; `$1` the group, `$2` the reader, or acting the acting group. */
+const relativeSql=(acting:ActingGrant|null|undefined)=>`SELECT g.id,g.handle,g.name,${readerRoleSql('$2',acting?{group:'$2',role:acting.role}:null)} AS role FROM groups g WHERE g.deleted_at IS NULL AND `;
+const relativeParams=(group:string,userId:string,acting:ActingGrant|null|undefined)=>[group,acting?acting.groupId:userId];
 /** The people a group's shares reach through its subgroups who are not its own direct members, each with one subgroup that brings them in. */
 const SUBGROUP_AUDIENCE_SQL=`SELECT * FROM (SELECT DISTINCT ON (m.user_id) m.user_id,u.username,u.name,g.id AS via_id,g.handle AS via_handle,g.name AS via_name
  FROM group_members m JOIN users u ON u.id=m.user_id JOIN groups g ON g.id=m.group_id
@@ -96,11 +134,11 @@ const SUBGROUP_AUDIENCE_SQL=`SELECT * FROM (SELECT DISTINCT ON (m.user_id) m.use
  ORDER BY m.user_id,g.name,g.id) audience ORDER BY lower(coalesce(name,username,'')),user_id LIMIT 100`;
 /** Both directory entry points resolve the same effective role and the company's root. A configured
  * default may still be below the root while an installation is moving its existing groups. */
-async function directoryGroup(db:ContractQueryable,userId:string,id:string,handle:string|null=null){
+async function directoryGroup(db:ContractQueryable,userId:string,id:string,handle:string|null=null,acting?:ActingGrant|null){
  return (await db.query<GroupRecord & {role:GroupRole|null;company_root:boolean}>(`
-  SELECT g.*, ${effectiveRoleSql('$2')} AS role, (${companyRootSql()}) AS company_root
+  SELECT g.*, ${readerRoleSql('$2',acting?{group:'$2',role:acting.role}:null)} AS role, (${companyRootSql()}) AS company_root
   FROM groups g WHERE g.deleted_at IS NULL AND (g.id=$1 OR g.handle=$3)
-  ORDER BY (g.id=$1) DESC LIMIT 1`,[id,userId,handle])).rows[0];
+  ORDER BY (g.id=$1) DESC LIMIT 1`,[id,acting?acting.groupId:userId,handle])).rows[0];
 }
 
 async function directoryMembers(db:ContractQueryable,groupId:string,adminsOnly:boolean,query:string){
@@ -119,24 +157,28 @@ async function directoryMembers(db:ContractQueryable,groupId:string,adminsOnly:b
  * member's directory lists only admins. For admins, `subgroup_audience` is who else its shares reach (the direct
  * members of every descendant), who are NOT members of this group.
  */
-export async function getGroupDetail(userId:string|null,idOrHandle:string):Promise<GroupDetail|null>{
+export async function getGroupDetail(userId:string|null,idOrHandle:string,acting?:ActingGrant|null):Promise<GroupDetail|null>{
  if(!userId)return null;
- const db=await getDb(),group=await directoryGroup(db,userId,idOrHandle,idOrHandle.replace(/^@/,'').toLowerCase());
+ const db=await getDb(),group=await directoryGroup(db,userId,idOrHandle,idOrHandle.replace(/^@/,'').toLowerCase(),acting);
+ if(acting&&group)noteActingDecision('group',group.id);
  if(!group?.role)return null;
  const role=group.role,admin=role==='admin',adminsOnly=!admin && group.company_root;
  const admin_via=admin?await inheritedAdminVia(userId,group.id,db):null;
  const members=await directoryMembers(db,group.id,adminsOnly,'');
  const linked_groups=adminsOnly?[]:(await db.query<GroupSummary>(`SELECT g.id,g.handle,g.name,g.description,CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END AS role,g.parent_id
-  FROM group_links l JOIN groups g ON g.id=l.linked_group_id LEFT JOIN group_members m ON m.group_id=g.id AND m.user_id=$2
-  WHERE l.group_id=$1 AND g.deleted_at IS NULL ${admin?'':`AND g.id NOT IN (${subtreeSql('$1')})`} ORDER BY g.name`,[group.id,userId])).rows;
+  FROM group_links l JOIN groups g ON g.id=l.linked_group_id LEFT JOIN group_members m ON m.group_id=g.id AND m.user_id=$2 AND $3::text IS NULL
+  WHERE l.group_id=$1 AND g.deleted_at IS NULL ${admin?'':`AND g.id NOT IN (${subtreeSql('$1')})`} ORDER BY g.name`,[group.id,userId,acting?.groupId??null])).rows
+  // Acting, the reader's membership of a linked group is the acting group's alone.
+  .map(linked=>acting?{...linked,role:linked.id===acting.groupId?acting.role:null}:linked);
  const invitations=role==='admin'?(await db.query<GroupInvitation>("SELECT id,email,CASE role WHEN 'editor' THEN 'member' ELSE role END AS role,created_at,invited_by FROM group_invitations WHERE group_id=$1 ORDER BY created_at",[group.id])).rows:undefined;
- const parent=group.parent_id?(await db.query<GroupRelative>(RELATIVE_SQL+'g.id=$1',[group.parent_id,userId])).rows[0]??null:null;
- const subgroups=!admin?[]:(await db.query<GroupRelative>(RELATIVE_SQL+'g.parent_id=$1 ORDER BY g.name,g.id',[group.id,userId])).rows;
+ const parent=group.parent_id?(await db.query<GroupRelative>(relativeSql(acting)+'g.id=$1',relativeParams(group.parent_id,userId,acting))).rows[0]??null:null;
+ const subgroups=!admin?[]:(await db.query<GroupRelative>(relativeSql(acting)+'g.parent_id=$1 ORDER BY g.name,g.id',relativeParams(group.id,userId,acting))).rows;
  const subgroup_audience=subgroups.length?(await db.query<{user_id:string;username:string|null;name:string|null;via_id:string;via_handle:string;via_name:string}>(SUBGROUP_AUDIENCE_SQL,[group.id])).rows.map(({via_id,via_handle,via_name,...person}):GroupAudienceMember=>({...person,via:{id:via_id,handle:via_handle,name:via_name}})):[];
  return {group:{...summary(group,role),company_root:group.company_root,host_provisioned:group.trusted_issuer!==null,...(admin?{tenancy_id:group.tenancy_id}:{})},members,linked_groups,can_publish_pages:!group.company_root&&canPublishGroupPages(role,false),...(invitations?{invitations}:{}),parent,subgroups,subgroup_audience,...(admin_via?{admin_via}:{})};
 }
-export async function searchGroupMembers(userId:string,groupId:string,query:string):Promise<GroupMember[]>{
- const db=await getDb(),group=await directoryGroup(db,userId,groupId);
+export async function searchGroupMembers(userId:string,groupId:string,query:string,acting?:ActingGrant|null):Promise<GroupMember[]>{
+ const db=await getDb(),group=await directoryGroup(db,userId,groupId,null,acting);
+ if(acting&&group)noteActingDecision('group',group.id);
  if(!group?.role)throw new GroupError('not_found',404);
  return directoryMembers(db,group.id,group.role!=='admin' && group.company_root,query);
 }

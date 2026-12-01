@@ -257,6 +257,27 @@ No group nesting, personal ownership, artifact share, or external data policy is
 Release tooling can read `groupRoleModelVersion` from `services/auth/package.json` to reject a rolling
 upgrade between incompatible role models; absence in an older package means version 1.
 
+**Acting at a lower role in one group.** A client that shows a person a group's view (an embedding product, an agent
+working for them) may send `X-Artifactbin-Acting: <group id>; role=member` on that person's own requests: their browser
+session, or a bearer of theirs (a run sign-in a configured service obtained for them included). The request is then
+decided as if the person were a direct Member of that one group and of nothing else: no Admin or Editor right anywhere
+and no role on any other group, so its pages, datasets, comments, publishing, members, invitations, settings and
+sharing are a plain Member's. Their own pages, the shares that name them and their account are unchanged, and the
+installation's document-editor grant does not apply. It only lowers access: a group share reaches them while acting
+only if their own memberships reach it too, so an Admin through a parent group acting in a subgroup they are no member
+of does not gain that subgroup's shares. `member` is the one role accepted. It applies to the API and to a page's
+`/a/<id>/export`, `/a/<id>/download` and `/a/<id>/events`.
+
+The header is refused with 400 `acting_invalid` on a group's sign-in, a live browser session's scripted browser, a
+pages-host cookie or no sign-in; on a malformed value or another role; on a group the person neither belongs to nor
+administers through an ancestor; on any other address (the app's pages, a document's own origin); on the identity
+routes (sign-in, tokens, service tokens) and on app routes whose result outlives the request (a document frame's
+ticket, starting a live browser session, the operator token mint, a local file connection). Leaving or creating a group
+and every group administration act are refused while acting. A request acting refused (the same request without it
+would have been allowed) answers 403 with the refusal's usual `error` and `"acting_role": "member"`; any other refusal
+is answered as usual. Events the person causes while acting carry `"acting": {"group": "<id>", "role": "member"}` in
+their payload, and so does the group audit.
+
 This repository has no request proxy or rate-limit policy: put your own TLS proxy in front.
 
 ## Changing the code

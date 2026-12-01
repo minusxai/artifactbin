@@ -3,6 +3,7 @@
  * grants, membership) reads `AccessActor`; nothing here decides what an actor may do.
  */
 import type { Credential, GroupActorRole } from '@artifactbin/contracts/actor';
+import type { ActingRole } from '@artifactbin/contracts/acting';
 
 /**
  * THE ACTOR every access decision reads: ownership, shares, the link, the SQL scopes, dataset grants and
@@ -36,7 +37,23 @@ export interface AccessActor {
    * applies. Its access is scoped to its group and the doors in server/group-admission.
    */
   principalGroup?: GroupPrincipal | null;
+  /**
+   * A PERSON ACTING AT A LOWER ROLE IN ONE GROUP (contracts acting): set only on a person's own request, by the request
+   * resolver (lib/authentication request-identity), once it has checked the group is live and in the person's reach.
+   * Every group fact is then that person's as a direct `role` of `groupId` and of nothing else (lib/artifact-access
+   * acting facts and scopes, lib/groups `actorGroupRole`); their own pages, named shares and account are unchanged.
+   */
+  acting?: ActingGrant | null;
 }
+
+/** The one group a person's request acts in, and at what role. */
+export interface ActingGrant { groupId: string; role: ActingRole }
+
+/** The same actor deciding as the person without acting: what a refusal is compared against (`acting_role`). */
+export const withoutActing = <T extends AccessActor>(actor: T): T => actor.acting ? { ...actor, acting: null } : actor;
+
+/** A key part naming the acting grant, '' without one: every per-actor cache key carries it beside the person. */
+export const actingKey = (actor: Pick<AccessActor, 'acting'>): string => actor.acting ? `acting:${actor.acting.groupId}:${actor.acting.role}` : '';
 
 /**
  * The group a sign-in acts as, at its level, with the sign-in's own token row (attribution, never ownership) and the
