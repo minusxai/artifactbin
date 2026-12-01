@@ -12,7 +12,7 @@ import type { AccessActor } from '@/lib/accounts';
 import {DatasetError} from '../datasets';
 import { notifyArtifactSql } from './table';
 import { ownerPredicate, type ArtifactRow } from '@/lib/artifact-access';
-import {mailGroupChanges,recordGroupMutation,getGroupRole} from '../groups';
+import {COMPANY_ROOT_OWNS_NO_PAGES,isCompanyRoot,mailGroupChanges,recordGroupMutation,getGroupRole} from '../groups';
 import type {GroupChange} from '@artifactbin/contracts/identity-module';
 import {sameOwner,transferSet} from './transfer-dependencies';
 import {endQueryApprovals} from '@/lib/query-approvals';
@@ -33,6 +33,7 @@ export async function transferArtifact(actor:AccessActor,id:string,destination:A
   if(!target)return null;
   const groups=[...new Set([target.group_id,destination.type==='group'?destination.id:null].filter((group):group is string=>!!group))].sort();
   for(const group of groups)await requireTransferGroup(tx,actor,group);
+  if(destination.type==='group'&&await isCompanyRoot(destination.id,tx))throw new DatasetError(COMPANY_ROOT_OWNS_NO_PAGES,403);
   const closure=(await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=$1 OR ancestor_ids @> ARRAY[$1] ORDER BY id COLLATE "C" FOR UPDATE NOWAIT',[id])).rows;
   if(closure.some(r=>!sameOwner(r,target)))throw new DatasetError('Folder contains work with a different owner',409);
   const groupId=destination.type==='group'?destination.id:null;

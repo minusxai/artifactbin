@@ -15,7 +15,7 @@ import {PUT as edit} from '@/app/api/artifacts/[id]/route';
 import {POST as comment} from '@/app/api/artifacts/[id]/annotations/route';
 import {POST as pageSql} from '@/app/api/artifacts/[id]/sql/route';
 import {nativeAnchor} from './native-annotation-fixture';
-import {getArtifactById} from '@/lib/artifacts';
+import {getArtifactById,transferArtifact} from '@/lib/artifacts';
 import {loadDatasetRows} from '@/lib/datasets';
 useAppHarness();
 afterEach(resetConfigOverrides);
@@ -101,7 +101,7 @@ describe('publication uses shared account destination through the real HTTP hand
   await removeGroupMember(a.user.id,group.id,b.user.id);
   expect((await create(b.token,{...page,visibility:'unlisted'})).status).toBe(403);
  });
- it('reserves publication to the company root for admins even when its default is nested',async()=>{
+ it('keeps pages out of the company root, for admins too, while shares with it still reach everyone',async()=>{
   const a=await account('company-owner'),b=await account('company-member');
   overrideConfig({}, {APP__DEPLOYMENT_MODE:'company',APP__DEPLOYMENT_OWNER_EMAIL:a.user.email!,AUTH__ALLOWED_EMAIL_PATTERNS:'*@example.com',AUTH__INVITE_ONLY:'false'});
   expect(await admitDeploymentIdentity({userId:a.user.id,email:a.user.email!,emailVerified:true})).toBe(true);
@@ -110,21 +110,27 @@ describe('publication uses shared account destination through the real HTTP hand
   expect(await admitDeploymentIdentity({userId:b.user.id,email:b.user.email!,emailVerified:true})).toBe(true);
   const destination={type:'group' as const,id:root.id};
   const page={html:nativeHtml('<p>Company publication</p>'),visibility:'unlisted'};
-  expect((await create(b.token,page)).status).toBe(403);
-  const folder=await create(a.token,{format:'folder',title:'Reports',destination});
-  expect(folder.status).toBe(201);
-  const subgroup=await createGroup(a.user.id,{handle:'nested_default',name:'Nested default',parent_id:root.id});
-  await admitGroupMember(a.user.id,subgroup.id,b.user.id,'member');
-  await (await getDb()).query("UPDATE deployment_state SET default_group_id=$1 WHERE id='company'",[subgroup.id]);
-  expect((await create(b.token,{...page,destination})).status).toBe(403);
-  expect((await create(b.token,{...page,parent_id:folder.body.id})).status).toBe(400);
+  const refused=async(token:string,json:Record<string,unknown>)=>{const r=await create(token,json);expect(r.status).toBe(403);expect(JSON.stringify(r.body)).toContain('top-level group holds no pages');};
+  // The deployment default is the root: with no destination, admins and members alike are told to pick a group.
+  await refused(a.token,page);
+  await refused(b.token,page);
+  await refused(a.token,{...page,destination});
+  await refused(a.token,{format:'folder',title:'Reports',destination});
   await setAccountPreferences(b.user.id,destination);
-  expect((await create(b.token,page)).status).toBe(403);
-  expect(await getGroupDetail(b.user.id,root.id)).toMatchObject({can_publish_pages:false});
+  await refused(b.token,page);
+  expect(await getGroupDetail(a.user.id,root.id)).toMatchObject({can_publish_pages:false});
+  const subgroup=await createGroup(a.user.id,{handle:'nested_group',name:'Nested group',parent_id:root.id});
+  await admitGroupMember(a.user.id,subgroup.id,b.user.id,'member');
   expect(await getGroupDetail(b.user.id,subgroup.id)).toMatchObject({can_publish_pages:true});
-  expect((await create(b.token,{...page,destination:{type:'group',id:subgroup.id}})).status).toBe(201);
-  expect((await create(a.token,{...page,destination})).status).toBe(201);
+  const inGroup=await create(b.token,{...page,destination:{type:'group',id:subgroup.id}});
+  expect(inGroup.status).toBe(201);
+  const adminPage=await create(a.token,{...page,destination:{type:'group',id:subgroup.id}});
+  expect(adminPage.status).toBe(201);
   expect((await create(b.token,{...page,destination:{type:'personal'}})).status).toBe(201);
+  await expect(transferArtifact(identityForUser(a.user.id,null),adminPage.body.id!,destination)).rejects.toThrow('top-level group holds no pages');
+  expect(await owner(adminPage.body.id)).toMatchObject({group_id:subgroup.id});
+  const id=adminPage.body.id!;
+  expect((await share(request(`/api/artifacts/${id}/group-shares/${root.id}`,{method:'PUT',token:a.token,json:{role:'viewer'}}),{params:Promise.resolve({id,groupId:root.id})})).status).toBe(200);
  });
  it('requires root Admin authority to widen a page group share and allows removing legacy shares',async()=>{
   const admin=await account('share-admin'),member=await account('share-member');
