@@ -43,6 +43,15 @@ it('lists only public HTML, serves unlisted by ID with privacy headers, and hide
  for(const path of [`/${quiet.id}`,`/${quiet.id}-wrong`]){const res=await server.request(base+path);expect(res.headers.get('x-robots-tag')).toContain('noindex');expect(res.headers.get('referrer-policy')).toBe('no-referrer');}
  for(const host of [base,'https://other.u.example.test'])expect((await server.request(`${host}/${secret.id}-wrong`)).status).toBe(404);
 });
+it('validates card width only after admitting the artifact on the owner host',async()=>{
+ const user=await owner(),post=await page(user.token),secret=await page(user.token,'private'),server=app();
+ const thumbnail=(id:string)=>`${base}/a/${id}/export?format=jpg&mode=card&width=481`;
+ const unsupported=await server.request(thumbnail(post.id));
+ expect(unsupported.status).toBe(400);
+ expect(await unsupported.json()).toMatchObject({error:'unknown_width'});
+ expect((await server.request(thumbnail(secret.id))).status).toBe(404);
+});
+
 it('serves the earliest page titled index (any case) in place at the root, and the listing when there is none',async()=>{
  const user=await owner(),db=await getDb(),server=app();
  const other=await page(user.token,'public',{title:'Index of things'});
