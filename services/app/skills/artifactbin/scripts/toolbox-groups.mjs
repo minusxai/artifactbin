@@ -4,9 +4,16 @@ import {ToolError,toolFailure,toolExit} from './toolbox-client.mjs';
 import {datasetLinks} from './toolbox-check-reply.mjs';
 export const segment=value=>encodeURIComponent(value);
 /** The server alone decides who may create in a group: its refusal, said plainly. */
-export const groupRefusal=(error,code,message,recovery)=>error instanceof ToolError&&
- error.exit===3&&error.details?.error==='invalid_destination'?
- new ToolError(code,message,3,recovery,error.details):error;
+export const groupRefusal=(error,code,message,recovery)=>{
+ if(!(error instanceof ToolError&&error.exit===3&&error.details?.error==='invalid_destination'))
+  return error;
+ // A specific reason from the server (the company root holds no pages) is kept as it is.
+ const reason=error.details.details?.[0];
+ return reason&&reason!=='Publication is unavailable for this group destination'?
+  new ToolError(code,'Refused: '+reason,3,'Pick another destination with --group or '+
+   '--personal. Do not resume this journal.',error.details):
+  new ToolError(code,message,3,recovery,error.details);
+};
 /** A sign-in acting as a group (ARTIFACTBIN_AS_GROUP) creates only in that group and may not look
  * groups up, so its destination is that group's ID, checked here; otherwise --personal, or
  * --group resolved by ID or handle. Undefined: the server's default. */
