@@ -25,6 +25,8 @@ the sharing revision in the same transaction. Ordinary reads resolve matching in
 - Groups form one tree (lib/groups hierarchy). Shares and a group-owned row's member audience reach a group's
   subtree in both languages (`reachedGroupsSql`, `groupAudience`); admin flows down (`group_admins`).
   Scoped group sign-ins keep their own access levels. Identity increments the hierarchy revision on each topology change.
+- Acting (contracts acting): every group fact is a direct Member's of one group; raw role reads are listed in
+  `lib/__tests__/acting-role-guard.test.ts`, its edge in server `acting-admission.ts`.
 - Facts read inside a write are read-only: never stamp or update a fact row while deciding (an upgraded share
   lock deadlocks two readers of one page). Unresolved invitations are stamped by ordinary reads only.
 - A writer that cannot follow the order runs its whole transaction under lib/platform `retryOnConflict`. An app

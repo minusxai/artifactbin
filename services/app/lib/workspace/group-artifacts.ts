@@ -14,7 +14,7 @@
 import type {GroupArtifact} from '@artifactbin/contracts/groups';
 import type {AccessActor} from '@/lib/accounts';
 import {LIVE_ARTIFACT_SQL,roleWithoutLink} from '@/lib/artifact-access';
-import {GroupError,getGroupRole,groupChain} from '@/lib/groups';
+import {GroupError,actorGroupRole,groupChain} from '@/lib/groups';
 import {getDb} from '@/lib/platform';
 
 const LIMIT=200;
@@ -22,7 +22,8 @@ type Row={id:string;title:string|null;updated_at:Date|string;user_id:string|null
 
 export async function groupArtifactsFor(actor:AccessActor,groupId:string):Promise<GroupArtifact[]>{
  const db=await getDb();
- if(!actor.userId||!await getGroupRole(actor.userId,groupId,db))throw new GroupError('not_found',404);
+ // The reader's role in the group, acting or not (lib/groups `actorGroupRole`).
+ if(!actor.userId||!await actorGroupRole(actor,groupId,db))throw new GroupError('not_found',404);
  const chain=await groupChain(db,groupId);
  if(!chain.length)throw new GroupError('not_found',404);
  const candidates=(await db.query<Row>(`SELECT id,title,updated_at,user_id,token_id,group_id,format FROM artifacts a

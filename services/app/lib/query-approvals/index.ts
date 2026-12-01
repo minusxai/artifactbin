@@ -202,8 +202,9 @@ async function adminPage(db:Queryable,actor:AccessActor,pageId:string,lock=false
   if(page.user_id===actor.userId)throw new QueryApprovalError(400,'not_group_owned','a page owned by a person has no approved queries: move it to a group, whose Admins may approve them');
   throw new QueryApprovalError(404,'not_found','not found');
  }
- const role=(await db.query<{admin:boolean;member:boolean;name:string}>(`SELECT g.name,EXISTS (SELECT 1 FROM group_admins ga WHERE ga.group_id=g.id AND ga.user_id=$2) AS admin,
-   EXISTS (SELECT 1 FROM group_members m WHERE m.group_id=g.id AND m.user_id=$2) AS member FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL`,[page.group_id,actor.userId])).rows[0];
+ // Acting as a Member of one group (lib/accounts `ActingGrant`): no Admin anywhere, a Member of that group alone.
+ const role=(await db.query<{admin:boolean;member:boolean;name:string}>(`SELECT g.name,$3::text IS NULL AND EXISTS (SELECT 1 FROM group_admins ga WHERE ga.group_id=g.id AND ga.user_id=$2) AS admin,
+   CASE WHEN $3::text IS NULL THEN EXISTS (SELECT 1 FROM group_members m WHERE m.group_id=g.id AND m.user_id=$2) ELSE g.id=$3 END AS member FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL`,[page.group_id,actor.userId,actor.acting?.groupId??null])).rows[0];
  if(role?.admin)return {page,group:role.name};
  throw role?.member?new QueryApprovalError(403,'forbidden','only an Admin of the group that owns this page approves its queries'):new QueryApprovalError(404,'not_found','not found');
 }
@@ -364,7 +365,7 @@ export async function assertAudienceChange(tx:Queryable,actor:AccessActor,page:A
   const now=shareMap((await tx.query<{email:string;role:string}>('SELECT email,role FROM artifact_shares WHERE artifact_id=$1',[page.id])).rows),asked=shareMap(next.shares!);
   if(now.size===asked.size&&[...asked].every(([email,role])=>now.get(email)===role))return;
  }
- if(actor.userId&&!actor.principalGroup&&(await tx.query('SELECT 1 FROM group_admins WHERE group_id=$1 AND user_id=$2',[page.group_id,actor.userId])).rows.length)return;
+ if(actor.userId&&!actor.principalGroup&&!actor.acting&&(await tx.query('SELECT 1 FROM group_admins WHERE group_id=$1 AND user_id=$2',[page.group_id,actor.userId])).rows.length)return;
  // One that no longer holds ends here; only a live one keeps the page's audience its Admins'.
  await endStaleApprovals(tx,actor.userId,{page:page.id});
  if(!(await tx.query('SELECT 1 FROM page_query_approvals WHERE page_id=$1 AND ended_at IS NULL LIMIT 1',[page.id])).rows.length)return;

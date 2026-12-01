@@ -64,6 +64,9 @@ const codes = async () => createCodeStore(await getDb());
  * a browser holding a token, so its pages session is exactly that: an agent cookie for that token.
  */
 function snapshotOf(actor: RequestIdentity, browserSession: boolean): ActorSnapshot | null {
+  // A request acting at a lower role (contracts acting) gets no ticket: a pages session outlives the request and could
+  // not carry it, so the frame reads as no one, never as the person in full.
+  if (actor.acting) return null;
   const credential = actor.credential === 'session' ? actor.credential
     : actor.credential === 'bearer' && browserSession && actor.tokenId ? 'agent-cookie' : null;
   if (!credential) return null;

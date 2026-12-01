@@ -17,8 +17,12 @@
 import { randomUUID } from 'node:crypto';
 import type { EventEnvelope, EventPayload, EventSource, EventVerb, ObjectKind, SubjectKind } from '@artifactbin/contracts/events';
 
-/** Who did it. `null` at the call site means "nobody we can name" — an anonymous door denial, a code sent to an address that has no account yet. */
-export interface EventSubject { kind: SubjectKind; id: string }
+/**
+ * Who did it. `null` at the call site means "nobody we can name" — an anonymous door denial, a code sent to an address
+ * that has no account yet. `acting`: a person who did it while acting at a lower role in one group (contracts acting);
+ * the row records it in its payload as `acting: {group, role}`, beside the payload's own fields.
+ */
+export interface EventSubject { kind: SubjectKind; id: string; acting?: { group: string; role: string } | null }
 /** What it was done to. The kind PICKS the verbs and the payload shape. */
 export interface EventObject<K extends ObjectKind = ObjectKind> { kind: K; id: string }
 
@@ -45,6 +49,6 @@ export function envelope<K extends ObjectKind, V extends EventVerb<K>>(
     // passed cannot rewrite a queued row. The assertion is only about the
     // index signature: an INTERFACE (which every catalogue payload is) never
     // gets the implicit one a `Record<string, unknown>` column wants.
-    payload: { ...payload } as Record<string, unknown>,
+    payload: { ...payload, ...(subject?.acting ? { acting: { group: subject.acting.group, role: subject.acting.role } } : {}) } as Record<string, unknown>,
   };
 }

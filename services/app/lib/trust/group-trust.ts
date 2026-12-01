@@ -14,7 +14,8 @@
  *  - A deleted group's rows stay and grant nothing: every read joins live groups only.
  */
 import { getDb, groupTrustApprovalsEnabled } from '@/lib/platform';
-import { getGroupRole, reachedGroupsSql, recordGroupMutation } from '@/lib/groups';
+import { actorGroupRole, getGroupRole, groupReachSql, reachedGroupsSql, recordGroupMutation } from '@/lib/groups';
+import type { ActingGrant } from '@/lib/accounts';
 import {
   CSP_DIRECTIVES, GROUP_CSP_DIRECTIVES, emptyCspExtensions, groupEligibleCspExtensions, hasCspExtensions, parseCspOrigin,
   type CspApprovalGroup, type CspDirective, type CspExtensions,
@@ -72,10 +73,11 @@ export function parseGroupAddresses(body: unknown): CspExtensions {
 const pairsOf = (set: CspExtensions): Array<[CspDirective, string]> => GROUP_CSP_DIRECTIVES.flatMap((d) => set[d].map((host): [CspDirective, string] => [d, host]));
 
 /** A group's approved addresses, for any direct member (not a member, or a deleted group: not_found). */
-export async function listGroupAddresses(userId: string, groupId: string): Promise<GroupTrustedAddress[]> {
+export async function listGroupAddresses(userId: string, groupId: string, acting?: ActingGrant | null): Promise<GroupTrustedAddress[]> {
   requireEnabled();
   const db = await getDb();
-  if (!(await getGroupRole(userId, groupId, db))) throw new TrustError('not_found', 404);
+  // Acting as a Member of one group (lib/accounts `ActingGrant`): that group's list alone.
+  if (!(await actorGroupRole({ userId, acting }, groupId, db))) throw new TrustError('not_found', 404);
   const rows = (await db.query<{ directive: CspDirective; host: string; created_by: string; created_at: string | Date; username: string | null; name: string | null }>(
     `SELECT t.directive, t.host, t.created_by, t.created_at, u.username, u.name FROM group_trust t LEFT JOIN users u ON u.id = t.created_by
      WHERE t.group_id = $1 ORDER BY t.host, t.directive LIMIT ${MAX_GROUP_ADDRESSES}`, [groupId])).rows;
@@ -115,21 +117,27 @@ export async function setGroupAddresses(userId: string, groupId: string, address
  * approved. ONE query, bounded by the wanted hosts; nothing when signed out, when the setting is off, or when `wanted`
  * holds nothing a group could approve. Called by the serving hook outside any transaction.
  */
-export async function groupApprovedFor(userId: string | null | undefined, wanted: CspExtensions): Promise<CspExtensions> {
+export async function groupApprovedFor(viewer: { userId: string | null; acting?: ActingGrant | null } | null | undefined, wanted: CspExtensions): Promise<CspExtensions> {
   const out = emptyCspExtensions();
   const pairs = pairsOf(groupEligibleCspExtensions(wanted));
+  const userId = viewer?.userId;
   if (!userId || !pairs.length || !groupTrustApprovalsEnabled()) return out;
+  // Acting as a Member of one group, the groups reached are that group's and its ancestors' (lib/groups `groupReachSql`),
+  // of those the person's own memberships reach: acting never raises.
+  const acting = viewer.acting;
   const rows = (await (await getDb()).query<{ directive: CspDirective; host: string }>(
     `SELECT DISTINCT t.directive, t.host FROM group_trust t
-     WHERE t.group_id IN (${reachedGroupsSql('$1')}) AND t.directive = ANY($2::text[]) AND t.host = ANY($3::text[])`,
-    [userId, [...new Set(pairs.map(([d]) => d))], [...new Set(pairs.map(([, h]) => h))]])).rows;
+     WHERE t.group_id IN (${reachedGroupsSql('$1')}) ${acting ? `AND t.group_id IN (${groupReachSql('$4')})` : ''} AND t.directive = ANY($2::text[]) AND t.host = ANY($3::text[])`,
+    [userId, [...new Set(pairs.map(([d]) => d))], [...new Set(pairs.map(([, h]) => h))], ...(acting ? [acting.groupId] : [])])).rows;
   for (const [directive, host] of pairs) if (rows.some((row) => row.directive === directive && row.host === host)) out[directive].push(host);
   return out;
 }
 
 /** The live groups this reader may approve for (those they administer, directly or through an ancestor), when approvals are on. */
-export async function approvableGroupsFor(userId: string | null | undefined): Promise<CspApprovalGroup[]> {
-  if (!userId || !groupTrustApprovalsEnabled()) return [];
+export async function approvableGroupsFor(viewer: { userId: string | null; acting?: ActingGrant | null } | null | undefined): Promise<CspApprovalGroup[]> {
+  // Acting as a Member, the reader administers no group.
+  const userId = viewer?.userId;
+  if (!userId || viewer.acting || !groupTrustApprovalsEnabled()) return [];
   return (await (await getDb()).query<CspApprovalGroup>(
     'SELECT g.id, g.handle, g.name FROM group_admins ga JOIN groups g ON g.id = ga.group_id WHERE ga.user_id = $1 AND g.deleted_at IS NULL ORDER BY g.name, g.id LIMIT 20',
     [userId])).rows;

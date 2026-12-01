@@ -15,6 +15,7 @@
  * seconds — long enough for a render, far too short to pass around. Verified
  * with a timing-safe compare.
  */
+import { ACTING_ROLES, type ActingRole } from '@artifactbin/contracts/acting';
 import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { ANONYMOUS_ACTOR, type AccessActor, type GroupPrincipal } from '@/lib/accounts';
 import { AUTH_SECRET } from '../platform';
@@ -28,7 +29,7 @@ const TTL_MS = 60_000;
  * as that group at its level (lib/accounts `GroupPrincipal`, never a person), reads only (lib/page-doors). A key minted
  * for nobody reads as nobody — the shared anonymous render.
  */
-export type ExportReader = Pick<AccessActor, 'userId' | 'tokenId'> & Partial<Pick<AccessActor, 'email' | 'principalGroup'>>;
+export type ExportReader = Pick<AccessActor, 'userId' | 'tokenId'> & Partial<Pick<AccessActor, 'email' | 'principalGroup' | 'acting'>>;
 
 /** The single capture authority: retain the admitted claim, never inherit a host editor grant. */
 export function exportReaderActor(reader: ExportReader): AccessActor {
@@ -37,8 +38,16 @@ export function exportReaderActor(reader: ExportReader): AccessActor {
     const { id, role, tokenId, issuedBy } = reader.principalGroup;
     return { userId: null, tokenId: null, email: null, documentEditor: false, principalGroup: { id, role, tokenId, issuedBy } };
   }
-  return { userId: reader.userId, tokenId: reader.tokenId, email: reader.email ?? null, documentEditor: false };
+  // A person acting as a Member of one group (contracts acting): the capture reads as they did, acting.
+  return { userId: reader.userId, tokenId: reader.tokenId, email: reader.email ?? null, documentEditor: false, ...(reader.acting && reader.userId ? { acting: { groupId: reader.acting.groupId, role: reader.acting.role } } : {}) };
 }
+/** A key's acting claim, exactly (contracts acting): its group and a role a request may act at; anything else is no one. */
+const actingClaim = (value: unknown): AccessActor['acting'] | undefined => {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const claim = value as Record<string, unknown>;
+  return Object.keys(claim).length === 2 && ID_CLAIM(claim.groupId) && (ACTING_ROLES as readonly unknown[]).includes(claim.role) ? { groupId: claim.groupId, role: claim.role as ActingRole } : null;
+};
 
 const ID_CLAIM = (value: unknown): value is string => typeof value === 'string' && value.length > 0 && value.length <= 256;
 /** A key's group claim, exactly: its four fields and a level a group's sign-in acts at; anything else is no one. */
@@ -110,7 +119,9 @@ export function exportKeyReader(id: string, key: string | null | undefined): Acc
       return group && exact ? exportReaderActor({ userId: null, tokenId: null, principalGroup: group }) : null;
     }
     if (![claim.userId, claim.tokenId, claim.email].every(value => value === null || typeof value === 'string') || (!claim.userId && !claim.tokenId) || claim.documentEditor !== false) return null;
-    return exportReaderActor(claim as ExportReader);
+    const acting = actingClaim(claim.acting);
+    if (acting === null || (acting && !claim.userId)) return null;
+    return exportReaderActor({ ...(claim as ExportReader), acting: acting ?? null });
   } catch { return null; }
 }
 

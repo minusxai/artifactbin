@@ -1,7 +1,7 @@
 import { requestOrSessionActor } from '@/lib/authentication';
 import {createHash} from 'node:crypto';
 import { artifactState, readableArtifact } from '@/lib/artifacts';
-import type { AccessActor } from '@/lib/accounts';
+import { actingKey, type AccessActor } from '@/lib/accounts';
 import {catalogOf, executeCatalog, DatasetError, liveConnectionOf} from '../datasets';
 import {liveDatasetSql} from '@/lib/live-datasets';
 import {datasetReadAccess, datasetView, sqlRefusal, sqlRefusalMessage, viewCatalog} from '../dataset-permissions';
@@ -79,6 +79,7 @@ export async function queryResourceForRequest(actor:AccessActor,id:string,body:R
   const current=await requestOrSessionActor(request,{revalidate:true});
   // A group's sign-in stands while the same sign-in still acts as the same group at the same level (lib/accounts `GroupPrincipal`).
   const was=actor.principalGroup,now=current.principalGroup;
-  if(was?!now||now.tokenId!==was.tokenId||now.id!==was.id||now.role!==was.role:!current.tokenId||current.tokenId!==actor.tokenId||current.userId!==actor.userId)throw new DatasetError('Query access revoked',403);
+  // Acting (contracts acting) stands while the same acting still resolves: its reach is read again on the re-check.
+  if(was?!now||now.tokenId!==was.tokenId||now.id!==was.id||now.role!==was.role:!current.tokenId||current.tokenId!==actor.tokenId||current.userId!==actor.userId||actingKey(current)!==actingKey(actor))throw new DatasetError('Query access revoked',403);
  });}catch(error){if(error instanceof DatasetError)return reply({error:'query_access_revoked'},error.status);throw error;}
 }

@@ -10,12 +10,12 @@ export async function GET(request: Request) {
   const groupId=new URL(request.url).searchParams.get('groupId')??undefined;
   if (part === 'bootstrap') {
     const personal = new URL(request.url).searchParams.get('personal') === '1';
-    return json(await homeBootstrapFor(user?.userId ? { userId: user.userId, email: user.email } : null, { personal }), 200, { 'Cache-Control': 'no-store' });
+    return json(await homeBootstrapFor(user?.userId ? { userId: user.userId, email: user.email, acting: user.acting } : null, { personal }), 200, { 'Cache-Control': 'no-store' });
   }
   if (!user?.userId) return json({ signedIn: false }, 200, { 'Cache-Control': 'no-store' });
   if (part === 'liked') return json({ accountId: user.userId, artifacts: await workspaceLikedFor(user) }, 200, { 'Cache-Control': 'no-store' });
   if(groupId){
-    const core=await accountWorkspaceCoreFor(user.userId,user.email,groupId);
+    const core=await accountWorkspaceCoreFor(user.userId,user.email,groupId,user.acting);
     return core?json({signedIn:true,accountId:user.userId,...core},200,{'Cache-Control':'no-store'}):json({error:'not_found'},404);
   }
   if (part === 'core' || part === 'insights') {

@@ -13,7 +13,8 @@ import type {Queryable} from '@artifactbin/contracts/db';
 import {getDb,generateInternalId,recordEvent,services} from '../platform';
 import {GroupError} from './errors';
 import {endStaleApprovals} from '@/lib/query-approvals';
-export interface GroupMutationActor {tokenId:string|null}
+/** The credential a change was made with, and (contracts acting) the group and role its person acted at, if any. */
+export interface GroupMutationActor {tokenId:string|null;acting?:{groupId:string;role:string}|null}
 export async function groupQuota(tx:Queryable,userId:string,action:'create'|'invite'|'share',now?:Date):Promise<void>{
  const [limit,seconds]=action==='create'?[10,86400]:action==='invite'?[100,3600]:[60,60];
  const at=now??new Date((await tx.query<{now:string}>('SELECT clock_timestamp() AS now')).rows[0].now);const start=Math.floor(at.getTime()/1000/seconds)*seconds;
@@ -35,8 +36,10 @@ async function notifyAudienceArtifacts(tx:Queryable,groupId:string):Promise<void
 async function auditGroupChange(tx:Queryable,change:GroupChange,actor?:GroupMutationActor):Promise<void>{
  const token=actor?.tokenId?(await tx.query<{id:string;client_harness:string|null}>('SELECT id,client_harness FROM tokens WHERE id=$1 AND user_id=$2 AND (group_id IS NULL OR (group_id=$3 AND group_role=\'admin\'))',[actor.tokenId,change.actorId,change.groupId])).rows[0]:null;
  await notifyAudienceArtifacts(tx,change.groupId);
- await tx.query('INSERT INTO group_audit(id,group_id,actor_user_id,actor_token_id,client_harness,action,details) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT (id) DO NOTHING',[change.id,change.groupId,change.actorId,token?.id??null,token?.client_harness??null,change.action,JSON.stringify(change.details)]);
- await recordEvent(tx,{kind:'user',id:change.actorId},'changed',{kind:'group',id:change.groupId},{action:change.action,audit_id:change.id,recipients:change.recipients,...(typeof change.details.invitation_id==='string'?{invitation_id:change.details.invitation_id}:{})});
+ // A change made while acting records it, in the audit's details and the event, as `acting: {group, role}`.
+ const acting=actor?.acting?{group:actor.acting.groupId,role:actor.acting.role}:null;
+ await tx.query('INSERT INTO group_audit(id,group_id,actor_user_id,actor_token_id,client_harness,action,details) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT (id) DO NOTHING',[change.id,change.groupId,change.actorId,token?.id??null,token?.client_harness??null,change.action,JSON.stringify({...change.details,...(acting?{acting}:{})})]);
+ await recordEvent(tx,{kind:'user',id:change.actorId,acting},'changed',{kind:'group',id:change.groupId},{action:change.action,audit_id:change.id,recipients:change.recipients,...(typeof change.details.invitation_id==='string'?{invitation_id:change.details.invitation_id}:{})});
 }
 /**
  * The app's half of changes the identity module committed, after its call returned: one app transaction. `wake` names

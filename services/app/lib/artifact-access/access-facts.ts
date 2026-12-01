@@ -16,7 +16,7 @@ import type { UserKind } from '@artifactbin/contracts/testusers';
 import { getGroupRole, groupReachSql, reachedGroupsSql, subtreeSql } from '@/lib/groups';
 import { userKindOf } from '@/lib/user-kinds';
 import { getDb } from '@/lib/platform';
-import type { AccessActor, GroupPrincipal } from '@/lib/accounts';
+import { actingKey, noteActingDecision, type AccessActor, type GroupPrincipal } from '@/lib/accounts';
 import { resolveSharesSql } from './shares';
 
 /**
@@ -27,7 +27,7 @@ import { resolveSharesSql } from './shares';
  * one group); it has no account, address, named share or user kind. `lock`: inside a write's transaction, the group
  * shares it reads are locked FOR SHARE, as `transactionAccessFacts` locks a person's.
  */
-function groupPrincipalFacts(principal: GroupPrincipal, db: () => Promise<Queryable>, lock = false): AccessFacts {
+function groupPrincipalFacts(principal: Pick<GroupPrincipal, 'id' | 'role'>, db: () => Promise<Queryable>, lock = false): AccessFacts {
   const live = async (groupId: string) => !!(await (await db()).query('SELECT 1 FROM groups WHERE id=$1 AND deleted_at IS NULL', [groupId])).rows.length;
   return {
     async groupShareRole(artifactId) {
@@ -44,6 +44,36 @@ function groupPrincipalFacts(principal: GroupPrincipal, db: () => Promise<Querya
     async editorGroupIds() { return (principal.role === 'editor' || principal.role === 'admin') && await live(principal.id) ? [principal.id] : []; },
   };
 }
+
+/**
+ * THE FACTS FOR A PERSON ACTING AS A MEMBER OF ONE GROUP (lib/accounts `ActingGrant`, contracts acting): `person`'s facts
+ * for what is the person's own (their kind, the shares that name them), and for every group fact exactly
+ * `groupPrincipalFacts` at the acting role on that one group: its role there and nowhere else, its audience through that
+ * group and its ancestors, no editor group. A group share reaches only an account, and only one the person's own
+ * memberships reach as well (`ACTING_GROUP_SHARE_ROLES_SQL`): an Admin through an ancestor is no member of the group
+ * below, so a share to it never reached them, and acting never raises. The mirror of ./scopes `actingScope`. `lock` as
+ * `groupPrincipalFacts`'s, inside a write's transaction.
+ */
+function actingFacts(actor: AccessActor, person: AccessFacts, db: () => Promise<Queryable>, lock = false): AccessFacts {
+  const acting = actor.acting!;
+  const group = groupPrincipalFacts({ id: acting.groupId, role: acting.role }, db, lock);
+  // Each group and artifact asked about is noted for the request (lib/accounts acting): a refusal compares them.
+  return {
+    ...person,
+    async groupShareRole(artifactId) {
+      noteActingDecision('artifact', artifactId);
+      if (await person.userKind(actor.userId) !== 'account') return 'none';
+      const rows = await (await db()).query<{ role: ArtifactRole }>(`${ACTING_GROUP_SHARE_ROLES_SQL}${lock ? ' FOR SHARE OF s' : ''}`, [artifactId, acting.groupId, actor.userId]);
+      return maxRole(...rows.rows.map((row) => row.role));
+    },
+    groupRole(groupId) { noteActingDecision('group', groupId); return group.groupRole(groupId); },
+    groupAudience(groupId) { noteActingDecision('group', groupId); return group.groupAudience(groupId); },
+    editorGroupIds: group.editorGroupIds,
+  };
+}
+/** The roles of the group shares reaching an acting reader: `$2` the acting group's chain, and `$3` the person's own reach. */
+const ACTING_GROUP_SHARE_ROLES_SQL = `SELECT s.role FROM artifact_group_shares s WHERE s.artifact_id=$1 AND s.group_id IN (${groupReachSql('$2')}) AND s.group_id IN (${reachedGroupsSql('$3')})`;
+const actingPerson = (actor: AccessActor): boolean => !!actor.acting && !!actor.userId && !actor.principalGroup;
 
 export interface AccessFacts {
   /** The actor's role in a live group, or null (always null without an account). */
@@ -85,6 +115,10 @@ const sessionEmail = (actor: AccessActor) => actor.email?.toLowerCase().trim() ?
 export function liveAccessFacts(actor: AccessActor, query?: Queryable): AccessFacts {
   const db = async () => query ?? await getDb();
   if (actor.principalGroup) return groupPrincipalFacts(actor.principalGroup, db);
+  return actingPerson(actor) ? actingFacts(actor, personLiveFacts(actor, db, query), db) : personLiveFacts(actor, db, query);
+}
+
+function personLiveFacts(actor: AccessActor, db: () => Promise<Queryable>, query?: Queryable): AccessFacts {
   return {
     async groupShareRole(artifactId){
       if(!actor.userId)return 'none';
@@ -132,6 +166,10 @@ export function liveAccessFacts(actor: AccessActor, query?: Queryable): AccessFa
  */
 export function transactionAccessFacts(actor: AccessActor, tx: Queryable): AccessFacts {
   if (actor.principalGroup) return groupPrincipalFacts(actor.principalGroup, async () => tx, true);
+  return actingPerson(actor) ? actingFacts(actor, personTransactionFacts(actor, tx), async () => tx, true) : personTransactionFacts(actor, tx);
+}
+
+function personTransactionFacts(actor: AccessActor, tx: Queryable): AccessFacts {
   const account = async () => actor.userId ? (await tx.query<{ email: string | null; kind: string | null }>('SELECT email, kind FROM users WHERE id=$1', [actor.userId])).rows[0] ?? null : null;
   // As liveAccessFacts: `sharedWith` matches the account's id or (unresolved) its email; `namedRole` the session's too.
   const shares = async (artifactId: string, session: boolean) => {
@@ -192,7 +230,8 @@ SELECT
 function pageAccessFacts(actor: AccessActor, artifactId: string): AccessFacts {
   const live = liveAccessFacts(actor);
   const userId = actor.userId;
-  if (!userId || actor.principalGroup) return live;
+  // Acting, the snapshot's group shares would be the person's own: the live facts decide (./access-facts `actingFacts`).
+  if (!userId || actor.principalGroup || actor.acting) return live;
   let pending: Promise<PageShareFacts> | undefined;
   const read = () => pending ??= (async () => {
     const result = await (await getDb()).query<PageShareFacts>(PAGE_SHARE_FACTS_SQL, [artifactId, userId, sessionEmail(actor)]);
@@ -228,7 +267,7 @@ export interface ReaderFacts { kind: UserKind | null; named: ArtifactRole[]; gro
  */
 export function snapshotAccessFacts(actor: AccessActor, artifactId: string, snapshot: ReaderFacts | null): AccessFacts {
   const live = liveAccessFacts(actor);
-  if (!snapshot || !actor.userId || actor.principalGroup) return live;
+  if (!snapshot || !actor.userId || actor.principalGroup || actor.acting) return live;
   return {
     ...live,
     userKind: async (id) => id === actor.userId ? snapshot.kind : live.userKind(id),
@@ -247,8 +286,8 @@ export function snapshotAccessFacts(actor: AccessActor, artifactId: string, snap
  */
 const pageViewFacts = new WeakMap<Request, Map<string, AccessFacts>>();
 export function requestAccessFacts(request: Request, actor: AccessActor, artifactId: string): AccessFacts {
-  // Every fact reads the actor's account id and session address (or its group principal), and nothing else of it.
-  const key = `${artifactId}\u0000${actor.userId ?? ''}\u0000${sessionEmail(actor)}\u0000${actor.principalGroup ? `${actor.principalGroup.id}:${actor.principalGroup.role}` : ''}`;
+  // Every fact reads the actor's account id and session address (or its group principal), its acting grant, and nothing else of it.
+  const key = `${artifactId}\u0000${actor.userId ?? ''}\u0000${sessionEmail(actor)}\u0000${actor.principalGroup ? `${actor.principalGroup.id}:${actor.principalGroup.role}` : ''}\u0000${actingKey(actor)}`;
   let byActor = pageViewFacts.get(request);
   if (!byActor) pageViewFacts.set(request, byActor = new Map());
   let facts = byActor.get(key);
@@ -299,6 +338,11 @@ interface ShareFact { artifact_id: string; user_id: string | null; email: string
 export async function preloadAccessFacts(db: Queryable, actor: AccessActor, rows: ReadonlyArray<{ id: string; user_id: string | null }>): Promise<PreloadedAccessFacts> {
   // A group's sign-in has one membership to read and no share to resolve: its live facts are already few.
   if (actor.principalGroup) return { ...groupPrincipalFacts(actor.principalGroup, async () => db), settle: async () => {} };
+  if (actingPerson(actor)) {
+    // Acting: the person's own facts preloaded, every group fact the acting one's (few: one group's chain), each asked once.
+    const person = await preloadAccessFacts(db, { ...actor, acting: null }, rows);
+    return { ...memoAccessFacts(actingFacts(actor, person, async () => db)), settle: person.settle };
+  }
   const live = liveAccessFacts(actor, db);
   const ids = [...new Set(rows.map((row) => row.id))], preloaded = new Set(ids);
   const userIds = new Set([actor.userId, ...rows.map((row) => row.user_id)].filter((id): id is string => !!id));

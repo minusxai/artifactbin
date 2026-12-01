@@ -279,7 +279,7 @@ async function standingOf({ artifact, viewer, request, carried }: TrustQuery, wi
   const published = await hostsPublishedBy(artifact, viewer, extensions);
   const unpublished = subtractCspExtensions(extensions, published);
   if (!hasCspExtensions(unpublished)) return { request: { extensions, asking: emptyCspExtensions(), status: 'publisher', denied: false }, served: extensions };
-  const approved = await groupApprovedFor(viewer?.userId, unpublished);
+  const approved = await groupApprovedFor(viewer, unpublished);
   const asking = subtractCspExtensions(unpublished, approved);
   const subject = subjectOf(viewer);
   const session = [...readSession(request, subject), ...carriedEntries(carried, subject)]
@@ -299,7 +299,7 @@ async function standingOf({ artifact, viewer, request, carried }: TrustQuery, wi
   const blocked: CspRequest = { extensions, asking, status: 'blocked', denied: false };
   const eligible = groupEligibleCspExtensions(asking);
   if (withGroups && hasCspExtensions(eligible)) {
-    const groups = await approvableGroupsFor(viewer?.userId);
+    const groups = await approvableGroupsFor(viewer);
     if (groups.length) blocked.group = { eligible, groups };
   }
   return { request: blocked, served: mergeCspExtensions(published, approved) };

@@ -4,6 +4,7 @@
  * person's level is empty.
  */
 import {afterAll,beforeAll} from 'vitest';
+import {ACTING_HEADER} from '@artifactbin/contracts/acting';
 import {startPgliteWire,type PgliteWire} from '@artifactbin/test-support/pglite-wire';
 import {closeDefaultConnection} from '@/lib/connections';
 import {closeLiveDatasetConnections} from '@/lib/live-datasets';
@@ -26,6 +27,15 @@ it('the default connection names a group agent with no person, exactly its group
  const who=async(token:string)=>{const r=await host.call('POST','/api/default-connection/sql',token,{sql:'select id, email, groups, level from public.who'});expect(r.status,JSON.stringify(r.body)).toBe(200);return (r.body!.rows as unknown[])[0];};
  for(const role of ['member','editor'] as const)expect(await who((await eve.asGroup(team.id,role)).token)).toEqual({id:'',email:'',groups:JSON.stringify([team.id]),level:role});
  expect(await who(eve.token)).toEqual({id:eve.userId,email:'mxmx_test_ga_eve@example.test',groups:JSON.stringify([team.id]),level:''});
+});
+
+it('a person acting as a Member of one group is seen with that group alone (contracts acting); without it, with their own',async()=>{
+ const host=await composed(),{eve,team,squad}=await world(host,false);
+ overrideConfig({internalServiceSecret:SECRET,publicBaseUrl:origin},{DATASETS__DEFAULT_CONNECTION:JSON.stringify({connector:'postgres',host:'127.0.0.1',port:wire.port,database:'postgres',user:'postgres',password:'x',tls:'disable'}),DATASETS__ALLOW_PRIVATE_NETWORK:'1'});
+ const who=async(headers:Record<string,string>)=>{const response=await host.fetch(new Request(origin+'/api/default-connection/sql',{method:'POST',headers:{authorization:`Bearer ${eve.token}`,'content-type':'application/json',...headers},body:JSON.stringify({sql:'select id, groups, level from public.who'})}));
+  const body=await response.json() as {rows:unknown[]};expect(response.status,JSON.stringify(body)).toBe(200);return body.rows[0];};
+ expect(await who({})).toEqual({id:eve.userId,groups:JSON.stringify([team.id]),level:''});
+ expect(await who({[ACTING_HEADER]:`${squad.id}; role=member`})).toEqual({id:eve.userId,groups:JSON.stringify([squad.id]),level:''});
 });
 
 it('says plainly, where database row policies are written from, that the empty id is no match and the level is reserved',async()=>{

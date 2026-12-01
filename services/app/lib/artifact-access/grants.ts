@@ -37,7 +37,8 @@ export async function uploadGrantContext(dataset:GrantDataset,actor:AccessActor,
 async function savedGrantContext(dataset:GrantDataset,actor:AccessActor,document:{id:string;editId:string},tx:Queryable|undefined,verifyHtml:(db:Queryable)=>Promise<boolean>):Promise<DatasetGrantContext>{
  const db=tx??await getDb();
  const facts=transactionAccessFacts(actor,db);
- const editorGroups=actor.principalGroup?await facts.editorGroupIds():actor.userId?(await db.query<{group_id:string}>(EDITOR_GROUPS_SQL,[actor.userId])).rows.map(r=>r.group_id):[];
+ // A group's sign-in, or a person acting as a Member of one group, edits the groups its facts say (none for a Member).
+ const editorGroups=actor.principalGroup||actor.acting?await facts.editorGroupIds():actor.userId?(await db.query<{group_id:string}>(EDITOR_GROUPS_SQL,[actor.userId])).rows.map(r=>r.group_id):[];
  const context:DatasetGrantContext={caller:actor,owner:principalOf(dataset),callerEditorGroupIds:editorGroups};
  const identity=actor.userId?(await db.query<{kind:string}>("SELECT kind FROM users WHERE id=$1 AND (expires_at IS NULL OR expires_at>now())",[actor.userId])).rows[0]:null;
  if(actor.userId&&(!identity||identity.kind==='guest'))throw new DatasetError('Sign in to change data',403);

@@ -8,7 +8,7 @@
  */
 import { createHash } from 'crypto';
 import type { EventEnvelope, EventVerb } from '@artifactbin/contracts/events';
-import { forwardedFor, identifyClient } from '../accounts';
+import { forwardedFor, identifyClient, requestActingFor } from '../accounts';
 import { ANALYTICS_SECRET, TRUSTED_PROXY_HOPS, currentHeaders, emit, envelope, services, type EventSubject } from '../platform';
 import { foldWrittenViews } from './view-totals';
 
@@ -56,8 +56,10 @@ export async function trackEvent(
     const visitorSubject: EventSubject | null = visitor ? { kind: 'visitor', id: visitor } : null;
     // A VIEW's subject is ALWAYS the daily visitor hash, signed in or not —
     // the view counts dedupe on it, and the account rides in the payload.
+    // A person's act while their request acted at a lower role in one group (contracts acting) says so.
+    const acting = requestActingFor(opts.userId);
     const subject: EventSubject | null =
-      verb === 'viewed' ? visitorSubject : opts.userId ? { kind: 'user', id: opts.userId } : visitorSubject;
+      verb === 'viewed' ? visitorSubject : opts.userId ? { kind: 'user', id: opts.userId, ...(acting ? { acting: { group: acting.groupId, role: acting.role } } : {}) } : visitorSubject;
     const object = { kind: 'artifact', id: artifactId } as const;
     const payload = { client, user_id: opts.userId ?? null };
     // The fork is recorded against the ORIGINAL; the copy is the payload.

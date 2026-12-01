@@ -1,4 +1,4 @@
-import {groupQuota,mailGroupChanges,recordGroupMutation,GroupError,getGroupRole,groupPublicationRole,subtreeMemberIds} from '../groups';
+import {groupQuota,mailGroupChanges,recordGroupMutation,GroupError,actorGroupRole,groupPublicationRole,subtreeMemberIds} from '../groups';
 import { managesSharing, ownerScope, sharingScope, type ArtifactRow } from '@/lib/artifact-access';
 import { notifyArtifactSql } from './table';
 import type { AccessActor } from '@/lib/accounts';
@@ -57,10 +57,12 @@ export async function getSharingFor(actor: AccessActor, id: string): Promise<Sha
     canPublic: ALLOW_PUBLIC_VISIBILITY,
     linkRole: (row.link_role ?? 'viewer') as ShareRole,
     shares: shares.rows,
-    groupShares:(await db.query<GroupShare>("SELECT jsonb_build_object('id',g.id,'handle',g.handle,'name',g.name,'description',g.description,'role',CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END) AS group,s.role FROM artifact_group_shares s JOIN groups g ON g.id=s.group_id LEFT JOIN group_members m ON m.group_id=g.id AND m.user_id=$2 WHERE s.artifact_id=$1 AND g.deleted_at IS NULL ORDER BY g.handle",[id,actor.userId])).rows,
+    groupShares:(await db.query<GroupShare>("SELECT jsonb_build_object('id',g.id,'handle',g.handle,'name',g.name,'description',g.description,'role',CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END) AS group,s.role FROM artifact_group_shares s JOIN groups g ON g.id=s.group_id LEFT JOIN group_members m ON m.group_id=g.id AND m.user_id=$2 AND $3::text IS NULL WHERE s.artifact_id=$1 AND g.deleted_at IS NULL ORDER BY g.handle",[id,actor.userId,actor.acting?.groupId??null])).rows
+      // Acting as a Member of one group (lib/accounts `ActingGrant`): the reader's role is that group's alone.
+      .map(share=>actor.acting?{...share,group:{...share.group,role:share.group.id===actor.acting.groupId?actor.acting.role:null}}:share),
     canPrivate: !!(row.user_id||row.group_id),
     canManageSharing: await managesSharing(row, actor),
-    canApproveQueries: row.format==='html'&&!!row.group_id&&!!actor.userId&&!actor.principalGroup
+    canApproveQueries: row.format==='html'&&!!row.group_id&&!!actor.userId&&!actor.principalGroup&&!actor.acting
       &&(await db.query('SELECT 1 FROM group_admins WHERE group_id=$1 AND user_id=$2',[row.group_id,actor.userId])).rows.length>0,
     ...(row.format === 'dataset'
       ? { access: row.access, writtenBy: [] }
@@ -142,7 +144,7 @@ export async function setArtifactGroupShare(actor:AccessActor,id:string,groupId:
   if(!observed)return null;
   const previous=(await tx.query<{role:GroupShareRole}>('SELECT role FROM artifact_group_shares WHERE artifact_id=$1 AND group_id=$2 FOR UPDATE',[id,groupId])).rows[0]?.role??null;
   // Membership read at decision time, unlocked (the identity module's rows); a deleted group is no member's.
-  if(!await getGroupRole(actor.userId,groupId,tx))throw new GroupError('share_refused',403);
+  if(!await actorGroupRole(actor,groupId,tx))throw new GroupError('share_refused',403);
   const scope=ownerScope(actor);
   const row=(await tx.query<ArtifactRow>(`SELECT * FROM artifacts WHERE id=$1 AND ${scope.where('$2')}`,[id,scope.val])).rows[0];
   if(!row)return null;
