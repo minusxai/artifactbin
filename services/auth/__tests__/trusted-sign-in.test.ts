@@ -580,6 +580,28 @@ describe('trusted-issuer sign-in', () => {
     ]);
   });
 
+  it('collapses underscore runs in signed handles, and never moves a collapsed group to another tenant', async () => {
+    const target = await app();
+    const session = async (r:Response) => {
+      expect(r.status).toBe(303);
+      return (await auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(r)}})))!;
+    };
+    // An issuer that hashes ids into `prefix__<hash>`, as subject, previous handle and group.
+    const handleOnly = await session(await post(target,{token:token({sub:'user__h4sh',group:'group__t3nant',tenancy_id:'T1'})}));
+    expect(await rows("SELECT username FROM auth.users WHERE id=$1",[handleOnly.userId])).toEqual([{username:'user_h4sh'}]);
+    const [group] = await rows<{id:string}>("SELECT id FROM auth.groups WHERE handle='group_t3nant' AND tenancy_id='T1'");
+    expect(group).toBeDefined();
+    expect(await rows("SELECT 1 FROM auth.groups WHERE handle LIKE '%\\_\\_%'")).toEqual([]);
+    const moved = await session(await post(target,{token:token({sub:'hashed@example.com',previous_handle:'user__h4sh',group:'group__t3nant',tenancy_id:'T1'})}));
+    expect(moved).toMatchObject({userId:handleOnly.userId,email:'hashed@example.com'});
+    const sameGroup = await session(await post(target,{token:wireToken({sub:'user__h4sh',groups:[{handle:'group___t3nant',tenancy_id:'T1',
+      parent_handles:['parent__team']}],active_group:'group__t3nant'})}));
+    expect(sameGroup.userId).toBe(handleOnly.userId);
+    await refused(await post(target,{token:token({sub:'user__other',group:'group__t3nant',tenancy_id:'T2'})}),403,'group_conflict');
+    expect(await rows("SELECT id,tenancy_id FROM auth.groups WHERE handle='group_t3nant'")).toEqual([{id:group!.id,tenancy_id:'T1'}]);
+    expect(await rows("SELECT 1 FROM auth.users WHERE username='user_other'")).toEqual([]);
+  });
+
   it('refuses handles it did not create', async () => {
     const target = await app();
     await refused(await post(target, { token: token({ sub: 'user_5', group: 'plain_team' }) }), 403, 'group_conflict');
