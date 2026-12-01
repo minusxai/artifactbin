@@ -44,6 +44,12 @@ const companyRootSql=()=>deploymentConfig().mode==='company'
  ? `g.parent_id IS NULL AND g.id IN (${groupReachSql("(SELECT default_group_id FROM deployment_state WHERE id='company' AND setup_complete)")})`
  : 'false';
 const canPublishGroupPages=(role:GroupRole|null,companyRoot:boolean)=>role==='admin'||(role==='member'&&!companyRoot);
+/** A company's top-level group owns no pages: work lives in its groups, and a share with it still reaches everyone. */
+export const COMPANY_ROOT_OWNS_NO_PAGES='The company\'s top-level group holds no pages. Publish to one of its groups.';
+export async function isCompanyRoot(groupId:string,query:ContractQueryable):Promise<boolean>{
+ if(deploymentConfig().mode!=='company')return false;
+ return (await query.query<{root:boolean}>(`SELECT (${companyRootSql()}) AS root FROM groups g WHERE g.id=$1`,[groupId])).rows[0]?.root===true;
+}
 
 /** Resolve the publication role and root classification in one read at the write decision. */
 export async function groupPublicationRole(actor:Parameters<typeof actorGroupRole>[0],groupId:string,query:ContractQueryable):Promise<GroupRole|'editor'|null>{
@@ -127,7 +133,7 @@ export async function getGroupDetail(userId:string|null,idOrHandle:string):Promi
  const parent=group.parent_id?(await db.query<GroupRelative>(RELATIVE_SQL+'g.id=$1',[group.parent_id,userId])).rows[0]??null:null;
  const subgroups=!admin?[]:(await db.query<GroupRelative>(RELATIVE_SQL+'g.parent_id=$1 ORDER BY g.name,g.id',[group.id,userId])).rows;
  const subgroup_audience=subgroups.length?(await db.query<{user_id:string;username:string|null;name:string|null;via_id:string;via_handle:string;via_name:string}>(SUBGROUP_AUDIENCE_SQL,[group.id])).rows.map(({via_id,via_handle,via_name,...person}):GroupAudienceMember=>({...person,via:{id:via_id,handle:via_handle,name:via_name}})):[];
- return {group:{...summary(group,role),company_root:group.company_root,host_provisioned:group.trusted_issuer!==null,...(admin?{tenancy_id:group.tenancy_id}:{})},members,linked_groups,can_publish_pages:canPublishGroupPages(role,group.company_root),...(invitations?{invitations}:{}),parent,subgroups,subgroup_audience,...(admin_via?{admin_via}:{})};
+ return {group:{...summary(group,role),company_root:group.company_root,host_provisioned:group.trusted_issuer!==null,...(admin?{tenancy_id:group.tenancy_id}:{})},members,linked_groups,can_publish_pages:!group.company_root&&canPublishGroupPages(role,false),...(invitations?{invitations}:{}),parent,subgroups,subgroup_audience,...(admin_via?{admin_via}:{})};
 }
 export async function searchGroupMembers(userId:string,groupId:string,query:string):Promise<GroupMember[]>{
  const db=await getDb(),group=await directoryGroup(db,userId,groupId);

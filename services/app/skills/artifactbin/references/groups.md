@@ -31,7 +31,7 @@ explicit ownership move, which also transfers a folder's descendants and can ref
 conflicts. `publish.mjs page.html --create --group design_crit` creates new group-owned work; it does not
 share an existing page. Use `publish.mjs page.html --create --personal` for personal ownership even when
 your default is a group; omitting both flags uses your default destination. Group Members read group-owned pages and can publish new pages in their own ordinary groups.
-Only root Admins can publish into the company root. Admins can also edit group-owned pages and
+The company root holds no pages: publish to one of its groups. Admins can also edit group-owned pages and
 manage members, group settings, ownership and sharing, including in subgroups. Membership is direct. Membership,
 page readability and navigation links never grant dataset writes: members of a group a page is
 shared with change only the rows its datasets' rules give any signed-in reader. When the group
