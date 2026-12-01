@@ -379,11 +379,11 @@ it('publish --group resolves the group, sends its destination for a Member or an
  const root=await tempDir('publish-group-',onTestFinished),server='https://example.test';
   const page='<!doctype html><html><head><meta charset="utf-8"><title>T</title></head><body><h1>Hi</h1></body></html>';
   const dir=path.join(root,'project');await mkdir(dir);const file=path.join(dir,'index.html');await writeFile(file,page);
-  const seen:string[]=[],sent:any[]=[];let role='member',refuse=false;
+  const seen:string[]=[],sent:any[]=[];let role='member',refuse=false,reason='Publication is unavailable for this group destination';
   const fetcher=async(url:any,init:any)=>{const route=new URL(String(url)).pathname;seen.push(route);
    if(route.startsWith('/api/groups/'))return Response.json({group:{id:'grp_team',handle:'team',role}});
    const body=JSON.parse(String(init.body));sent.push(body);
-   if(refuse)return Response.json({error:'invalid_destination',details:['Publication is unavailable for this group destination']},{status:403});
+   if(refuse)return Response.json({error:'invalid_destination',details:[reason]},{status:403});
    return Response.json({id:'NEW123',url:server+'/a/NEW123',version:1,state:'c'.repeat(64),html:body.html,format:'html'},{status:201});};
   const options={env:syntheticEnv(server, path.join(root,'home'), { token: 'private-fixture' }),fetcher,log:()=>{}};
   for(const held of ['member','admin']){role=held;seen.length=0;
@@ -402,6 +402,11 @@ it('publish --group resolves the group, sends its destination for a Member or an
   await expect(publishCommand({values:{server,group:'team',create:true},positionals:[file]},options)).rejects.toMatchObject({code:'group_publish_refused',exit:3,
    message:expect.stringContaining('Admin'),recovery:expect.stringContaining('--personal'),details:{error:'invalid_destination'}});
   expect(sent).toHaveLength(1);
+  // A specific reason from the server is shown as it is, not replaced by the Member/Admin explanation.
+  reason='The company\'s top-level group holds no pages. Publish to one of its groups.';
+  await writeFile(file,page);
+  await expect(publishCommand({values:{server,group:'team',create:true},positionals:[file]},options)).rejects.toMatchObject({code:'group_publish_refused',exit:3,
+   message:'Refused: '+reason,recovery:expect.stringContaining('--group'),details:{error:'invalid_destination'}});
 });
 it('exports the same DESCRIPTION the registry reads, from each real script',async()=>{
  const {COMMANDS}=await import('../../../skills/artifactbin/scripts/toolbox-commands.mjs');
