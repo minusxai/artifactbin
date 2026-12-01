@@ -399,6 +399,25 @@ export async function renderArtifactImage(artifact:ExportIdentity,format:ExportF
   return {ok:true,mime:resolved.image.mime,bytes:Buffer.concat(chunks)};
  }catch{return {ok:false,reason:'failed'};}
 }
+// Each width follows the existing card's cache slot and is replaced when that slot produces a new image.
+async function thumbnailResponse(
+ card:ExportImage,cacheKey:string,width:number,base:string,delivery:'bytes'|'redirect',
+):Promise<Response>{
+ try {
+  const thumbnail=await (await sharedCache()).read({
+   cacheKey:`${cacheKey}:thumbnail-v1-${width}`,
+   artifactId:card.artifact_id,revision:card.id,current:true,stable:true,
+  },async id=>{
+   const source=await objectStore().get(card.object_key);
+   const bytes=await sharp(source).resize({width}).jpeg({quality:80}).toBuffer();
+   return storeBytes(id,bytes,'jpg');
+  });
+  return await imageResponse(thumbnail,base,delivery);
+ }catch{
+  return json({error:'render_unavailable'},503);
+ }
+}
+
 async function imageResponse(image:ExportImage,base:string,delivery:'bytes'|'redirect'):Promise<Response>{
  if(delivery==='redirect'){
   const asset=new URL(exportAssetUrl(image.id,base));
@@ -423,7 +442,7 @@ export async function exportImageResponse(
   // `source` is here so the SELECTION can be read the way the document itself
   // reads it — through its own declarations. See `selection` below.
   artifact: ExportIdentity & Pick<ArtifactRow, 'format' | 'source'> & Partial<Pick<ArtifactRow, 'meta'>>,
-  q: { format?: string | null; mode?: string | null; slide?: string | null;
+  q: { format?: string | null; mode?: string | null; slide?: string | null; width?: string | null;
     /** One element of the page to photograph alone, by CSS selector (parseExportElement). */
     element?: string | null; crop?: string | null; image?: string | null; search?: string | null; refresh?: string | null;
     /** The caller's reader may EDIT the artifact (the door decided): only then does `refresh` re-render. */
@@ -465,6 +484,10 @@ export async function exportImageResponse(
   // One slide of a deck, 1-based. Absent is 0 — the whole document.
   const slide = parseExportSlide(q.slide ?? null);
   if (slide === null) return json({ error: 'unknown_slide', hint: 'slide must be a 1-based slide number, for example ?format=png&slide=2' }, 400);
+  if (q.width != null && (format !== 'jpg' || capture !== 'card' || slide > 0 || (q.width !== '480' && q.width !== '960'))) {
+    return json({ error: 'unknown_width', hint: 'width must be 480 or 960 on a whole-document card JPEG' }, 400);
+  }
+  const width = q.width == null ? null : Number(q.width);
   // One chart, tile or section of the page, alone (or within slide N): the full capture's framing, never a card's.
   const element = parseExportElement(q.element ?? null);
   if (element === null || (element && capture !== 'full')) {
@@ -508,11 +531,19 @@ export async function exportImageResponse(
           return renderSocialPreviewImage(stored.body,artifact.source??'',format,imageOverview);
         };
         if(imageOverview)return new Response(new Uint8Array(await produceCover()),{headers:{'content-type':EXPORT_MIME[format],'cache-control':'private, no-store','x-content-type-options':'nosniff'}});
+        const cacheKey=`${artifact.id}:cover-g${EXPORT_RENDER_GENERATION}:${format}`;
         const cover=await (await sharedCache()).read({
-          cacheKey:`${artifact.id}:cover-g${EXPORT_RENDER_GENERATION}:${format}`,
+          cacheKey,
           artifactId:artifact.id,revision:`${exportRevision(artifact)}:${image.id}:${exportRevision(image)}`,refresh,current,stable:true,
         },async id=>storeBytes(id,await produceCover(),format));
-        return imageResponse(cover,base,approvals.current?'bytes':delivery);
+        const coverDelivery=approvals.current?'bytes':delivery;
+        if (width === null) return imageResponse(cover,base,coverDelivery);
+        const response=await thumbnailResponse(cover,cacheKey,width,base,coverDelivery);
+        if ((await approvalState()).revision !== approvals.revision) {
+          await response.body?.cancel();
+          return json({error:'render_unavailable'},503);
+        }
+        return response;
       } catch {
         // A removed or unreadable asset falls back to the saved document crop.
       }
@@ -577,8 +608,11 @@ export async function exportImageResponse(
   }
   // A render or cache lookup can outlast the reader's eligibility. Approved pages deliver under this
   // request's authorization rather than issuing an asset grant that would survive a binding change.
+  const imageDelivery=approvals.current?'bytes':delivery;
   const response = 'image' in rendered
-    ? await imageResponse(rendered.image,base,approvals.current?'bytes':delivery)
+    ? width === null
+      ? await imageResponse(rendered.image,base,imageDelivery)
+      : await thumbnailResponse(rendered.image,exportCacheKey(artifact,format,capture,slide,'',version,audience),width,base,imageDelivery)
     : new Response(new Uint8Array(rendered.bytes), {
       headers: {
         'Content-Type': rendered.mime,

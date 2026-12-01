@@ -214,7 +214,7 @@ async function embedded(request: Request, path: string, document: ReturnType<typ
     if (!row || !servesDocument(owner, row) || !await hasPublicSiteAncestors(owner,row)) return notFound();
     const url = new URL(request.url);
     url.search = '';
-    for (const name of ['format', 'mode', 'v', 'r']) { const value = asked.get(name); if (value !== null) url.searchParams.set(name, value); }
+    for (const name of ['format', 'mode', 'v', 'r', 'width']) { const value = asked.get(name); if (value !== null) url.searchParams.set(name, value); }
     const guest = await asGuest(new Request(url, { method: 'GET', headers: request.headers }));
     // As bytes: the redirect to the export asset would leave this host.
     const res = await runWithRequest(guest, async () => exportGet(guest, { params: Promise.resolve({ id }), delivery: 'bytes' }));

@@ -75,6 +75,7 @@ async function exportArtifact(request: Request, ctx: { params: Promise<{ id: str
     format: q.get('format'),
     mode: q.get('mode'),
     slide: q.get('slide'),
+    width: q.get('width'),
     element: q.get('element'),
     crop: q.get('crop'),
     image: q.get('image'),

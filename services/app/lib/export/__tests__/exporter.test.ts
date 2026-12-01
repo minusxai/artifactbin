@@ -2,6 +2,7 @@
  * The exporter's interface: the query parsers, the cache key, the read key, and the one export answer behind both
  * doors, against a stub browser service (the registered service is the boundary; no Chromium here).
  */
+import sharp from 'sharp';
 import {randomUUID} from 'node:crypto';
 import {afterEach,describe,expect,it} from 'vitest';
 import type {RenderRequest} from '@artifactbin/contracts/browser';
@@ -105,6 +106,32 @@ describe('the export answer',()=>{
    const response=await exportImageResponse(page(),query,BASE);
    expect(response.status).toBe(400);
    expect((await response.json() as {error:string}).error).toBe(error);
+  }
+  expect(requests).toEqual([]);
+ });
+
+ it('derives two card thumbnails from one stored full card and reuses their cache entries',async()=>{
+  const jpeg=await sharp({create:{width:CARD_WIDTH,height:CARD_HEIGHT,channels:3,background:'red'}}).jpeg().toBuffer();
+  const requests=browser(()=>({ok:true,mime:'image/jpeg',bytes:jpeg}));
+  const artifact=page();
+  const card={mode:'card',format:'jpg'};
+  for(const [width,pixels] of [[undefined,CARD_WIDTH],['480',480],['960',960],['480',480]] as const){
+   const response=await exportImageResponse(artifact,{...card,width},BASE);
+   expect(response.status).toBe(200);
+   const bytes=Buffer.from(await response.arrayBuffer());
+   expect(await sharp(bytes).metadata()).toMatchObject({width:pixels,height:pixels*CARD_HEIGHT/CARD_WIDTH});
+  }
+  expect(requests).toHaveLength(1);
+  const images=await (await getDb()).query<{width:number}>('SELECT width FROM export_images WHERE artifact_id=$1 ORDER BY width',[artifact.id]);
+  expect(images.rows.map(row=>row.width)).toEqual([480,960,CARD_WIDTH]);
+ });
+
+ it('rejects unsupported widths and widths on other export modes without rendering',async()=>{
+  const requests=browser(()=>({ok:true,mime:'image/png',bytes:PNG}));
+  for(const query of [{mode:'card',format:'jpg',width:'481'},{width:'480'},{mode:'card',width:'480'}]){
+   const response=await exportImageResponse(page(),query,BASE);
+   expect(response.status).toBe(400);
+   expect(await response.json()).toMatchObject({error:'unknown_width'});
   }
   expect(requests).toEqual([]);
  });
