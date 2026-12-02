@@ -5,7 +5,12 @@
  * evidence does not match. An attempt that itself failed or was cancelled gets a `failure` status naming that
  * conclusion and a green observer run: its red `pr fast` already says so. Until 2026-11-20 every such attempt was also
  * timed, refused as "Incomplete or mismatched completed fast attempt" and turned this workflow red (6 of 30 runs). An
- * event a newer attempt or run has superseded publishes nothing: that attempt's own observer publishes. */
+ * event a newer attempt or run has superseded publishes nothing: that attempt's own observer publishes.
+ *
+ * GitHub's records of a completed attempt can lag (after the 2026-12-02 outage, steps of finished jobs stayed `pending`
+ * for an hour and every observer in that window refused a green attempt). `inspectAttempt` re-reads them with bounded
+ * backoff (merge-fast.mjs `settle`) before judging; a job whose steps are still unrecorded after the bound is timed
+ * to its own end, and the status says so. */
 import {readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
 import {api as githubApi,inspectAttempt} from './merge-fast.mjs';
@@ -28,7 +33,9 @@ export function observe({event,repository,api=githubApi,inspect=inspectAttempt})
    const evidence=inspect(repository,run.id,run.head_sha);
    if(evidence.run.run_attempt!==run.run_attempt)throw new Error('Stale observer attempt');
    const failed=evidence.result.status==='failed';
-   result={state:failed?'failure':'success',description:describeCiElapsed(evidence.result,'pr'),exitCode:failed?1:0};
+   const unsettled=evidence.result.unsettled;
+   if(unsettled)console.log(`Timed to the end of ${unsettled.join(', ')}: GitHub never recorded some of their steps.`);
+   result={state:failed?'failure':'success',description:(unsettled?'Timed to job end, steps unrecorded: ':'')+describeCiElapsed(evidence.result,'pr'),exitCode:failed?1:0};
   }catch(error){console.error(error.message);}
  }
  if(api(`repos/${repository}/actions/runs/${run.id}`).run_attempt!==run.run_attempt)return {skip:'The attempt was re-run before publication; that attempt\'s observer publishes.'};

@@ -50,7 +50,7 @@ it('derives all matrix contexts and uses a trusted bounded completed-workflow ob
  const w=yaml.parse(read('.github/workflows/pr-fast-timing.yml'));
  expect(w.on.workflow_run).toEqual({workflows:['pr fast'],types:['completed']});
  expect(w.permissions).toEqual({contents:'read',actions:'read',statuses:'write'});
- expect(w.jobs.timing['timeout-minutes']).toBe(2);
+ expect(w.jobs.timing['timeout-minutes']).toBe(6);
  const checkout=w.jobs.timing.steps[0];expect(checkout.with.ref).toBe('${{ github.event.repository.default_branch }}');expect(checkout.with['persist-credentials']).toBe(false);
  expect(JSON.stringify(w)).not.toMatch(/workflow_run.head_sha|download-artifact|npm /);
  const merge=read('scripts/ci/merge-fast.mjs');
@@ -69,7 +69,7 @@ it('integrates exact-head squash admission and emits no merge for invalid eviden
    if(path.includes('/status?'))return {statuses:mode==='missing'?[]:[{context:'pr fast timing',state:'success'}]};
    return {total_count:1,workflow_runs:[{id:1,head_sha:sha}]};
   };
-  const invoke=()=>mergeFast(repo,'1',{read,execute:args=>commands.push(args),inspect:()=>({result:check(fixture(mode==='red'?61:19,108))})});
+  let t=0;const invoke=()=>mergeFast(repo,'1',{read,execute:args=>commands.push(args),wait:ms=>t+=ms,now:()=>t,inspect:()=>({result:check(fixture(mode==='red'?61:19,108))})});
   if(mode==='green'){invoke();expect(commands).toEqual([['pr','merge','1','--repo',repo,'--squash','--admin','--match-head-commit',sha]]);}
   else{expect(invoke).toThrow(mode==='red'?/Completed workload exceeds budget/:mode==='stale'?/does not contain main/:mode==='main-moving'?/main moved/:/./);expect(commands).toEqual([]);}
  }
@@ -101,4 +101,99 @@ it('the timing observer fails a red attempt\'s status without failing itself, an
  // A re-run before the observer read the run, or before it published, and a newer run of the head: nothing published.
  for(const api of [reader({attempt:2}),reader({later:2}),reader({newer:true})])expect(observe({event:event('failure'),repository:repo,api,inspect:inspect(30)})).toHaveProperty('skip');
  expect(()=>observe({event:{workflow_run:{...event('success').workflow_run,event:'push'}},repository:repo,api:reader(),inspect:inspect(30)})).toThrow('Unexpected observer event');
+});
+
+import {RecordsLag} from '../lib/merge-admission.mjs';
+import {inspectAttempt} from '../ci/merge-fast.mjs';
+// Run 46954040084 (attempt 1, 2026-12-02, after a GitHub Actions outage): every job completed and successful, but
+// `fast (api-32)` (completed 19:38:03Z, `Complete job` ended 19:38:00Z) still had its skipped steps 24 and 25
+// recorded `pending` with no times. Its observer refused the green attempt; an hour later GitHub had filled them in.
+const replay=()=>{
+ const job={...JSON.parse(readFileSync(new URL('./fixtures/pr-fast-lagging-steps.json',import.meta.url),'utf8')),run_id:1,run_attempt:1,head_sha:sha};
+ return {run:fixture().run,jobs:{total_count:1,jobs:[job]}};
+};
+const filled=f=>{for(const step of f.jobs.jobs[0].steps)if(step.status==='pending')Object.assign(step,{status:'completed',conclusion:'skipped',started_at:'2026-12-02T19:37:41Z',completed_at:'2026-12-02T19:37:41Z'});return f;};
+const judge=(f,final)=>completedFastAttempt({...f,repository:repo,head:sha,workflowId:2,attempt:1,expected:['fast (api-32)'],final});
+it('replays run 46954040084: a lag in GitHub\'s step records is retried, and timed to the job\'s own end only after the bound',()=>{
+ expect(()=>judge(replay())).toThrow(RecordsLag);
+ const settled=judge(filled(replay())),bounded=judge(replay(),true);
+ expect(settled).toMatchObject({seconds:28,status:'target'});
+ expect(settled.unsettled).toBeUndefined();
+ // Never shorter than the settled records would measure: the budget stays at least as strict.
+ expect(bounded).toMatchObject({seconds:31,unsettled:['fast (api-32)']});
+ expect(bounded.seconds).toBeGreaterThanOrEqual(settled.seconds);
+ const unfinished=replay();Object.assign(unfinished.jobs.jobs[0].steps.at(-1),{status:'pending',conclusion:null,started_at:null,completed_at:null});
+ expect(judge(unfinished,true)).toMatchObject({seconds:31,unsettled:['fast (api-32)']});
+ // Started but never finished, a job not completed, a step past the job's end: refused, never retried.
+ for(const mutate of [
+  job=>Object.assign(job.steps[23],{status:'in_progress',started_at:'2026-12-02T19:37:41Z'}),
+  job=>Object.assign(job.steps[23],{started_at:'2026-12-02T19:37:41Z'}),
+  job=>Object.assign(job,{status:'in_progress',conclusion:null}),
+  job=>job.steps[25].completed_at='2026-12-02T19:38:04Z',
+ ])for(const final of [false,true]){const f=replay();mutate(f.jobs.jobs[0]);let thrown;try{judge(f,final);}catch(error){thrown=error;}expect(thrown?.message).toMatch(/Incomplete or mismatched/);expect(thrown).not.toBeInstanceOf(RecordsLag);}
+ // A job list short of the run's jobs is a lag too, and refused as today once the bound has passed.
+ const short=filled(replay());short.jobs.total_count=2;
+ expect(()=>judge(short)).toThrow(RecordsLag);
+ expect(()=>judge(short,true)).toThrow(/Incomplete or mismatched/);
+});
+// A clock that the injected wait advances: tests never sleep.
+const clock=()=>{let t=0;const waits=[];return {waits,now:()=>t,wait:ms=>{waits.push(ms);t+=ms;}};};
+const github=(...sequence)=>{let reads=0;return path=>{
+ if(path===`repos/${repo}/actions/workflows/pr-fast.yml`)return {id:2};
+ if(path===`repos/${repo}/actions/runs/1`)return {run_attempt:1};
+ if(path===`repos/${repo}/actions/runs/1/attempts/1`)return replay().run;
+ if(path===`repos/${repo}/actions/runs/1/attempts/1/jobs?per_page=100`)return sequence[Math.min(reads++,sequence.length-1)]().jobs;
+ throw new Error('unexpected '+path);
+};};
+const inspectWith=(read,c)=>inspectAttempt(repo,1,sha,{read,wait:c.wait,now:c.now,expected:['fast (api-32)']});
+it('settles lagging attempt evidence with bounded backoff, then judges it exactly as before',()=>{
+ let c=clock();
+ expect(inspectWith(github(()=>filled(replay())),c).result.seconds).toBe(28);
+ expect(c.waits).toEqual([]);
+ c=clock();
+ const settled=inspectWith(github(replay,replay,()=>filled(replay())),c).result;
+ expect(settled).toMatchObject({seconds:28});expect(settled.unsettled).toBeUndefined();
+ expect(c.waits).toEqual([5000,10000]);
+ c=clock();
+ expect(inspectWith(github(replay),c).result).toMatchObject({seconds:31,unsettled:['fast (api-32)']});
+ expect(c.waits.reduce((a,b)=>a+b)).toBe(180000);
+ expect(Math.max(...c.waits)).toBeLessThanOrEqual(60000);
+ c=clock();
+ const short=()=>{const f=filled(replay());f.jobs.total_count=2;return f;};
+ expect(()=>inspectWith(github(short),c)).toThrow(/Incomplete or mismatched/);
+ expect(c.waits.reduce((a,b)=>a+b)).toBe(180000);
+ c=clock();
+ const red=()=>{const f=filled(replay());f.jobs.jobs[0].conclusion='failure';return f;};
+ expect(()=>inspectWith(github(red),c)).toThrow(/Incomplete or mismatched/);
+ expect(c.waits).toEqual([]);
+});
+it('merge-fast waits a bounded time for a green run and its timing status GitHub has not listed yet, and refuses at once otherwise',()=>{
+ const reader=({runs=0,statuses=0,state='success'}={})=>{const seen={runs:0,statuses:0};return path=>{
+  if(path.endsWith('/git/ref/heads/main'))return {object:{sha:'c'.repeat(40)}};
+  if(path.includes('/compare/'))return {status:'ahead',behind_by:0};
+  if(path.includes('/pulls/'))return {state:'open',base:{ref:'main',repo:{full_name:repo}},head:{sha}};
+  if(path.includes('/status?'))return {statuses:seen.statuses++<statuses?[]:[{context:'pr fast timing',state}]};
+  return seen.runs++<runs?{total_count:0,workflow_runs:[]}:{total_count:1,workflow_runs:[{id:1,head_sha:sha}]};
+ };};
+ const merge=(read,c)=>{const commands=[];mergeFast(repo,'1',{read,execute:args=>commands.push(args),wait:c.wait,now:c.now,inspect:()=>({result:check(fixture(19,108))})});return commands;};
+ let c=clock();
+ expect(merge(reader({runs:2,statuses:3}),c)).toHaveLength(1);
+ expect(c.waits).toEqual([5000,10000,5000,10000,20000]);
+ c=clock();
+ expect(()=>merge(reader({runs:Infinity}),c)).toThrow(/Missing or incomplete run list/);
+ expect(c.waits.reduce((a,b)=>a+b)).toBe(180000);
+ // The observer may itself settle for up to 180 s after a run completes: wait longer than that for its status.
+ c=clock();
+ expect(()=>merge(reader({statuses:Infinity}),c)).toThrow(/Required timing observer has not passed/);
+ expect(c.waits.reduce((a,b)=>a+b)).toBe(360000);
+ c=clock();
+ expect(()=>merge(reader({state:'failure'}),c)).toThrow(/Required timing observer has not passed/);
+ expect(c.waits).toEqual([]);
+});
+it('the timing observer says when it timed a job to its end because GitHub never finished recording its steps',()=>{
+ const event={workflow_run:{id:1,run_attempt:1,head_sha:sha,event:'pull_request',path:'.github/workflows/pr-fast.yml',repository:{full_name:repo},status:'completed',conclusion:'success',html_url:'u'}};
+ const api=path=>path===`repos/${repo}/actions/runs/1`?{run_attempt:1,head_sha:sha,conclusion:'success'}:{total_count:1,workflow_runs:[{id:1}]};
+ const outcome=observe({event,repository:repo,api,inspect:()=>({run:replay().run,result:judge(replay(),true)})});
+ expect(outcome).toMatchObject({state:'success',exitCode:0});
+ expect(outcome.description).toMatch(/^Timed to job end, steps unrecorded: PR CI took 31\.0s/);
 });
