@@ -6,13 +6,9 @@ CI scripts own test selection, shard timings, merge admission and validation. Wo
 ## Rules
 - PRs into `main` require `pr fast` (pr-fast.yml). Warn at 40 s and fail above 60 s, from first job start
   through the final runner step, including post-actions and orphan cleanup. GitHub finalization and observer
-  publication follow. Both merge admission and `pr-fast-timing.yml` (`observe-fast.mjs`, status `pr fast timing`)
-  require successful completed jobs with terminal `Complete job` records. Each job runs
+  publication follow. Merge admission and `pr-fast-timing.yml` (`observe-fast.mjs`, status `pr fast timing`)
+  require successful completed jobs, re-read while GitHub's records lag (`settle`). Each job runs
   `scripts/lib/ci-elapsed.mjs --pr` for early diagnostics.
-- GitHub's run and job records lag after outages: both re-read lagging evidence (unlisted run, short job list,
-  never-started steps of a completed job, a missing timing status) with bounded backoff (`settle`, 180 s; 360 s for
-  the status) before judging. Only never-started steps survive the bound, timed to their job's own end (never
-  shorter). Every other refusal stays immediate; the observer's timeout covers the bound.
 - Main verifies in batches: one `ci.yml` run per ref at a time, never cancelled; the newest pending run tests
   every merge since. A red one names those commits and failing files; production admits only green revisions.
 - Its chain runs from the attempt's first job starting (not `run_started_at`, which keeps a batch's wait) through
