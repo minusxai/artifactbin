@@ -12,8 +12,8 @@ async function admin(request: Request, ctx: { params: Promise<Record<string, str
   const actor = await sessionActor(request);
   if (actor.credential !== 'session' || !actor.userId) return unauthorized(request);
   if (refusesCrossSite(request, actor)) return json({ error: 'forbidden' }, 403);
-  // Acting as a Member of one group (contracts acting): an Admin's act, answered as that Member's (lib/groups `actingGroupWriteRefusal`).
-  if (actor.acting) { const acted = await actingGroupWriteRefusal({ userId: actor.userId, acting: actor.acting }, 'admin', String((await ctx.params).id)); return json(acted.body, acted.status); }
+  // Acting in one group (contracts acting): an Admin's act, made only where the acting seat administers (lib/groups `actingGroupWriteRefusal`).
+  if (actor.acting) { const acted = await actingGroupWriteRefusal({ userId: actor.userId, acting: actor.acting }, 'admin', String((await ctx.params).id)); if (acted) return json(acted.body, acted.status); }
   return { userId: actor.userId, tokenId: actor.tokenId ?? null };
 }
 const refused = (error: unknown) => { if (error instanceof GroupError) return json({ error: error.code }, error.status); throw error; };

@@ -13,7 +13,7 @@ import { maxRole, type ArtifactRole } from '@artifactbin/contracts/sharing';
 import type { GroupRole } from '@artifactbin/contracts/groups';
 import type { Queryable } from '@artifactbin/contracts/db';
 import type { UserKind } from '@artifactbin/contracts/testusers';
-import { getGroupRole, groupReachSql, reachedGroupsSql, subtreeSql } from '@/lib/groups';
+import { actingRoleOn, getGroupRole, groupReachSql, reachedGroupsSql, subtreeSql } from '@/lib/groups';
 import { userKindOf } from '@/lib/user-kinds';
 import { getDb } from '@/lib/platform';
 import { actingKey, noteActingDecision, type AccessActor, type GroupPrincipal } from '@/lib/accounts';
@@ -46,13 +46,14 @@ function groupPrincipalFacts(principal: Pick<GroupPrincipal, 'id' | 'role'>, db:
 }
 
 /**
- * THE FACTS FOR A PERSON ACTING AS A MEMBER OF ONE GROUP (lib/accounts `ActingGrant`, contracts acting): `person`'s facts
- * for what is the person's own (their kind, the shares that name them), and for every group fact exactly
- * `groupPrincipalFacts` at the acting role on that one group: its role there and nowhere else, its audience through that
- * group and its ancestors, no editor group. A group share reaches only an account, and only one the person's own
- * memberships reach as well (`ACTING_GROUP_SHARE_ROLES_SQL`): an Admin through an ancestor is no member of the group
- * below, so a share to it never reached them, and acting never raises. The mirror of ./scopes `actingScope`. `lock` as
- * `groupPrincipalFacts`'s, inside a write's transaction.
+ * THE FACTS FOR A PERSON ACTING IN ONE GROUP (lib/accounts `ActingGrant`, contracts acting): `person`'s facts for what
+ * is the person's own (their kind, the shares that name them), and for every group fact a direct seat on that one group
+ * at the acting role: its role where that seat reaches (lib/groups `actingRoleOn`: a Member's on the group alone, an
+ * Admin's on it and every group below it) and nowhere else, its audience through that group and its ancestors, its
+ * editor groups those it administers (none for a Member). A group share reaches only an account, and only one the
+ * person's own memberships reach as well (`ACTING_GROUP_SHARE_ROLES_SQL`): an Admin through an ancestor is no member of
+ * the group below, so a share to it never reached them, and acting never raises. The mirror of ./scopes `actingScope`.
+ * `lock` as `groupPrincipalFacts`'s, inside a write's transaction.
  */
 function actingFacts(actor: AccessActor, person: AccessFacts, db: () => Promise<Queryable>, lock = false): AccessFacts {
   const acting = actor.acting!;
@@ -66,9 +67,11 @@ function actingFacts(actor: AccessActor, person: AccessFacts, db: () => Promise<
       const rows = await (await db()).query<{ role: ArtifactRole }>(`${ACTING_GROUP_SHARE_ROLES_SQL}${lock ? ' FOR SHARE OF s' : ''}`, [artifactId, acting.groupId, actor.userId]);
       return maxRole(...rows.rows.map((row) => row.role));
     },
-    groupRole(groupId) { noteActingDecision('group', groupId); return group.groupRole(groupId); },
+    async groupRole(groupId) { noteActingDecision('group', groupId); return actingRoleOn(acting, groupId, await db()); },
     groupAudience(groupId) { noteActingDecision('group', groupId); return group.groupAudience(groupId); },
-    editorGroupIds: group.editorGroupIds,
+    async editorGroupIds() {
+      return acting.role === 'admin' ? (await (await db()).query<{ id: string }>(subtreeSql('$1'), [acting.groupId])).rows.map((row) => row.id) : [];
+    },
   };
 }
 /** The roles of the group shares reaching an acting reader: `$2` the acting group's chain, and `$3` the person's own reach. */

@@ -14,8 +14,8 @@ export async function GET(request: Request, ctx: { params: Promise<Record<string
   const actor = await sessionActor(request);
   if (actor.credential !== 'session' || !actor.userId) return unauthorized(request);
   const { id } = await ctx.params;
-  // Acting as a Member of one group (contracts acting): an Admin's act, answered as that Member's (lib/groups `actingGroupWriteRefusal`).
-  if (actor.acting) { const acted = await actingGroupWriteRefusal({ userId: actor.userId, acting: actor.acting }, 'admin', String(id)); return json(acted.body, acted.status); }
+  // Acting in one group (contracts acting): an Admin's act, made only where the acting seat administers (lib/groups `actingGroupWriteRefusal`).
+  if (actor.acting) { const acted = await actingGroupWriteRefusal({ userId: actor.userId, acting: actor.acting }, 'admin', String(id)); if (acted) return json(acted.body, acted.status); }
   const page = decodePage(Object.fromEntries(new URL(request.url).searchParams), 'sign-ins');
   if (page instanceof Reply) return toResponse(page);
   const after = page.cursor ? { created: String(page.cursor.created), id: String(page.cursor.id) } : undefined;

@@ -128,7 +128,7 @@ export async function reachesAsAccount(row: Pick<ArtifactRow, 'user_id'>, actor:
  * sharing). Like the link, it lists nothing: a listing reads `roleWithoutLink`, which this is not part of.
  */
 export function documentEditorReaches(row: Partial<Pick<ArtifactRow, 'format' | 'visibility'>>, actor: Pick<AccessActor, 'documentEditor' | 'acting'>): boolean {
-  // Never while acting as a Member of one group (contracts acting): a Member holds no host grant (./scopes `actingScope`).
+  // Never while acting in one group (contracts acting): a seat on a group holds no host grant (./scopes `actingScope`).
   return actor.documentEditor && !actor.acting && row.format === 'html' && row.visibility !== undefined && row.visibility !== 'private';
 }
 

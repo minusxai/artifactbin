@@ -2,25 +2,31 @@
  * ACTING AT A LOWER ROLE IN ONE GROUP. A person's request may carry
  *
  *   X-Artifactbin-Acting: <group id>; role=member
+ *   X-Artifactbin-Acting: <group id>; role=admin
  *
- * and is then decided as if that person were a direct Member of that one group and of nothing else: no Admin or Editor
- * right anywhere, no role on any other group (ancestors, descendants, siblings), so everything a group decides (its
- * pages, datasets, comments, publishing, members, invitations, settings, sharing) is decided as for a plain Member of
- * it. Their own personal space (pages they own, their account, shares that name them) is unchanged. It only ever
- * lowers: a request it would raise is refused.
+ * and is then decided as if that person held a direct seat on that one group at that role and nothing else: no role on
+ * any other group (ancestors, siblings, anything elsewhere), so everything a group decides (its pages, datasets,
+ * comments, publishing, members, invitations, settings, sharing) is decided as for that seat. A Member holds no Admin or
+ * Editor right anywhere and no role on the groups below. An Admin administers that group and, as administration flows
+ * down the tree, every group below it, and holds no role above or beside it: what a direct Admin of that group alone
+ * gets. Their own personal space (pages they own, their account, shares that name them) is unchanged. It only ever
+ * lowers: a request it would raise is refused, a group share reaches them only where their own memberships reach it too,
+ * and `role=admin` needs their own Admin role on the group (directly or through an ancestor).
  *
  * Accepted only on a person's own request: their browser session, or a bearer of theirs (a run sign-in a service
  * obtained for them included). Refused with 400 `ACTING_INVALID`: on a group's sign-in, a browser session's scripted
  * browser, a pages-host agent cookie, nobody; on a malformed value or a role other than those listed; on a group the
- * person neither belongs to directly nor administers through an ancestor; on a route that would hand out something
- * outliving the request (a credential), which could not carry it. A request refused BECAUSE of it (the same decision
- * without it would have allowed) answers 403 `{"error": <the refusal's code>, "acting_role": <role>}`.
+ * person neither belongs to directly nor administers through an ancestor (for `role=admin`, one they do not
+ * administer); on a route that would hand out something outliving the request (a credential), which could not carry
+ * it. A request refused BECAUSE of it (the same decision without it would have allowed) answers 403
+ * `{"error": <the refusal's code>, "acting_role": <role>}`. Leaving a group and creating a root group change the
+ * person's real seats, which a view never does: both are refused while acting, at either role.
  */
 
 /** The request header, lower-case as `Headers` reads it. */
 export const ACTING_HEADER = 'x-artifactbin-acting';
-/** The roles a request may act at. Only `member` for now; a later `viewer` joins this list and the access rules. */
-export const ACTING_ROLES = ['member'] as const;
+/** The roles a request may act at; a later `viewer` joins this list and the access rules. */
+export const ACTING_ROLES = ['member', 'admin'] as const;
 export type ActingRole = (typeof ACTING_ROLES)[number];
 /** The 400 a header that cannot be applied answers. */
 export const ACTING_INVALID = 'acting_invalid';

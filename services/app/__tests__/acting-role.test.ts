@@ -24,6 +24,7 @@ async function send(host:Host,who:Caller,method:string,path:string,body?:unknown
  return {status:response.status,body:await response.json().catch(()=>null) as Record<string,unknown>|null};
 }
 const member=(group:{id:string})=>`${group.id}; role=member`;
+const admin=(group:{id:string})=>`${group.id}; role=admin`;
 
 async function setting(){
  const host=await composed(),w=await world(host);
@@ -160,6 +161,101 @@ describe('acting as a Member of a subgroup she administers through its parent',(
  });
 });
 
+/**
+ * `role=admin`: Ada created Root and so administers everything; acting as an Admin of Team she must get, route by route,
+ * what Eve gets, Team's direct Admin and nothing else: Team and Squad below it administered, Root above it only as its
+ * audience, nothing elsewhere. Where Eve is refused and Ada, not acting, would not be, Ada is refused 403 with
+ * `acting_role: "admin"`.
+ */
+describe('acting as an Admin of a group she administers through its parent',()=>{
+ async function twins(s:Awaited<ReturnType<typeof setting>>,method:string,path:string,body?:unknown|(()=>Promise<unknown>),label=`${method} ${path}`){
+  const fresh=async()=>typeof body==='function'?await (body as ()=>Promise<unknown>)():body;
+  const twin=await send(s.host,s.eve,method,path,await fresh());
+  const acting=await send(s.host,s.ada,method,path,await fresh(),{acting:admin(s.team)});
+  if(twin.status<400)expect(acting.status,`${label}: ${JSON.stringify(acting.body)}`).toBe(twin.status);
+  else{
+   expect(acting.status,`${label}: ${JSON.stringify(acting.body)}`).toBeGreaterThanOrEqual(400);
+   expect(acting.body?.error,label).toBe(twin.body?.error);
+   if(acting.body?.acting_role!==undefined)expect(acting,label).toMatchObject({status:403,body:{acting_role:'admin'}});
+  }
+  return {twin,acting};
+ }
+ it('reads and edits the pages of her group and the groups below it, and only reads the one above',async()=>{
+  const s=await setting();
+  for(const name of ['root','team','squad'] as const){
+   const id=s.pages[name];
+   await twins(s,'GET',`/api/artifacts/${id}`,undefined,`read ${name}`);
+   await twins(s,'GET',`/api/artifacts/${id}/versions`,undefined,`versions ${name}`);
+   const edit=async()=>{const current=await send(s.host,s.ada,'GET',`/api/artifacts/${id}`);return {html:page(`${name} edited`),expectedVersion:current.body?.version,expectedState:current.body?.state};};
+   const edited=await twins(s,'PUT',`/api/artifacts/${id}`,edit,`edit ${name}`);
+   expect(edited.acting.status<400,`edit ${name}`).toBe(name!=='root');
+   await twins(s,'GET',`/api/my/artifacts/${id}/sharing`,undefined,`sharing ${name}`);
+  }
+  // Root's page: its Admin may edit it, an Admin of Team below it only reads it, and is told acting refused her.
+  const root=await send(s.host,s.ada,'PUT',`/api/artifacts/${s.pages.root}`,{html:page('Root, again')},{acting:admin(s.team)});
+  expect(root).toMatchObject({status:403,body:{acting_role:'admin'}});
+  for(const path of [`/api/groups/${s.team.id}/artifacts`,`/api/groups/${s.squad.id}/artifacts`,`/api/groups/${s.team.id}/collection`])await twins(s,'GET',path);
+  await twins(s,'POST','/api/artifacts',{title:'Into Squad',html:page('Into Squad'),destination:{type:'group',id:s.squad.id}},'publish into Squad');
+  const intoRoot=await twins(s,'POST','/api/artifacts',{title:'Into Root',html:page('Into Root'),destination:{type:'group',id:s.root.id}},'publish into Root');
+  expect(intoRoot.acting.status).toBe(403);
+  // A page of a group beside hers she has no role on, acting: refused, saying acting refused it.
+  expect(await send(s.host,s.ada,'GET',`/api/artifacts/${s.outside}`,undefined,{acting:admin(s.team)})).toMatchObject({status:403,body:{acting_role:'admin'}});
+ });
+
+ it('sees and administers her group and the groups below it, and no other',async()=>{
+  const s=await setting();
+  const groups=(reply:Reply)=>(reply.body!.groups as Array<{id:string;role:string}>).map(({id,role})=>({id,role})).sort((a,b)=>a.id.localeCompare(b.id));
+  const listed=await twins(s,'GET','/api/groups');
+  expect(groups(listed.acting)).toEqual([{id:s.team.id,role:'admin'}]);
+  expect(groups(listed.acting)).toEqual(groups(listed.twin));
+  const detail=(reply:Reply)=>{const body=reply.body as {group:{id:string;role:string};members:Array<{user_id:string}>;invitations?:unknown;subgroups:Array<{id:string;role:string}>;parent:{id:string;role:string|null}|null;admin_via?:{id:string}};
+   return {group:body.group.id,role:body.group.role,members:body.members.map(m=>m.user_id).sort(),invitations:body.invitations!==undefined,subgroups:body.subgroups,parent:body.parent,admin_via:body.admin_via?.id??null};};
+  for(const group of [s.team,s.squad]){
+   const read=await twins(s,'GET',`/api/groups/${group.id}`);
+   expect(detail(read.acting)).toEqual(detail(read.twin));
+  }
+  expect(detail((await send(s.host,s.ada,'GET',`/api/groups/${s.squad.id}`,undefined,{acting:admin(s.team)}))).admin_via).toBe(s.team.id);
+  expect((await twins(s,'GET',`/api/groups/${s.root.id}`)).acting).toMatchObject({status:403,body:{acting_role:'admin'}});
+  await twins(s,'GET',`/api/groups/${s.squad.id}/invitations`);
+  // Allowed: what an Admin of Team does to Team and Squad.
+  let n=0;
+  const allowed:Array<[string,string,unknown]>=[
+   ['PATCH',`/api/groups/${s.squad.id}`,{name:'Squad'}],
+   ['POST',`/api/groups/${s.team.id}/invitations`,{email:'mxmx_test_ga_new@example.test',role:'member'}],
+   ['PUT',`/api/groups/${s.squad.id}/members/${s.sam.userId}`,{role:'member'}],
+  ];
+  for(const [method,path,body] of allowed)expect((await twins(s,method,path,body)).acting.status,`${method} ${path}`).toBeLessThan(300);
+  const created=await twins(s,'POST','/api/groups',async()=>({handle:`ga_below_${++n}`,name:'Below',parent_id:s.squad.id}),'create below Squad');
+  expect(created.acting.status).toBe(201);
+  // Refused: anything that touches Root, a root, or moving her own group out from under its parent.
+  const refused:Array<[string,string,unknown]>=[
+   ['PATCH',`/api/groups/${s.root.id}`,{name:'Renamed'}],
+   ['PUT',`/api/groups/${s.squad.id}/parent`,{parent_id:s.root.id,from_parent_id:s.team.id}],
+   ['PUT',`/api/groups/${s.team.id}/parent`,{parent_id:s.elsewhere.id,from_parent_id:s.root.id}],
+   ['POST','/api/groups',{handle:'ga_sibling',name:'Sibling',parent_id:s.root.id}],
+  ];
+  for(const [method,path,body] of refused){
+   const {acting}=await twins(s,method,path,body);
+   expect(acting,`${method} ${path}`).toMatchObject({status:403,body:{acting_role:'admin'}});
+  }
+  expect(await sql('SELECT name,parent_id FROM groups WHERE id=$1',[s.root.id])).toEqual([{name:'Root',parent_id:null}]);
+  expect(await sql('SELECT parent_id FROM groups WHERE id=$1',[s.squad.id])).toEqual([{parent_id:s.team.id}]);
+  // Leaving changes her real seats, which a view never does.
+  expect(await send(s.host,s.ada,'DELETE',`/api/groups/${s.team.id}/members/me`,undefined,{acting:admin(s.team)})).toMatchObject({status:403,body:{acting_role:'admin'}});
+ });
+
+ it('is refused where it would raise, and records what she does as done acting',async()=>{
+  const s=await setting();
+  // Sam is a Member of Squad, Eve administers Team (and so Squad) and not Root.
+  expect(await send(s.host,s.sam,'GET','/api/groups',undefined,{acting:admin(s.squad)})).toMatchObject({status:400,body:{error:ACTING_INVALID}});
+  expect((await send(s.host,s.eve,'GET','/api/groups',undefined,{acting:admin(s.root)})).status).toBe(400);
+  expect((await send(s.host,s.eve,'GET','/api/groups',undefined,{acting:admin(s.squad)})).status).toBe(200);
+  expect((await send(s.host,s.ada,'PATCH',`/api/groups/${s.squad.id}`,{name:'Squad two'},{acting:admin(s.team)})).status).toBe(200);
+  const audit=await sql<{details:{acting?:unknown}}>("SELECT details FROM group_audit WHERE group_id=$1 AND action='updated' ORDER BY created_at DESC LIMIT 1",[s.squad.id]);
+  expect(audit[0]?.details.acting).toEqual({group:s.team.id,role:'admin'});
+ });
+});
+
 describe('her personal space, and the record',()=>{
  it('keeps her own pages, her account and the shares that name her; what she does is recorded as done acting',async()=>{
   const s=await setting(),acting={acting:member(s.squad)};
@@ -209,7 +305,7 @@ describe('what outlives the request carries acting, or is not handed out',()=>{
 describe('the header refuses 400 wherever it cannot be applied',()=>{
  it('a malformed value, another role, or a group out of the person\'s reach',async()=>{
   const s=await setting();
-  for(const value of ['',s.squad.id,`${s.squad.id}; role=viewer`,`${s.squad.id}; role=admin`,`${s.squad.id}; role=editor`,`${s.squad.id}; role=member; x=y`,`${s.squad.id} role=member`,'bad id; role=member','nope; role=member']){
+  for(const value of ['',s.squad.id,`${s.squad.id}; role=viewer`,`${s.squad.id}; role=editor`,`${s.squad.id}; role=member; x=y`,`${s.squad.id} role=member`,'bad id; role=member','nope; role=member']){
    expect(await send(s.host,s.eve,'GET','/api/groups',undefined,{acting:value}),JSON.stringify(value)).toMatchObject({status:400,body:{error:ACTING_INVALID}});
   }
   // Sam belongs to Squad only: Team above it and an unrelated group are out of his reach; Eve's reach does not include Root.

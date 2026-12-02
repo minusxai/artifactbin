@@ -21,7 +21,7 @@ import { ACTING_HEADER, ACTING_REFUSAL_FIELD } from '@artifactbin/contracts/acti
 import { canRead, rankOf } from '@artifactbin/contracts/sharing';
 import { actingDecisionsOf, withoutActing, type RequestIdentity } from '@/lib/accounts';
 import { effectiveRole, type ArtifactRow } from '@/lib/artifact-access';
-import { getGroupRole } from '@/lib/groups';
+import { actingRoleOn, getGroupRole } from '@/lib/groups';
 import { getDb, runWithRequest } from '@/lib/platform';
 import { actingInvalid, refusesCrossSite, resolveRequestIdentity } from '@/lib/authentication';
 
@@ -55,7 +55,7 @@ function named(pathname: string): { artifact: string | null; group: string | nul
 
 /**
  * Would the person, not acting, hold more on anything this request decided about? Groups by their role there (acting:
- * the acting role on the acting group, nothing elsewhere); artifacts by the one access decision (lib/artifact-access).
+ * lib/groups `actingRoleOn`, the acting role where it reaches, nothing elsewhere); artifacts by the one access decision (lib/artifact-access).
  */
 async function actingLowered(request: Request, actor: RequestIdentity): Promise<boolean> {
   const acting = actor.acting!, userId = actor.userId!, db = await getDb();
@@ -67,7 +67,7 @@ async function actingLowered(request: Request, actor: RequestIdentity): Promise<
   }
   const reading = request.method === 'GET' || request.method === 'HEAD';
   for (const group of groups) {
-    const real = GROUP_RANK[await getGroupRole(userId, group, db) ?? ''] ?? 0, acted = group === acting.groupId ? GROUP_RANK[acting.role]! : 0;
+    const real = GROUP_RANK[await getGroupRole(userId, group, db) ?? ''] ?? 0, acted = GROUP_RANK[await actingRoleOn(acting, group, db) ?? ''] ?? 0;
     if (reading ? real > 0 && acted === 0 : real > acted) return true;
   }
   const artifacts = new Set([...noted.artifacts, ...(path.artifact ? [path.artifact] : [])]);
