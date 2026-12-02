@@ -170,14 +170,16 @@ try {
   check(await origin(ownTab) !== await origin(memberTab), `each access is its own origin (${await origin(ownTab)}, ${await origin(memberTab)})`);
   check(await show(ownTab, false) && await memberTab.frameLocator('#doc iframe').locator('[data-af-id="p1"]').isVisible(), 'her own tab mounts again; the Member\'s still shows the page');
   check(await show(memberTab, true) && await ownTab.frameLocator('#doc iframe').locator('[data-af-id="p1"]').isVisible(), 'the Member\'s tab mounts again; hers still shows the page');
-  // The Member's document navigating its own frame onto her own origin reads there as no one, and the mount takes it back.
+  // The Member's document navigating its own frame onto her own origin: the mount takes its frame back to the Member's.
+  // (On https that load also reads there as no one, for another origin started it: server/pages-host's Fetch Metadata
+  // check, asserted in __tests__/acting-role. Over this gate's plain http Chromium sends no Fetch Metadata, so it is not
+  // asserted here; what the escaped frame showed is noted.)
   const ownOrigin = await origin(ownTab), memberOrigin = await origin(memberTab);
   const frameAt = (at) => memberTab.frames().find((f) => { try { return new URL(f.url()).origin === at; } catch { return false; } });
   await frameAt(memberOrigin).evaluate((to) => { location.href = `${to}/`; }, ownOrigin);
   const escaped = await until(async () => frameAt(ownOrigin), (f) => !!f, 5000);
-  await escaped?.waitForLoadState().catch(() => {});
-  check(!!escaped && await escaped.locator('[data-af-id="p1"]').count().catch(() => 0) === 0, 'the Member\'s frame navigated onto her own origin reads there as no one');
-  check(await until(async () => frameAt(memberOrigin) && await frameAt(memberOrigin).locator('[data-af-id="p1"]').count(), (n) => n > 0, 15_000) > 0, 'and the mount takes its frame back to the Member\'s origin');
+  check.note(`the escaped frame (${escaped ? 'on her own origin' : 'not seen'}) showed: ${JSON.stringify(await escaped?.evaluate(() => document.body?.innerText.slice(0, 80)).catch(() => null) ?? null)}`);
+  check(await until(async () => frameAt(memberOrigin) && await frameAt(memberOrigin).locator('[data-af-id="p1"]').count(), (n) => n > 0, 15_000) > 0 && !frameAt(ownOrigin), 'the Member\'s frame navigated onto her own origin is taken back to the Member\'s by its mount');
   await views.close();
 } finally {
   await browser.close();

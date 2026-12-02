@@ -118,3 +118,16 @@ it('the served document is left alone when this watchdog started after its hello
   await flush();
   expect(remint).toHaveBeenCalledTimes(1);
 });
+
+it('a document that answered ready after its load, then navigated somewhere silent, gets a fresh ticket: its ready is not the next document\'s hello', async () => {
+  const ready = () => win.dispatchEvent(new MessageEvent('message', { data: { type: STORY_FRAME_BRIDGE_MESSAGE, key: 'k', payload: { kind: 'ready', nonce: 'n' } }, origin: PAGES, source: frame.contentWindow as Window }));
+  hello(); load(); // the served document: its door opens and it loads…
+  await vi.advanceTimersByTimeAsync(200);
+  ready(); // …then its bridge answers the attach
+  await vi.advanceTimersByTimeAsync(10_000);
+  load(); // its own script takes the frame to another origin (one whose messages do not count): silent here
+  await vi.advanceTimersByTimeAsync(3_000);
+  await flush();
+  expect(remint).toHaveBeenCalledTimes(1);
+  expect(frame.src).toBe(`${PAGES}/?_pt=fresh1`);
+});
