@@ -21,14 +21,14 @@ it('times the completed workload from the first job start through runner cleanup
   {...complete,number:4,started_at:at(61),completed_at:at(61)});
  expect(check(f)).toMatchObject({seconds:61,status:'failed'});
 });
-it('refuses missing, ambiguous or impossible runner step evidence',()=>{
+it('refuses missing, ambiguous or impossible runner step evidence, once GitHub has had time to settle it',()=>{
  for(const mutate of [
   job=>delete job.steps,job=>job.steps=[],job=>job.steps.pop(),job=>job.steps[1].name='Complete job',
   job=>job.steps[2].status='in_progress',job=>job.steps[2].conclusion='skipped',
   job=>job.steps[2].completed_at=null,job=>job.steps[2].completed_at=at(109),
   job=>job.steps[1].completed_at=at(20),job=>job.steps[1].started_at=at(-1),
   job=>job.steps[1].number=3,job=>job.started_at=null,job=>job.completed_at=at(-1),
- ]){const f=fixture(19,108);mutate(f.jobs.jobs[0]);expect(()=>check(f)).toThrow(/Incomplete or mismatched/);}
+ ]){const f=fixture(19,108);mutate(f.jobs.jobs[0]);expect(()=>check(f)).toThrow();expect(()=>completedFastAttempt({...f,repository:repo,head:sha,workflowId:2,attempt:1,expected:['fast (guards)'],final:true})).toThrow(/Incomplete or mismatched/);}
 });
 it('refuses incomplete, stale, ambiguous, wrong attempt and unsuccessful evidence',()=>{
  for(const mutate of [f=>f.run.status='in_progress',f=>f.run.head_sha='b'.repeat(40),f=>f.run.event='push',f=>f.run.repository.full_name='other/repo',f=>f.run.path='other.yml',f=>f.jobs.jobs[0].head_sha='old',f=>f.jobs.jobs[0].run_id=9,f=>f.jobs.jobs[0].status='queued',f=>f.run.workflow_id=4,f=>f.run.run_attempt=2,f=>f.jobs.total_count=2,f=>f.jobs.jobs.push(f.jobs.jobs[0]),f=>f.jobs.jobs[0].completed_at=null,f=>f.jobs.jobs[0].run_attempt=2,f=>f.jobs.jobs[0].name='other',...['failure','skipped','cancelled','timed_out',null].map(c=>f=>f.jobs.jobs[0].conclusion=c)]){const f=fixture();mutate(f);expect(()=>check(f)).toThrow();}
@@ -124,13 +124,20 @@ it('replays run 46954040084: a lag in GitHub\'s step records is retried, and tim
  expect(bounded.seconds).toBeGreaterThanOrEqual(settled.seconds);
  const unfinished=replay();Object.assign(unfinished.jobs.jobs[0].steps.at(-1),{status:'pending',conclusion:null,started_at:null,completed_at:null});
  expect(judge(unfinished,true)).toMatchObject({seconds:31,unsettled:['fast (api-32)']});
- // Started but never finished, a job not completed, a step past the job's end: refused, never retried.
+ // Run 46960181560 (same evening): completed, successful jobs with steps still `in_progress` or `pending` after they
+ // started, and step lists cut short before `Complete job`. Re-read while settling; once the bound has passed, refused.
+ const refused=(f,final)=>{let thrown;try{judge(f,final);}catch(error){thrown=error;}expect(thrown?.message).toMatch(/Incomplete or mismatched/);expect(thrown).not.toBeInstanceOf(RecordsLag);};
  for(const mutate of [
   job=>Object.assign(job.steps[23],{status:'in_progress',started_at:'2026-12-02T19:37:41Z'}),
   job=>Object.assign(job.steps[23],{started_at:'2026-12-02T19:37:41Z'}),
+  job=>job.steps.splice(26),
+ ]){const f=replay();mutate(f.jobs.jobs[0]);expect(()=>judge(f)).toThrow(RecordsLag);refused(f,true);}
+ // A job not completed, a step past the job's end, a failed final step: refused at once, never retried.
+ for(const mutate of [
   job=>Object.assign(job,{status:'in_progress',conclusion:null}),
   job=>job.steps[25].completed_at='2026-12-02T19:38:04Z',
- ])for(const final of [false,true]){const f=replay();mutate(f.jobs.jobs[0]);let thrown;try{judge(f,final);}catch(error){thrown=error;}expect(thrown?.message).toMatch(/Incomplete or mismatched/);expect(thrown).not.toBeInstanceOf(RecordsLag);}
+  job=>job.steps.at(-1).conclusion='failure',
+ ])for(const final of [false,true]){const f=filled(replay());mutate(f.jobs.jobs[0]);refused(f,final);}
  // A job list short of the run's jobs is a lag too, and refused as today once the bound has passed.
  const short=filled(replay());short.jobs.total_count=2;
  expect(()=>judge(short)).toThrow(RecordsLag);
