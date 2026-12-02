@@ -18,6 +18,7 @@ import { createArtifactFromBody } from '@/lib/publish';
 import { identityForUser } from '@/lib/accounts';
 import { pagesOriginFor, pagesSite } from '@/lib/http';
 import { mountDocument, HostShellError, type MountedDocument } from '../host-shell';
+import { FRAME_SANDBOX } from '../frame-markup';
 import { ACTING_HEADER } from '@artifactbin/contracts/acting';
 import { createGroup } from '@/lib/groups';
 import type { HostComments, HostCommentsModule, HostCommentsOptions } from '../host-comments-contract';
@@ -337,6 +338,25 @@ describe('a host page showing the document at a lower role (contracts acting)', 
     const lowered = await mountDocument(container, { id: w.privatePage, acting: { group: group.id, role: 'member' } }, win).catch((error: unknown) => error);
     expect((lowered as HostShellError).code).toBe('acting_refused');
     expect(container.querySelector('iframe')).toBeNull();
+  });
+});
+
+describe('a host page that keeps the frame from opening windows itself (`popups: false`)', () => {
+  it('frames the document without the popup permissions, says so, and still hears the reader\'s new tab', async () => {
+    const w = world();
+    const { win, container } = hostPage(session(w.owner));
+    const mounted = await mountDocument(container, { id: w.privatePage, popups: false }, win);
+    expect(mounted.frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-top-navigation-by-user-activation allow-downloads');
+    expect(mounted.popups).toBe(false);
+    const opened: string[] = [];
+    container.addEventListener('af-document-open', (event) => { opened.push((event as CustomEvent<{ path: string }>).detail.path); event.preventDefault(); });
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: STORY_NAVIGATE_MESSAGE, href: '/a/other?x=1', newTab: true }, origin: mounted.origin, source: mounted.frame.contentWindow }));
+    expect(opened).toEqual(['/a/other?x=1']);
+    mounted.destroy();
+    const plain = await mountDocument(container, { id: w.privatePage }, win);
+    expect(plain.frame.getAttribute('sandbox')).toBe(FRAME_SANDBOX);
+    expect(plain.popups).toBe(true);
+    plain.destroy();
   });
 });
 

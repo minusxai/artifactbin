@@ -45,6 +45,11 @@
  * `mountDraft` takes `acting` too: the draft is asked for, reloaded and its live statements relayed at that access,
  * which the server holds it to (lib/page-drafts); comments go with it there, a draft's being the host's own.
  *
+ * WITH `popups: false` (either mount), the frame's sandbox has no popup permissions: the page cannot open a window or
+ * tab by itself (a script's `window.open`, a form's or a link's own `target`); the browser refuses it. A reader's link
+ * still reaches the host as `af-document-open` (a new tab) or `af-document-navigate`, so the host decides where
+ * every one goes. The mount says so (`popups`, true without it).
+ *
  * Public code: it carries no credential and adds none (requests are this origin's own, `same-origin`). A document
  * trusts exactly one parent origin, baked in when it is served; the module refuses to mount anywhere else, and the
  * document's door (lib/html-runtime/frame-door) drops every message from another origin regardless.
@@ -52,7 +57,7 @@
 import { ACTING_HEADER, ACTING_INVALID, ACTING_REFUSAL_FIELD, parseActing, type ActingRole } from '@artifactbin/contracts/acting';
 import { createFrameBridgeParent, urlValuesOf, type FrameBridgeParent } from './frame-bridge/parent';
 import { STORY_FRAME_HASH_MESSAGE, STORY_READER_MODE_MESSAGE, STORY_URL_VALUES_MESSAGE } from './contract';
-import { FRAME_ALLOW, FRAME_SANDBOX } from './frame-markup';
+import { FRAME_ALLOW, FRAME_SANDBOX, FRAME_SANDBOX_NO_POPUPS } from './frame-markup';
 import { keepFrameSession } from './frame-session';
 import { answerFrameNavigation } from './frame-navigation';
 import { followHtmlVersion } from './follow-version';
@@ -75,6 +80,8 @@ export interface MountDocumentOptions {
   presence?: boolean;
   /** Show it acting at this lower role in this one group (see the header). Not with `comments`. */
   acting?: MountActing;
+  /** false: the frame may not open a window or tab by itself (see the header). Default true. */
+  popups?: boolean;
 }
 /** A group, by id, and the role to act at in it (contracts acting). */
 export interface MountActing { group: string; role: ActingRole }
@@ -92,6 +99,8 @@ export interface MountedDocument {
   readonly bridge: FrameBridgeParent;
   /** The acting this document is shown and read at, as the mount applied it; null for the person's own access. */
   readonly acting: MountActing | null;
+  /** Whether the frame may open a window or tab by itself (its sandbox's popup permissions). */
+  readonly popups: boolean;
   setMode(mode: Mode): void;
   setDesignSystem(name: string, mode: Mode): void;
   /** Select the node `[data-af-id=path]` (null clears); `reveal` scrolls it into view. Answered by `af-document-selection`. */
@@ -172,7 +181,8 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   const nonceListeners = new Set<(nonce: string) => void>();
 
   const frame = doc.createElement('iframe');
-  frame.setAttribute('sandbox', FRAME_SANDBOX);
+  const popups = options.popups !== false;
+  frame.setAttribute('sandbox', popups ? FRAME_SANDBOX : FRAME_SANDBOX_NO_POPUPS);
   frame.setAttribute('allow', FRAME_ALLOW);
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.title = options.title ?? 'Document';
@@ -263,7 +273,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   }, () => emit('af-document-comments-unavailable', {}));
 
   return {
-    frame, origin, bridge, acting: acting ? { ...acting } : null,
+    frame, origin, bridge, acting: acting ? { ...acting } : null, popups,
     get revision() { return revision; },
     setMode(next) { mode = next; bridge.send({ type: STORY_READER_MODE_MESSAGE, mode: next }); comments?.setMode(next); },
     setDesignSystem: (name, mode) => bridge.send({ type: 'mx:design-system', name, mode }),
@@ -310,6 +320,8 @@ export interface MountDraftOptions {
    * The mount says so (`acting`). Comments go with it: a draft's are the host's own. Refused: `acting_invalid`.
    */
   acting?: MountActing;
+  /** false: the frame may not open a window or tab by itself (see the header). Default true. */
+  popups?: boolean;
 }
 export interface MountedDraft {
   readonly frame: HTMLIFrameElement;
@@ -321,6 +333,8 @@ export interface MountedDraft {
   readonly liveSql: boolean;
   /** The acting this draft is shown and reads live at, as the server applied it; null for the person's own access. */
   readonly acting: MountActing | null;
+  /** Whether the frame may open a window or tab by itself (its sandbox's popup permissions). */
+  readonly popups: boolean;
   setMode(mode: Mode): void;
   setDesignSystem(name: string, mode: Mode): void;
   setInset(px: number): void;
@@ -366,7 +380,8 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
   const label = new URL(origin).hostname.split('.')[0]!;
   const emit = (name: string, detail: unknown, cancelable = false) => container.dispatchEvent(new (win as unknown as typeof globalThis).CustomEvent(name, { detail, cancelable }));
   const frame = container.ownerDocument.createElement('iframe');
-  frame.setAttribute('sandbox', FRAME_SANDBOX);
+  const popups = options.popups !== false;
+  frame.setAttribute('sandbox', popups ? FRAME_SANDBOX : FRAME_SANDBOX_NO_POPUPS);
   frame.setAttribute('allow', FRAME_ALLOW);
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.title = options.title ?? 'Draft';
@@ -410,7 +425,7 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
   const stopSession = keepFrameSession({ win, frame, origin, id, remint });
   const stopNavigation = answerFrameNavigation({ win, frame, frameOrigin: origin, navigate: (path) => emit('af-document-navigate', { path }), openTab: (path) => emit('af-document-open', { path }, true) });
   return {
-    frame, origin, bridge, connections: first.connections, liveSql: first.liveSql, acting: acting ? { ...acting } : null,
+    frame, origin, bridge, connections: first.connections, liveSql: first.liveSql, acting: acting ? { ...acting } : null, popups,
     setMode: (mode) => bridge.send({ type: STORY_READER_MODE_MESSAGE, mode }),
     setDesignSystem: (name, mode) => bridge.send({ type: 'mx:design-system', name, mode }),
     setInset: (px) => bridge.setTopInset(px),

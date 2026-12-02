@@ -12,6 +12,7 @@ import { resetDrafts } from '@/lib/page-drafts';
 import { createGroup } from '@/lib/groups';
 import { mountDraft, HostShellError } from '../host-shell';
 import { STORY_FRAME_BRIDGE_MESSAGE } from '../contract';
+import { FRAME_SANDBOX } from '../frame-markup';
 import { createAppServer } from '@/server/app';
 import { mintAccountToken, useAppHarness } from '@/__tests__/harness';
 
@@ -95,6 +96,11 @@ describe('mountDraft (/af/host.js)', () => {
     // Comments are the host's own on a draft, so they go with acting.
     const mounted = await mountDraft(container, { html, files: [], liveSql: true, comments: true, acting }, win);
     expect(mounted.acting).toEqual(acting);
+    expect([mounted.popups, mounted.frame.getAttribute('sandbox')]).toEqual([true, FRAME_SANDBOX]);
+    // Kept from opening windows itself: no popup permissions in its sandbox, and the mount says so.
+    const contained = await mountDraft(hostPage(session(owner)).container, { html, files: [], acting, popups: false }, win);
+    expect([contained.popups, contained.frame.getAttribute('sandbox')]).toEqual([false, 'allow-scripts allow-same-origin allow-forms allow-top-navigation-by-user-activation allow-downloads']);
+    contained.destroy();
     const own = await mountDraft(hostPage(session(owner)).container, { html, files: [], liveSql: true }, win);
     expect(own.acting).toBeNull();
     expect(own.origin, 'the same bytes at her own access are another draft').not.toBe(mounted.origin);
