@@ -28,7 +28,10 @@
  * request alone (an account session, or a bearer of theirs that is not a browser session's scripted browser), once the
  * named group is live and in their reach (a seat on it, or Admin of it through an ancestor: lib/groups `getGroupRole`;
  * for `role=admin`, their own role there is Admin),
- * re-read on every resolution and re-check. The identity then carries `acting` and no host document-editor grant. A
+ * re-read on every resolution and re-check. The identity then carries `acting` and no host document-editor grant. On a
+ * document's own origin a pages session the frame was asked for while acting carries the same grant (the request's pages
+ * mark, lib/accounts/pages-sessions), applied and checked here the same way; there a grant that no longer stands, or a
+ * header beside it, reads as no one. A
  * header that cannot be applied resolves to `acting-invalid`: the token door answers 400 `ACTING_INVALID`, every other
  * door no one (the app's edge has already answered 400: server/acting-admission).
  *
@@ -39,7 +42,7 @@
  * re-checks access mid-run (a long query) asks with `revalidate`: no memo, no side effects.
  */
 import { BROWSER_SESSION_HEADER } from '@artifactbin/contracts/browser-sessions';
-import { ACTING_HEADER, ACTING_INVALID, parseActing } from '@artifactbin/contracts/acting';
+import { ACTING_HEADER, ACTING_INVALID, ACTING_ROLES, parseActing } from '@artifactbin/contracts/acting';
 import { CREDENTIALS, isGroupActor, type Credential } from '@artifactbin/contracts/actor';
 import { actorOf } from '@artifactbin/utils/upstream';
 import { admitDeploymentIdentity } from '../deployment';
@@ -106,17 +109,23 @@ export const actingInvalid = (): Response => new Response(JSON.stringify({ error
  */
 async function withActing(request: Request | undefined, resolution: IdentityResolution, effects: boolean): Promise<IdentityResolution> {
   const value = request?.headers.get(ACTING_HEADER) ?? null;
-  if (value === null || resolution.kind === 'bearer-invalid' || resolution.kind === 'refused') return resolution;
+  // A pages session the frame was asked for while acting (lib/accounts/pages-sessions), on its document's origin: applied
+  // as the header is, and checked as the header is. Nothing there may change or shed it: a header beside it is invalid, and
+  // a grant that no longer stands reads as no one, never as the person in full.
+  const held = request ? pagesRequestOf(request)?.acting ?? null : null;
+  if ((value === null && !held) || resolution.kind === 'bearer-invalid' || resolution.kind === 'refused') return resolution;
   if (resolution.kind !== 'identity') return resolution;
-  const identity = resolution.identity, asked = parseActing(value), userId = identity.userId;
+  const invalid = (): IdentityResolution => held ? nobody() : { kind: 'acting-invalid' };
+  if (held && value !== null) return { kind: 'acting-invalid' };
+  const identity = resolution.identity, asked = held ? { groupId: held.groupId, role: held.role } : parseActing(value!), userId = identity.userId;
   const person = !!userId && !identity.principalGroup && (identity.credential === 'session' || identity.credential === 'bearer') && !request!.headers.has(BROWSER_SESSION_HEADER);
   // The access scopes bind the person and the group as one space-separated value (lib/artifact-access `actingReader`):
   // an account id holding whitespace could not be split back, so it never acts.
-  if (!asked || !person || /\s/.test(userId)) return { kind: 'acting-invalid' };
+  if (!asked || !person || /\s/.test(userId) || !(ACTING_ROLES as readonly string[]).includes(asked.role)) return invalid();
   const ask = () => getGroupRole(userId, asked.groupId);
   const role = effects && request === currentRequest() ? await answeredOnce(`acting:${userId}:${asked.groupId}`, ask) : await ask();
   // It only lowers: acting as an Admin needs the person's own Admin there (directly or through an ancestor).
-  if (!role || (asked.role === 'admin' && role !== 'admin')) return { kind: 'acting-invalid' };
+  if (!role || (asked.role === 'admin' && role !== 'admin')) return invalid();
   if (request === currentRequest()) noteRequestActing(userId, asked);
   return { ...resolution, identity: { ...identity, documentEditor: false, acting: { groupId: asked.groupId, role: asked.role } } };
 }

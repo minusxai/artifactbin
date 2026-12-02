@@ -94,10 +94,11 @@ thing such a policy still drops: `af-markdown` aligns table columns with a `styl
 `/af/host.js` (pinned as `host`) runs the trusted parent's half of the page bridge without the
 app: it asks `/api/page/frame/<id>` for the frame's one-time ticket with this origin's session,
 draws the frame with the app page's sandbox, and relays the document's `sql` as the signed-in
-reader, pinned to the served revision exactly as the app
-page does. It refuses to mount on any origin but the app's; the document's door ignores every
-other parent. A reader who may not read the document gets `HostShellError` `not_found`. It shows
-the current version only (relays pin the head's revision), never an archived one. The shell's
+reader, pinned to the served revision as the app page does. It refuses to mount on any origin
+but the app's; the document's door ignores every other parent. A reader who may not read the
+document gets `HostShellError` `not_found`. `acting: { group, role }`: the frame and every read
+in it act as that role of that group alone (not with `comments`). It shows the current version
+only, never an archived one. The shell's
 policy needs `script-src 'self'`, `connect-src 'self'` and `frame-src` admitting the pages host's
 documents (`https://*.<pages host>`); a shell on another origin needs only `frame-src [[ base ]]`.
 

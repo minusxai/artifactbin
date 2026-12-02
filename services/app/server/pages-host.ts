@@ -39,7 +39,9 @@
  *     cookie-borne write to any app route straight through.
  *
  * On a door the actor is the pages session's (or nobody), attached to the Request as the proxy attaches
- * one (`attachActor`), so the handlers' own ACL decides exactly as it does for the app page. Requests
+ * one (`attachActor`), so the handlers' own ACL decides exactly as it does for the app page. A session the frame was
+ * asked for while acting (contracts acting) rides the request's mark, and the resolver applies it as it applies the
+ * header (lib/authentication request-identity); the header itself is refused here (server/acting-admission). Requests
  * with no Origin, or the app's own, on the app's host keep today's behaviour; `Origin` and
  * `Sec-Fetch-*` reach the handlers untouched.
  */
@@ -104,7 +106,7 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
   /** Hand the request to the document's own handlers as `session`'s reader (nobody when there is none). */
   const asSession = (request: Request, id: string, session: PagesSession | null): void => {
     attachActor(request, session?.actor ?? ANONYMOUS);
-    markPagesRequest(request, { id, self: pagesOriginFor(id, site), site, carried: session?.carried ?? {} });
+    markPagesRequest(request, { id, self: pagesOriginFor(id, site), site, carried: session?.carried ?? {}, acting: session?.acting ?? null });
   };
   /** Hand the request to the document's own handlers as the reader the browser's own cookie names for THIS document. */
   const asReader = async (request: Request, id: string): Promise<void> => asSession(request, id, await pagesSessionOf(held(request), Date.now(), id));

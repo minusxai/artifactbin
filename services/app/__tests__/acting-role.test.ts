@@ -11,6 +11,7 @@ import {admitGroupMember,request,useAppHarness} from './harness';
 import {composed,origin,page,sql,useGroupPrincipalHost,world} from './group-principal-fixture';
 import {createGroup} from '@/lib/groups';
 import {exportKeyReader,mintExportKey} from '@/lib/export';
+import {pagesSessionOf} from '@/lib/accounts';
 useAppHarness();
 useGroupPrincipalHost();
 
@@ -292,13 +293,100 @@ describe('a live stream',()=>{
 });
 
 describe('what outlives the request carries acting, or is not handed out',()=>{
- it('an export\'s capture reads as the acting reader; a document frame or an app page refuses the header',async()=>{
+ it('an export\'s capture reads as the acting reader; an app page refuses the header',async()=>{
   const s=await setting();
   const reader={userId:s.eve.userId,tokenId:null,email:null,acting:{groupId:s.squad.id,role:'member' as const}};
   expect(exportKeyReader(s.pages.squad,mintExportKey(s.pages.squad,60_000,Date.now(),reader))).toMatchObject({userId:s.eve.userId,acting:{groupId:s.squad.id,role:'member'}});
-  expect((await send(s.host,s.eve,'GET',`/api/page/frame/${s.pages.team}`,undefined,{session:true})).status).toBe(200);
-  expect(await send(s.host,s.eve,'GET',`/api/page/frame/${s.pages.team}`,undefined,{session:true,acting:member(s.squad)})).toMatchObject({status:400,body:{error:ACTING_INVALID}});
   for(const path of [`/a/${s.pages.team}`,'/'])expect((await s.host.fetch(new Request(origin+path,{headers:{cookie:s.eve.cookie,[ACTING_HEADER]:member(s.squad)}}))).status,path).toBe(400);
+ });
+});
+
+/**
+ * A DOCUMENT'S FRAME carries acting: the frame's ticket and the pages session it buys on the document's own origin act as
+ * the header asked, and every read there is decided as a request carrying it would be, again on each request.
+ */
+describe('a document frame at the acting access',()=>{
+ type Setting=Awaited<ReturnType<typeof setting>>;
+ /** A group beside Squad under Team, and its page: Eve reads it as Team's Admin, a Member of Squad does not. */
+ const beside=async(s:Setting)=>{
+  const group=await createGroup(s.ada.userId,{handle:'ga_beside',name:'Beside',parent_id:s.team.id});
+  return {group,page:String((await s.host.call('POST','/api/artifacts',s.ada.token,{title:'Beside page',html:page('Beside page'),destination:{type:'group',id:group.id},visibility:'private'})).body!.id)};
+ };
+ /** The frame `who` asks for (acting or not) and, when one is given, the document its first URL serves and the pages cookie it sets. */
+ const framed=async(s:Setting,who:Caller,id:string,acting?:string,held?:string)=>{
+  const frame=await send(s.host,who,'GET',`/api/page/frame/${id}`,undefined,{session:true,...(acting===undefined?{}:{acting})});
+  if(frame.status!==200)return {frame,cookie:null,document:null,self:null};
+  const served=await s.host.fetch(new Request(String(frame.body!.src),held?{headers:{cookie:held}}:{}));
+  const cookie=/^([^;]+)/.exec(served.headers.get('set-cookie')??'')?.[1]??null;
+  return {frame,cookie,self:String(frame.body!.origin),document:{status:served.status,text:await served.text()}};
+ };
+ /** The document again on its own origin, with a pages cookie: what that session reads now. */
+ const again=async(s:Setting,self:string,cookie:string|null,headers:Record<string,string>={})=>{
+  const served=await s.host.fetch(new Request(self+'/',{headers:{...(cookie?{cookie}:{}),...headers}}));
+  return {status:served.status,text:await served.text()};
+ };
+ const valueOf=(cookie:string|null)=>cookie?.split('=').slice(1).join('=')??null;
+
+ it('opens where a direct Member\'s would, reading as that Member, and is refused, saying so, where only her own role reaches',async()=>{
+  const s=await setting();
+  const squad=await framed(s,s.eve,s.pages.squad,member(s.squad));
+  expect(squad.frame.status,JSON.stringify(squad.frame.body)).toBe(200);
+  expect(squad.document).toMatchObject({status:200});
+  expect(squad.document!.text).toContain('Squad page');
+  expect((await pagesSessionOf(valueOf(squad.cookie)))?.acting).toEqual({groupId:s.squad.id,role:'member'});
+  // A page beside Squad: Sam may not read it, she may, and acting refused her.
+  const aside=await beside(s);
+  expect((await framed(s,s.sam,aside.page)).frame.status).toBe(404);
+  expect((await framed(s,s.eve,aside.page,member(s.squad))).frame).toMatchObject({status:403,body:{acting_role:'member'}});
+  expect((await framed(s,s.eve,aside.page)).frame.status).toBe(200);
+  // As Squad's Admin alone: Squad's pages, and nothing above it.
+  const asAdmin=await framed(s,s.eve,s.pages.squad,admin(s.squad));
+  expect(asAdmin.document).toMatchObject({status:200});
+  expect((await pagesSessionOf(valueOf(asAdmin.cookie)))?.acting).toEqual({groupId:s.squad.id,role:'admin'});
+  expect((await framed(s,s.eve,aside.page,admin(s.squad))).frame).toMatchObject({status:403,body:{acting_role:'admin'}});
+  // It never raises: Sam, a Member, may not ask for Admin; a group out of reach is refused.
+  expect((await framed(s,s.sam,s.pages.squad,admin(s.squad))).frame).toMatchObject({status:400,body:{error:ACTING_INVALID}});
+  expect((await framed(s,s.eve,s.pages.squad,member(s.root))).frame).toMatchObject({status:400,body:{error:ACTING_INVALID}});
+ });
+
+ it('decides every later read on the document\'s origin at the acting access, and reads as no one once it no longer stands',async()=>{
+  const s=await setting();
+  const acting=await framed(s,s.eve,s.pages.squad,member(s.squad));
+  const plain=await framed(s,s.eve,s.pages.squad);
+  expect(acting.document!.status).toBe(200);
+  expect(plain.document!.status).toBe(200);
+  // The page moves beside Squad: she reads it herself, a Member of Squad does not, and nor does her acting session.
+  const aside=await beside(s);
+  await sql('UPDATE artifacts SET group_id=$2 WHERE id=$1',[s.pages.squad,aside.group.id]);
+  const mine=await again(s,plain.self!,plain.cookie);
+  expect(mine.status).toBe(200);
+  expect(mine.text).toContain('Squad page');
+  const asMember=await again(s,acting.self!,acting.cookie);
+  expect(asMember.text).not.toContain('Squad page');
+  await sql('UPDATE artifacts SET group_id=$2 WHERE id=$1',[s.pages.squad,s.squad.id]);
+  expect((await again(s,acting.self!,acting.cookie)).text).toContain('Squad page');
+  // A header on the document's own origin is refused: it can neither change nor shed the session's acting.
+  expect((await again(s,acting.self!,acting.cookie,{[ACTING_HEADER]:admin(s.team)})).status).toBe(400);
+  // The session acts as Squad's Admin: once she administers nothing above it, it reads as no one, never as her in full.
+  const asAdmin=await framed(s,s.eve,s.pages.squad,admin(s.squad));
+  expect(asAdmin.document!.status).toBe(200);
+  await sql("UPDATE group_members SET role='member' WHERE group_id=$1 AND user_id=$2",[s.team.id,s.eve.userId]);
+  await admitGroupMember(s.ada.userId,s.squad.id,s.eve.userId,'member');
+  expect((await again(s,plain.self!,plain.cookie)).text).toContain('Squad page');
+  expect((await again(s,asAdmin.self!,asAdmin.cookie)).text).not.toContain('Squad page');
+ });
+
+ it('replaces the session the browser held for the document at another access, never sending it back to the cached one',async()=>{
+  const s=await setting();
+  const plain=await framed(s,s.eve,s.pages.squad);
+  const acting=await framed(s,s.eve,s.pages.squad,member(s.squad),plain.cookie!);
+  // Not a repeat view (a 302 to the clean address, which would revalidate the other access's document): served afresh.
+  expect(acting.document!.status).toBe(200);
+  expect((await pagesSessionOf(valueOf(acting.cookie)))?.acting).toEqual({groupId:s.squad.id,role:'member'});
+  expect(await pagesSessionOf(valueOf(plain.cookie))).toBeNull();
+  const back=await framed(s,s.eve,s.pages.squad,undefined,acting.cookie!);
+  expect(back.document!.status).toBe(200);
+  expect((await pagesSessionOf(valueOf(back.cookie)))?.acting).toBeNull();
  });
 });
 

@@ -263,6 +263,8 @@ CREATE TABLE IF NOT EXISTS app.pages_sessions (
   email_verified BOOLEAN,
   carried JSONB NOT NULL DEFAULT '{}',
   artifact_id TEXT,
+  acting_group_id TEXT,
+  acting_role TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
   expires_at TIMESTAMPTZ NOT NULL,
   PRIMARY KEY (id_hash)
@@ -285,6 +287,10 @@ ALTER TABLE app.pages_sessions ADD COLUMN IF NOT EXISTS email_verified BOOLEAN;
 ALTER TABLE app.pages_sessions ADD COLUMN IF NOT EXISTS carried JSONB NOT NULL DEFAULT '{}';
 
 ALTER TABLE app.pages_sessions ADD COLUMN IF NOT EXISTS artifact_id TEXT;
+
+ALTER TABLE app.pages_sessions ADD COLUMN IF NOT EXISTS acting_group_id TEXT;
+
+ALTER TABLE app.pages_sessions ADD COLUMN IF NOT EXISTS acting_role TEXT;
 
 ALTER TABLE app.pages_sessions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 

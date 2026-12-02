@@ -298,13 +298,17 @@ the installation's document-editor grant does not apply. It only lowers access: 
 role on the group (directly or through an ancestor), and a group share reaches them while acting only if their own
 memberships reach it too, so an Admin through a parent group acting in a subgroup they are no member of does not gain
 that subgroup's shares. It applies to the API and to a page's `/a/<id>/export`, `/a/<id>/download` and `/a/<id>/events`.
+A document's frame (`GET /api/page/frame/<id>`, which `/af/host.js` `mountDocument` asks with its `acting` option) carries
+it too: an account session's frame ticket records the group and role, and the pages session it buys on the document's
+own origin decides every read there as a request carrying the header, checked again on each request; once the person no
+longer holds that reach it reads as no one, never as them in full. A browser holds one pages session per document, so
+the same document framed at another access replaces it.
 
 The header is refused with 400 `acting_invalid` on a group's sign-in, a live browser session's scripted browser, a
 pages-host cookie or no sign-in; on a malformed value or another role; on a group the person neither belongs to nor
 administers through an ancestor (for `admin`, one they do not administer); on any other address (the app's pages, a
 document's own origin); on the identity routes (sign-in, tokens, service tokens) and on app routes whose result
-outlives the request (a document frame's ticket, starting a live browser session, the operator token mint, a local file
-connection). Leaving a group and creating a root group are refused while acting; as `member` every group administration
+outlives the request (starting a live browser session, the operator token mint, a local file connection). Leaving a group and creating a root group are refused while acting; as `member` every group administration
 act is too, and as `admin` every one that touches a group outside that group's subtree (moving the group itself, which
 needs its parent; deleting it when it is host-provisioned; creating a group or moving one under a group outside it). A
 request acting refused (the same request without it would have been allowed) answers 403 with the refusal's usual

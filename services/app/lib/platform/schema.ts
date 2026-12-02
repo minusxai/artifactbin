@@ -914,6 +914,10 @@ const PAGES_SESSIONS: Table = {
     // The one document this session was minted for (its cookie is host-only on that document's origin). NULL only on a
     // row from before the binding, which no cookie names any more: it matches no document.
     { name: 'artifact_id', type: 'TEXT' },
+    // The acting grant the frame was asked for (contracts acting): a group id and `member` | `admin`, both or neither.
+    // Applied and checked again on every request on the document's origin (lib/accounts/pages-sessions).
+    { name: 'acting_group_id', type: 'TEXT' },
+    { name: 'acting_role', type: 'TEXT' },
     { name: 'created_at', type: 'TIMESTAMPTZ', notNull: true, default: 'now()' },
     { name: 'expires_at', type: 'TIMESTAMPTZ', notNull: true },
   ],

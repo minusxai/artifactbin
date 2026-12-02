@@ -5,8 +5,9 @@
  *  - REFUSED 400 `ACTING_INVALID` when it cannot be applied: no person's own request behind it (nobody, a group's
  *    sign-in, an agent cookie, a browser session's scripted browser), a malformed value or another role, a group out of
  *    the person's reach (lib/authentication request-identity, by the request door), and on the routes listed below,
- *    which hand out something that outlives the request (a credential, a pages session for a document's frame, a
- *    browser browsing as the person) and could not carry it. It applies to the API and the reader's adapters beside it
+ *    which hand out something that outlives the request (a credential, a browser browsing as the person) and could not
+ *    carry it. A document's frame (`/api/page/frame/<id>`) does carry it: its ticket and the pages session it buys act
+ *    the same way (lib/accounts pages-sessions). It applies to the API and the reader's adapters beside it
  *    (`/a/<id>/export`, `/a/<id>/download`, the live stream `/a/<id>/events`) only: every other address (the app's pages, a document's own
  *    origin, a publishing host) refuses it. Every door also resolves such a request to no one, so nothing reached otherwise runs with the header unread.
  *  - TOLD when acting refused it: an access refusal (a 403 or 404 with one of `ACCESS_REFUSALS`, never a cross-site
@@ -29,8 +30,6 @@ import { actingInvalid, refusesCrossSite, resolveRequestIdentity } from '@/lib/a
 const ACTING_APPLIES = /^\/(?:api\/|a\/[A-Za-z0-9]+\/(?:export|download|events)\/?$)/;
 /** Routes whose result outlives the request (method, path pattern): a header there is refused, never dropped. */
 const ACTING_REFUSED_ROUTES: readonly (readonly [method: string, pattern: RegExp])[] = [
-  // A document's frame: its one-time ticket buys a pages session that outlives the request.
-  ['*', /^\/api\/page\/frame\//],
   // A browser session browses as the person, with their own token, long after this request.
   ['POST', /^\/api\/browser-sessions\/?$/],
   // Credentials: the operator's mint, a local file's connection grant, the agent-link start door.
@@ -46,7 +45,7 @@ const GROUP_RANK: Record<string, number> = { member: 1, editor: 2, admin: 3 };
 const ACCESS_REFUSALS = new Set(['not_found', 'forbidden', 'permission_denied', 'share_refused', 'dataset_not_found', 'dataset_error', 'invalid_destination', 'default_group_unavailable', 'parent_not_found']);
 /** The artifact and group a path names, if any: what a refusal of it is most likely about. */
 function named(pathname: string): { artifact: string | null; group: string | null } {
-  const artifact = /^\/api\/(?:my\/)?artifacts\/([^/]+)/.exec(pathname)?.[1] ?? /^\/api\/page\/artifact\/([^/]+)/.exec(pathname)?.[1] ?? /^\/a\/([^/]+)/.exec(pathname)?.[1] ?? null;
+  const artifact = /^\/api\/(?:my\/)?artifacts\/([^/]+)/.exec(pathname)?.[1] ?? /^\/api\/page\/(?:artifact|frame)\/([^/]+)/.exec(pathname)?.[1] ?? /^\/a\/([^/]+)/.exec(pathname)?.[1] ?? null;
   const group = /^\/api\/groups\/([^/]+)/.exec(pathname)?.[1] ?? null;
   // A malformed escape names nothing: the refusal stands as it was, never a 500.
   const decoded = (() => { try { return group ? decodeURIComponent(group) : null; } catch { return null; } })();

@@ -18,6 +18,8 @@ import { createArtifactFromBody } from '@/lib/publish';
 import { identityForUser } from '@/lib/accounts';
 import { pagesOriginFor, pagesSite } from '@/lib/http';
 import { mountDocument, HostShellError, type MountedDocument } from '../host-shell';
+import { ACTING_HEADER } from '@artifactbin/contracts/acting';
+import { createGroup } from '@/lib/groups';
 import type { HostComments, HostCommentsModule, HostCommentsOptions } from '../host-comments-contract';
 import { STORY_FRAME_BRIDGE_MESSAGE } from '../contract';
 import { createAppServer } from '@/server/app';
@@ -296,6 +298,45 @@ describe('the host-page guide\'s example', () => {
     expect(commands).toEqual(['mx:reader-mode', 'mx:select']);
     fromFrame({ type: STORY_FRAME_BRIDGE_MESSAGE, key, payload: { kind: 'event', event: { type: 'mx:selection', nonce: 'r'.repeat(16), selection: { path: 'title' } } } });
     expect(selections).toEqual([{ path: 'title' }]);
+  });
+});
+
+describe('a host page showing the document at a lower role (contracts acting)', () => {
+  it('asks for the frame and relays the page\'s sql acting, says so, and tells an acting refusal apart', async () => {
+    const w = world();
+    const group = await createGroup(w.owner.userId!, { handle: `host_acting_${Date.now().toString(36)}`, name: 'Acting' });
+    const { win, container } = hostPage(session(w.owner));
+    const sent: Array<{ path: string; acting: string | null }> = [];
+    const server = win.fetch;
+    win.fetch = (async (input: string | URL, init?: RequestInit) => {
+      sent.push({ path: String(input), acting: new Headers(init?.headers).get(ACTING_HEADER) });
+      return server(input, init);
+    }) as typeof fetch;
+    const mounted = await mountDocument(container, { id: w.privatePage, acting: { group: group.id, role: 'member' } }, win);
+    expect(mounted.acting).toEqual({ group: group.id, role: 'member' });
+    const rows = await framedDocument(win, mounted).fetchThrough(`/api/artifacts/${w.privatePage}/sql`, 'POST', JSON.stringify({ sql: 'select name from people order by name', params: {} }));
+    expect(rows.status, JSON.stringify(rows.body)).toBe(200);
+    expect(sent.map(({ path }) => path)).toEqual([`/api/page/frame/${w.privatePage}`, `/api/artifacts/${w.privatePage}/sql`]);
+    expect(sent.every(({ acting }) => acting === `${group.id}; role=member`)).toBe(true);
+    mounted.destroy();
+    // Without it, nothing is sent and nothing is said.
+    sent.length = 0;
+    const plain = await mountDocument(container, { id: w.privatePage }, win);
+    expect(plain.acting).toBeNull();
+    expect(sent.map(({ acting }) => acting)).toEqual([null]);
+    plain.destroy();
+    // A header the server cannot apply (a group out of reach), a malformed one, and comments, which do not act: refused.
+    for (const acting of [{ group: 'nope', role: 'member' }, { group: 'bad id', role: 'member' }, { group: group.id, role: 'editor' }]) {
+      const refused = await mountDocument(container, { id: w.privatePage, acting: acting as never }, win).catch((error: unknown) => error);
+      expect((refused as HostShellError).code, JSON.stringify(acting)).toBe('acting_invalid');
+    }
+    const withComments = await mountDocument(container, { id: w.privatePage, comments: true, acting: { group: group.id, role: 'member' } }, win).catch((error: unknown) => error);
+    expect((withComments as HostShellError).code).toBe('acting_invalid');
+    // A document the person reads, refused at that access: told apart from one they may not read at all.
+    win.fetch = (async () => Response.json({ error: 'not_found', acting_role: 'member' }, { status: 403 })) as typeof fetch;
+    const lowered = await mountDocument(container, { id: w.privatePage, acting: { group: group.id, role: 'member' } }, win).catch((error: unknown) => error);
+    expect((lowered as HostShellError).code).toBe('acting_refused');
+    expect(container.querySelector('iframe')).toBeNull();
   });
 });
 
