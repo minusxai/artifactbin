@@ -14,7 +14,7 @@
  *  - A deleted group's rows stay and grant nothing: every read joins live groups only.
  */
 import { getDb, groupTrustApprovalsEnabled } from '@/lib/platform';
-import { actorGroupRole, getGroupRole, groupReachSql, reachedGroupsSql, recordGroupMutation } from '@/lib/groups';
+import { actorGroupRole, getGroupRole, groupReachSql, reachedGroupsSql, recordGroupMutation, subtreeSql } from '@/lib/groups';
 import type { ActingGrant } from '@/lib/accounts';
 import {
   CSP_DIRECTIVES, GROUP_CSP_DIRECTIVES, emptyCspExtensions, groupEligibleCspExtensions, hasCspExtensions, parseCspOrigin,
@@ -76,7 +76,7 @@ const pairsOf = (set: CspExtensions): Array<[CspDirective, string]> => GROUP_CSP
 export async function listGroupAddresses(userId: string, groupId: string, acting?: ActingGrant | null): Promise<GroupTrustedAddress[]> {
   requireEnabled();
   const db = await getDb();
-  // Acting as a Member of one group (lib/accounts `ActingGrant`): that group's list alone.
+  // Acting in one group (lib/accounts `ActingGrant`): the lists its seat reaches alone.
   if (!(await actorGroupRole({ userId, acting }, groupId, db))) throw new TrustError('not_found', 404);
   const rows = (await db.query<{ directive: CspDirective; host: string; created_by: string; created_at: string | Date; username: string | null; name: string | null }>(
     `SELECT t.directive, t.host, t.created_by, t.created_at, u.username, u.name FROM group_trust t LEFT JOIN users u ON u.id = t.created_by
@@ -135,10 +135,10 @@ export async function groupApprovedFor(viewer: { userId: string | null; acting?:
 
 /** The live groups this reader may approve for (those they administer, directly or through an ancestor), when approvals are on. */
 export async function approvableGroupsFor(viewer: { userId: string | null; acting?: ActingGrant | null } | null | undefined): Promise<CspApprovalGroup[]> {
-  // Acting as a Member, the reader administers no group.
-  const userId = viewer?.userId;
-  if (!userId || viewer.acting || !groupTrustApprovalsEnabled()) return [];
+  // Acting as a Member, the reader administers no group; as an Admin, its group and those below it alone.
+  const userId = viewer?.userId, acting = viewer?.acting;
+  if (!userId || acting?.role === 'member' || !groupTrustApprovalsEnabled()) return [];
   return (await (await getDb()).query<CspApprovalGroup>(
-    'SELECT g.id, g.handle, g.name FROM group_admins ga JOIN groups g ON g.id = ga.group_id WHERE ga.user_id = $1 AND g.deleted_at IS NULL ORDER BY g.name, g.id LIMIT 20',
-    [userId])).rows;
+    `SELECT g.id, g.handle, g.name FROM group_admins ga JOIN groups g ON g.id = ga.group_id WHERE ga.user_id = $1 AND g.deleted_at IS NULL ${acting ? `AND g.id IN (${subtreeSql('$2')})` : ''} ORDER BY g.name, g.id LIMIT 20`,
+    [userId, ...(acting ? [acting.groupId] : [])])).rows;
 }

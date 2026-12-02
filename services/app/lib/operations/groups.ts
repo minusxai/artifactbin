@@ -19,17 +19,17 @@ function operation(name:string,method:Operation['http']['method'],path:string,in
  const userId=ctx.actor.userId??interactive?.issuedBy;
  if(!userId&&!(principal&&typeof work!=='function'))return ok({error:'account_required'},403);
  const parsed=schema.safeParse(input);if(!parsed.success)return ok({error:parsed.error.issues.some(issue=>issue.path.includes('role'))?'invalid_role':name==='invite_group_member'?'invalid_invitation':'invalid_group'},400);
- // Acting as a Member of one group (contracts acting): a group write is answered as that Member's, never made.
+ // Acting in one group (contracts acting): a group write goes on only where the acting seat would be allowed it too.
  const acting=ctx.actor.acting;
- if(acting&&userId&&ACTING_WRITES[name]){const {kind,group}=ACTING_WRITES[name];const refused=await actingGroupWriteRefusal({userId,acting},kind,group(input),kind==='create'?'parent_not_found':'not_found');return ok(refused.body,refused.status);}
+ if(acting&&userId&&ACTING_WRITES[name]){const {kind,group}=ACTING_WRITES[name];const refused=await actingGroupWriteRefusal({userId,acting},kind,group(input),kind==='create'?'parent_not_found':'not_found',kind==='reparent'?(typeof input.parent_id==='string'?input.parent_id:null):undefined);if(refused)return ok(refused.body,refused.status);}
  try{return typeof work==='function'?await work(ctx,input,userId!):await work.asActor(ctx,input);}catch(error){if(error instanceof GroupError)return {...ok({error:error.code,...(error.code==='invitation_email_not_allowed'?{message:'This email is blocked by the installation sign-in policy. Ask the operator to allow the address or domain before inviting them.'}:{}),...(error.retryAfter?{retry_after:error.retryAfter}:{})},error.status),...(error.retryAfter?{headers:{'Retry-After':String(error.retryAfter)}}:{})};throw error;}
  }};
 }
 const target=(input:Record<string,unknown>)=>typeof input.id==='string'?input.id:null;
-/** The group writes (and the Admin's read of invitations), and which group each is decided on: never made while acting (lib/groups `actingGroupWriteRefusal`). */
-const ACTING_WRITES:Record<string,{kind:'admin'|'leave'|'create';group:(input:Record<string,unknown>)=>string|null}>={
+/** The group writes (and the Admin's read of invitations), and which group each is decided on: made while acting only where the acting seat may (lib/groups `actingGroupWriteRefusal`). */
+const ACTING_WRITES:Record<string,{kind:'admin'|'leave'|'create'|'reparent'|'delete';group:(input:Record<string,unknown>)=>string|null}>={
  create_group:{kind:'create',group:input=>typeof input.parent_id==='string'?input.parent_id:null},
- update_group:{kind:'admin',group:target},set_group_parent:{kind:'admin',group:target},delete_group:{kind:'admin',group:target},
+ update_group:{kind:'admin',group:target},set_group_parent:{kind:'reparent',group:target},delete_group:{kind:'delete',group:target},
  set_group_member_role:{kind:'admin',group:target},remove_group_member:{kind:'admin',group:target},leave_group:{kind:'leave',group:target},
  invite_group_member:{kind:'admin',group:target},remove_group_invitation:{kind:'admin',group:target},
  link_group:{kind:'admin',group:target},unlink_group:{kind:'admin',group:target},

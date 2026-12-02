@@ -26,7 +26,8 @@
  *
  * ACTING AT A LOWER ROLE (contracts acting, `X-Artifactbin-Acting`): applied here, at every door, to a person's own
  * request alone (an account session, or a bearer of theirs that is not a browser session's scripted browser), once the
- * named group is live and in their reach (a seat on it, or Admin of it through an ancestor: lib/groups `getGroupRole`),
+ * named group is live and in their reach (a seat on it, or Admin of it through an ancestor: lib/groups `getGroupRole`;
+ * for `role=admin`, their own role there is Admin),
  * re-read on every resolution and re-check. The identity then carries `acting` and no host document-editor grant. A
  * header that cannot be applied resolves to `acting-invalid`: the token door answers 400 `ACTING_INVALID`, every other
  * door no one (the app's edge has already answered 400: server/acting-admission).
@@ -96,7 +97,7 @@ export async function resolveRequestIdentity(request: Request | undefined, door:
 }
 
 /** The 400 a header that cannot be applied answers (contracts acting). */
-export const actingInvalid = (): Response => new Response(JSON.stringify({ error: ACTING_INVALID, message: 'X-Artifactbin-Acting needs a person\'s own request and "<group id>; role=member" for a group they belong to or administer.' }), { status: 400, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
+export const actingInvalid = (): Response => new Response(JSON.stringify({ error: ACTING_INVALID, message: 'X-Artifactbin-Acting needs a person\'s own request and "<group id>; role=member" for a group they belong to or administer, or "<group id>; role=admin" for one they administer.' }), { status: 400, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 
 /**
  * The resolved identity with the request's acting header applied (the module header): unchanged without one;
@@ -114,7 +115,8 @@ async function withActing(request: Request | undefined, resolution: IdentityReso
   if (!asked || !person || /\s/.test(userId)) return { kind: 'acting-invalid' };
   const ask = () => getGroupRole(userId, asked.groupId);
   const role = effects && request === currentRequest() ? await answeredOnce(`acting:${userId}:${asked.groupId}`, ask) : await ask();
-  if (!role) return { kind: 'acting-invalid' };
+  // It only lowers: acting as an Admin needs the person's own Admin there (directly or through an ancestor).
+  if (!role || (asked.role === 'admin' && role !== 'admin')) return { kind: 'acting-invalid' };
   if (request === currentRequest()) noteRequestActing(userId, asked);
   return { ...resolution, identity: { ...identity, documentEditor: false, acting: { groupId: asked.groupId, role: asked.role } } };
 }

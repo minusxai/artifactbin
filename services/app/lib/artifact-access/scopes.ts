@@ -10,7 +10,7 @@
  */
 import { ACCOUNT_REACH_SQL } from '@/lib/user-kinds';
 import { identityForUser, noteActingRequirement, type AccessActor } from '@/lib/accounts';
-import { groupAdminSql, groupReachSql, reachedGroupsSql } from '@/lib/groups';
+import { groupAdminSql, groupReachSql, reachedGroupsSql, subtreeSql } from '@/lib/groups';
 import type {DocumentGraph} from '@artifactbin/contracts/document-update';
 import { shareRolesAtLeast, type ArtifactRole, type DatasetAccess, type ShareEntry, type ShareRole, type Visibility } from '@artifactbin/contracts/sharing';
 import type { ArtifactFormat } from '@artifactbin/contracts/artifact-format';
@@ -144,12 +144,14 @@ export const SHARE_PREDICATE = (roles: readonly string[], param: string) =>
   `(${GROUP_SHARE_PREDICATE(roles,param)} OR ${NAMED_SHARE_PREDICATE(roles,param)})`;
 
 /**
- * A PERSON ACTING AS A MEMBER OF ONE GROUP (lib/accounts `ActingGrant`), the mirror of ./access-facts `actingFacts`: the
- * person `user` for what is theirs (ownership, named shares, their kind), and for every group fact a direct Member of
- * `group` alone, as a group's sign-in at member level is (`groupPrincipalScope`): no administration anywhere, the
- * audience of `group` and its ancestors, group shares to them. Both are SQL expressions.
+ * A PERSON ACTING IN ONE GROUP (lib/accounts `ActingGrant`), the mirror of ./access-facts `actingFacts`: the person
+ * `user` for what is theirs (their own pages, named shares, their kind), and for every group fact a direct seat on
+ * `group` alone at `role`: the audience of `group` and its ancestors and group shares to them; as a Member no
+ * administration anywhere (as a group's sign-in at member level, `groupPrincipalScope`); as an Admin the ownership of
+ * every row `group` or a group below it owns (lib/groups `actingRoleOn`), and nothing above or beside it. `user` and
+ * `group` are SQL expressions.
  */
-export interface ActingReaderSql { user: string; group: string }
+export interface ActingReaderSql { user: string; group: string; role: NonNullable<AccessActor['acting']>['role'] }
 /**
  * A group share holding one of `roles` that reaches the acting reader: a share to its group or an ancestor, for an
  * account, that the person's own memberships reach as well (never raised past what they hold: ./access-facts `actingFacts`).
@@ -158,13 +160,18 @@ const ACTING_GROUP_SHARE_PREDICATE = (roles: readonly string[], r: ActingReaderS
   `(EXISTS (SELECT 1 FROM users gu WHERE gu.id=${r.user} AND gu.kind='account') AND EXISTS (SELECT 1 FROM artifact_group_shares gs WHERE gs.artifact_id=artifacts.id AND gs.role IN (${roles.map(role=>`'${role}'`).join(',')}) AND gs.group_id IN (${groupReachSql(r.group)}) AND gs.group_id IN (${reachedGroupsSql(r.user)})))`;
 /** Every share holding one of `roles` that reaches the acting reader: its group's, and the ones naming the person. */
 export const actingSharePredicate = (roles: readonly string[], r: ActingReaderSql) => `(${ACTING_GROUP_SHARE_PREDICATE(roles,r)} OR ${NAMED_SHARE_PREDICATE(roles,r.user)})`;
-/** A group-owned row in the acting reader's audience: owned by its group or an ancestor (never as an owner). */
-export const actingAudiencePredicate = (r: ActingReaderSql, alias = 'artifacts') => `${alias}.group_id IN (${groupReachSql(r.group)})`;
+/** A group-owned row the acting reader owns: as an Admin, one its group or a group below it owns; as a Member, none. */
+const actingAdminPredicate = (r: ActingReaderSql, alias = 'artifacts') => r.role === 'admin' ? `${alias}.group_id IN (${subtreeSql(r.group)})` : 'FALSE';
+/** A group-owned row the acting reader reads as a group's: its audience (owned by its group or an ancestor), and what it owns. */
+export const actingAudiencePredicate = (r: ActingReaderSql, alias = 'artifacts') => `(${alias}.group_id IN (${groupReachSql(r.group)}) OR ${actingAdminPredicate(r, alias)})`;
+/** The rows the acting reader owns: their own personal ones, and the group-owned ones its Admin role owns. */
+const actingOwnerSql = (r: ActingReaderSql) => `((group_id IS NULL AND user_id = ${r.user}) OR ${actingAdminPredicate(r, 'artifacts')})`;
 /**
  * ONE BOUND VALUE FOR BOTH. A Scope binds one parameter: acting, it is `<user id> <group id>` (neither holds a space:
- * the header's group id is `[A-Za-z0-9_-]`, account ids are the identity module's), split apart in SQL.
+ * the header's group id is `[A-Za-z0-9_-]`, account ids are the identity module's), split apart in SQL. The role is no
+ * value: each scope is built for its actor.
  */
-const actingReader = (p: string): ActingReaderSql => ({ user: `split_part(${p}::text,' ',1)`, group: `split_part(${p}::text,' ',2)` });
+export const actingReader = (p: string, role: ActingReaderSql['role']): ActingReaderSql => ({ user: `split_part(${p}::text,' ',1)`, group: `split_part(${p}::text,' ',2)`, role });
 const actingVal = (actor: AccessActor & { acting: NonNullable<AccessActor['acting']> }): string => `${actor.userId} ${actor.acting.groupId}`;
 const isActing = (actor: AccessActor): actor is AccessActor & { acting: NonNullable<AccessActor['acting']> } => !!actor.acting && !!actor.userId;
 
@@ -182,19 +189,23 @@ export const groupMemberPredicate = (user:string, role?:'admin', alias='artifact
   ? groupAdminSql(user,`${alias}.group_id`)
   : `(${alias}.group_id IN (${reachedGroupsSql(user)}) OR ${groupAdminSql(user,`${alias}.group_id`)})`;
 
-export const ownerPredicate = ({ tokenId, userId, groupId, principalGroup, acting }: AccessActor): Scope =>
+export const ownerPredicate = (actor: AccessActor): Scope => {
+  const { tokenId, userId, groupId, principalGroup } = actor;
   // A group's sign-in owns nothing (./access `ownsArtifact`), so no owner-only statement ever matches for it. Acting, a
-  // person owns their own pages and no group's: a Member administers nothing.
-  principalGroup ? {where:p=> `(${p}::text IS NULL AND FALSE)`,val:''} : groupId ? {where:p=>`group_id = ${p}`,val:groupId}
-    : userId ? { where: (p) => acting ? `(group_id IS NULL AND user_id = ${p})` : `((group_id IS NULL AND user_id = ${p}) OR ${groupMemberPredicate(p,'admin')})`, val: userId }
+  // person owns their own pages and, as an Admin, what its group and the groups below it own (`actingOwnerSql`); its
+  // value is then the acting reader's `<user id> <group id>`.
+  return principalGroup ? {where:p=> `(${p}::text IS NULL AND FALSE)`,val:''} : groupId ? {where:p=>`group_id = ${p}`,val:groupId}
+    : isActing(actor) ? { where: (p) => actingOwnerSql(actingReader(p, actor.acting.role)), val: actingVal(actor) }
+    : userId ? { where: (p) => `((group_id IS NULL AND user_id = ${p}) OR ${groupMemberPredicate(p,'admin')})`, val: userId }
     : { where: (p) => `group_id IS NULL AND user_id IS NULL AND token_id = ${p}`, val: tokenId ?? '' };
+};
 
 export const ownerScope = (actor: AccessActor): Scope => live(ownerPredicate(actor));
 
 /** One read-access fence for policy actions: sharing remains the only audience. Placeholders are the caller's. */
-/** `acting`: the placeholder of the reader's acting group (lib/accounts `ActingGrant`), when the request acts in one. */
-export function policyReaderSql(user = '$13', token = '$14', acting?: string): string {
-  const groups = acting ? `${actingAudiencePredicate({user,group:acting})} OR ${ACTING_GROUP_SHARE_PREDICATE(['viewer','commenter','editor'],{user,group:acting})}`
+/** `acting`: the placeholder of the reader's acting group, and its role (lib/accounts `ActingGrant`), when the request acts in one. */
+export function policyReaderSql(user = '$13', token = '$14', acting?: { group: string; role: ActingReaderSql['role'] }): string {
+  const groups = acting ? `${actingAudiencePredicate({user,...acting})} OR ${ACTING_GROUP_SHARE_PREDICATE(['viewer','commenter','editor'],{user,...acting})}`
     : `${groupMemberPredicate(user)} OR ${GROUP_SHARE_PREDICATE(['viewer','commenter','editor'],user)}`;
   return `(artifacts.visibility<>'private' OR (artifacts.group_id IS NULL AND (artifacts.user_id=${user} OR (artifacts.user_id IS NULL AND artifacts.token_id=${token}))) OR ${groups}
    OR EXISTS (SELECT 1 FROM artifact_shares policy_reader WHERE policy_reader.artifact_id=artifacts.id
@@ -244,15 +255,16 @@ const groupPrincipalScope = (principal: NonNullable<AccessActor['principalGroup'
 });
 
 /**
- * ACTING AS A MEMBER (`actingReader`): the person's own rows and named shares, their group's audience at viewer and the
- * group shares reaching it, the link; no group administration and no host document-editor grant. The role it requires is
- * noted for the request (lib/accounts acting), so a refusal can tell whether acting fell below it.
+ * ACTING (`actingReader`): the person's own rows and named shares, their group's audience at viewer and the group shares
+ * reaching it, the link; as an Admin the rows its group and the groups below it own, and no other administration; no
+ * host document-editor grant. The role it requires is noted for the request (lib/accounts acting), so a refusal can tell
+ * whether acting fell below it.
  */
 const actingScope = (actor: AccessActor & { acting: NonNullable<AccessActor['acting']> }, min: ArtifactRole, link: boolean): Scope => (noteActingRequirement(min), live({
   val: actingVal(actor),
   where: (p) => {
-    const r = actingReader(p);
-    return `(${ownerPredicate(actor).where(r.user)} OR (${ACCOUNT_REACH_SQL(r.user)} AND (${min==='viewer'?actingAudiencePredicate(r):'FALSE'} OR ${actingSharePredicate(shareRolesAtLeast(min), r)}${link ? ` OR ${LINK_PREDICATE(min)}` : ''})))`;
+    const r = actingReader(p, actor.acting.role);
+    return `(${actingOwnerSql(r)} OR (${ACCOUNT_REACH_SQL(r.user)} AND (${min==='viewer'?actingAudiencePredicate(r):'FALSE'} OR ${actingSharePredicate(shareRolesAtLeast(min), r)}${link ? ` OR ${LINK_PREDICATE(min)}` : ''})))`;
   },
 }));
 
@@ -292,8 +304,8 @@ export const commentMonitorScope = (actor:AccessActor):Scope => {
  // A group's sign-in observes as its twin does (a direct member of its group alone): its commenter reach, and the
  // audience and group shares of its group and ancestors; holding a link at viewer level observes nothing.
  if(actor.principalGroup)return {where:p=>`(${scope.where(p)} OR (${LIVE_ARTIFACT_SQL} AND (artifacts.group_id IN (${groupReachSql(p)}) OR EXISTS (SELECT 1 FROM artifact_group_shares gs WHERE gs.artifact_id=artifacts.id AND gs.group_id IN (${groupReachSql(p)})))))`,val:scope.val};
- // Acting, as a direct Member of its group alone: that group's audience and the group shares reaching it.
- if(isActing(actor))return {where:p=>{const r=actingReader(p);return `(${scope.where(p)} OR (${LIVE_ARTIFACT_SQL} AND (${actingAudiencePredicate(r)} OR ${ACTING_GROUP_SHARE_PREDICATE(['viewer','commenter','editor'],r)})))`;},val:scope.val};
+ // Acting, as a direct seat on its group alone: that group's audience (and, as an Admin, what it owns) and the group shares reaching it.
+ if(isActing(actor))return {where:p=>{const r=actingReader(p,actor.acting.role);return `(${scope.where(p)} OR (${LIVE_ARTIFACT_SQL} AND (${actingAudiencePredicate(r)} OR ${ACTING_GROUP_SHARE_PREDICATE(['viewer','commenter','editor'],r)})))`;},val:scope.val};
  return actor.userId?{where:p=>`(${scope.where(p)} OR (${LIVE_ARTIFACT_SQL} AND (${groupMemberPredicate(p)} OR ${GROUP_SHARE_PREDICATE(['viewer','commenter','editor'],p)})))`,val:scope.val}:scope;
 };
 

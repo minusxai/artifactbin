@@ -1,4 +1,4 @@
-import {groupQuota,mailGroupChanges,recordGroupMutation,GroupError,actorGroupRole,groupPublicationRole,subtreeMemberIds} from '../groups';
+import {groupQuota,mailGroupChanges,recordGroupMutation,GroupError,actingRoleOn,actorGroupRole,groupPublicationRole,subtreeMemberIds} from '../groups';
 import { managesSharing, ownerScope, sharingScope, type ArtifactRow } from '@/lib/artifact-access';
 import { notifyArtifactSql } from './table';
 import type { AccessActor } from '@/lib/accounts';
@@ -58,11 +58,12 @@ export async function getSharingFor(actor: AccessActor, id: string): Promise<Sha
     linkRole: (row.link_role ?? 'viewer') as ShareRole,
     shares: shares.rows,
     groupShares:(await db.query<GroupShare>("SELECT jsonb_build_object('id',g.id,'handle',g.handle,'name',g.name,'description',g.description,'role',CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END) AS group,s.role FROM artifact_group_shares s JOIN groups g ON g.id=s.group_id LEFT JOIN group_members m ON m.group_id=g.id AND m.user_id=$2 AND $3::text IS NULL WHERE s.artifact_id=$1 AND g.deleted_at IS NULL ORDER BY g.handle",[id,actor.userId,actor.acting?.groupId??null])).rows
-      // Acting as a Member of one group (lib/accounts `ActingGrant`): the reader's role is that group's alone.
+      // Acting in one group (lib/accounts `ActingGrant`): the reader's seat is that group's alone (a direct seat, never one below it).
       .map(share=>actor.acting?{...share,group:{...share.group,role:share.group.id===actor.acting.groupId?actor.acting.role:null}}:share),
     canPrivate: !!(row.user_id||row.group_id),
     canManageSharing: await managesSharing(row, actor),
-    canApproveQueries: row.format==='html'&&!!row.group_id&&!!actor.userId&&!actor.principalGroup&&!actor.acting
+    // Acting, only as an Admin of the owning group or a group above it within the acting one (lib/groups `actingRoleOn`).
+    canApproveQueries: row.format==='html'&&!!row.group_id&&!!actor.userId&&!actor.principalGroup&&(!actor.acting||await actingRoleOn(actor.acting,row.group_id,db)==='admin')
       &&(await db.query('SELECT 1 FROM group_admins WHERE group_id=$1 AND user_id=$2',[row.group_id,actor.userId])).rows.length>0,
     ...(row.format === 'dataset'
       ? { access: row.access, writtenBy: [] }

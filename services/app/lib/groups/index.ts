@@ -40,17 +40,27 @@ export async function getGroupRole(userId:string|null,groupId:string,query?:Cont
  */
 export async function actorGroupRole(actor:RoleActor,groupId:string,query?:ContractQueryable):Promise<GroupRole|'editor'|null>{
  if(actor.principalGroup)return actor.principalGroup.id===groupId&&await getGroupById(groupId,query)?actor.principalGroup.role:null;
- // A person acting as a Member of one group (lib/accounts `ActingGrant`): that role there, nothing anywhere else.
- if(actor.acting&&actor.userId){noteActingDecision('group',groupId);return actor.acting.groupId===groupId&&await getGroupById(groupId,query)?actor.acting.role:null;}
+ // A person acting in one group (lib/accounts `ActingGrant`): the acting role where it reaches, nothing anywhere else.
+ if(actor.acting&&actor.userId){noteActingDecision('group',groupId);return actingRoleOn(actor.acting,groupId,query);}
  return getGroupRole(actor.userId,groupId,query);
+}
+/**
+ * THE ACTING ROLE ON ONE LIVE GROUP (contracts acting), as a direct seat on the acting group alone gives it: a Member's on
+ * that group and nowhere else; an Admin's on that group and every live group below it (administration flows down, as
+ * ./hierarchy says), and nowhere else. Null for a group it does not reach or one that is not live.
+ */
+export async function actingRoleOn(acting:ActingGrant,groupId:string,query?:ContractQueryable):Promise<GroupRole|null>{
+ return (await (query??await getDb()).query<{role:GroupRole|null}>(`SELECT ${readerRoleSql('',{group:'$2',role:acting.role})} AS role FROM groups g WHERE g.id=$1 AND g.deleted_at IS NULL`,[groupId,acting.groupId])).rows[0]?.role??null;
 }
 /** Who a content decision is asked for: a person (acting in one group or not), or a group's sign-in. */
 type RoleActor={userId:string|null;principalGroup?:{id:string;role:GroupRole|'editor'}|null;acting?:ActingGrant|null};
 /**
  * SQL over a live `groups` row aliased `g`: the reader's role there, `effectiveRoleSql(user)`; or, ACTING (`acting.group`
- * the placeholder of the acting group), the acting role on that group and null on every other.
+ * the placeholder of the acting group), `actingRoleOn`'s rule: a Member on that group alone, an Admin on it and every
+ * live group below it, null on every other.
  */
-export const readerRoleSql=(user:string,acting?:{group:string;role:ActingGrant['role']}|null)=>acting?`(CASE WHEN g.id=${acting.group} THEN '${acting.role}' END)`:effectiveRoleSql(user);
+export const readerRoleSql=(user:string,acting?:{group:string;role:ActingGrant['role']}|null)=>!acting?effectiveRoleSql(user)
+ :acting.role==='admin'?`(CASE WHEN g.id IN (${subtreeSql(acting.group)}) THEN 'admin' END)`:`(CASE WHEN g.id=${acting.group} THEN 'member' END)`;
 const companyRootSql=()=>deploymentConfig().mode==='company'
  ? `g.parent_id IS NULL AND g.id IN (${groupReachSql("(SELECT default_group_id FROM deployment_state WHERE id='company' AND setup_complete)")})`
  : 'false';
@@ -78,21 +88,39 @@ export async function groupPublicationRole(actor:Parameters<typeof actorGroupRol
  return group&&canPublishGroupPages(group.role,group.company_root)?group.role:null;
 }
 /**
- * A GROUP WRITE WHILE ACTING (contracts acting): never made. The identity module decides group writes with the person's
- * real role, so an acting request is answered here, before it: as a direct Member of the acting group alone would be by
- * identity's admin rule (`forbidden` 403 on that group, `missing` 404 on any other or a missing one, `forbidden` for a
- * new root), and, when the person not acting would have been allowed (an Admin of the target; any seat, to leave; anyone,
- * for a root), as a refusal of acting's: 403 with `acting_role`. Leaving and creating change real seats and roles, which
- * a view as a Member never does, so they are refused too.
+ * A GROUP WRITE WHILE ACTING (contracts acting). The identity module decides group writes with the person's real role,
+ * so an acting request is decided here first, as a direct seat on the acting group alone would be by identity's admin
+ * rule (identity-store `requireAdmin`): null when that seat would be allowed too, so the write goes on (its real role is
+ * at least as high: acting never raises); otherwise its refusal, never made.
+ *
+ *  - Acting as an ADMIN, a write is allowed when every group it touches is one the acting role administers (the acting
+ *    group or one below it, `actingRoleOn`): the group itself (`admin`), the parent a group is created under
+ *    (`create`), the group moved and its current and new parents (`reparent`: so never the acting group itself, whose
+ *    parent is above it), and for a host-provisioned group deleted, its parent (`delete`).
+ *  - Acting as a MEMBER, none is: a Member administers nothing.
+ *  - Neither creates a root, nor leaves a group (`leave`): those change real seats and roles, which a view never does.
+ *
+ * A refusal answers as the seat would (`forbidden` 403 where it holds a seat but not the right, `missing` 404 where it
+ * holds none, `forbidden` for a new root), and, when the person not acting would have been allowed (an Admin of every
+ * group it touches; any seat, to leave; anyone, for a root), as a refusal of acting's: 403 with `acting_role`.
  */
-export async function actingGroupWriteRefusal(actor:{userId:string;acting:ActingGrant},kind:'admin'|'leave'|'create',groupId:string|null,missing='not_found'):Promise<{status:number;body:Record<string,unknown>}>{
- const target=groupId&&await getGroupById(groupId)?groupId:null;
+export async function actingGroupWriteRefusal(actor:{userId:string;acting:ActingGrant},kind:'admin'|'leave'|'create'|'reparent'|'delete',groupId:string|null,missing='not_found',parentId?:string|null):Promise<{status:number;body:Record<string,unknown>}|null>{
+ const record=groupId?await getGroupById(groupId):null,target=record?groupId:null;
  if(target)noteActingDecision('group',target);
- const asMember=!groupId?{status:403,error:'forbidden'}:!target?{status:404,error:missing}:target===actor.acting.groupId?{status:403,error:'forbidden'}:{status:404,error:missing};
+ const acted=target?await actingRoleOn(actor.acting,target):null,admin=acted==='admin';
+ // The parents a reparent or a host-provisioned delete also needs administered, the seat's and the person's.
+ const parents=kind==='reparent'?[record?.parent_id??null,parentId??null]:kind==='delete'&&record?.trusted_issuer!=null?[record.parent_id]:[];
+ const parentRole=async(id:string|null,real:boolean)=>!id?null:real?getGroupRole(actor.userId,id):actingRoleOn(actor.acting,id);
+ const parentsAdmin=async(real:boolean)=>(await Promise.all(parents.map(id=>parentRole(id,real)))).every(role=>role==='admin');
+ const seat=!groupId?{status:403,error:'forbidden'}:!target?{status:404,error:missing}
+  :!admin?(acted?{status:403,error:'forbidden'}:{status:404,error:missing})
+  :kind==='reparent'?{status:404,error:'parent_not_found'}:kind==='delete'?{status:404,error:'not_found'}:{status:403,error:'forbidden'};
+ if(admin&&kind!=='leave'&&await parentsAdmin(false))return null;
  const real=target?await getGroupRole(actor.userId,target):null;
- const allowed=kind==='create'?(!groupId||real==='admin'):kind==='leave'?!!real:real==='admin';
- return allowed?{status:403,body:{error:asMember.error,[ACTING_REFUSAL_FIELD]:actor.acting.role}}:{status:asMember.status,body:{error:asMember.error}};
+ const allowed=kind==='create'?(!groupId||real==='admin'):kind==='leave'?!!real:real==='admin'&&await parentsAdmin(true);
+ return allowed?{status:403,body:{error:seat.error,[ACTING_REFUSAL_FIELD]:actor.acting.role}}:{status:seat.status,body:{error:seat.error}};
 }
+const viaGroup=async(db:ContractQueryable,id:string)=>(await db.query<{id:string;handle:string;name:string}>('SELECT id,handle,name FROM groups WHERE id=$1 AND deleted_at IS NULL',[id])).rows[0]??null;
 /** The ancestor the reader administers live `groupId` through when they hold no direct `admin` row on it (an inherited admin), or null. */
 async function inheritedAdminVia(userId:string,groupId:string,query:ContractQueryable):Promise<{id:string;handle:string;name:string}|null>{
  // `via_group_id` is the nearest group with a direct admin row: the group itself for a direct admin.
@@ -163,7 +191,8 @@ export async function getGroupDetail(userId:string|null,idOrHandle:string,acting
  if(acting&&group)noteActingDecision('group',group.id);
  if(!group?.role)return null;
  const role=group.role,admin=role==='admin',adminsOnly=!admin && group.company_root;
- const admin_via=admin?await inheritedAdminVia(userId,group.id,db):null;
+ // Acting as an Admin, the one group it administers through is the acting group itself (none on that group).
+ const admin_via=!admin?null:acting?(group.id===acting.groupId?null:await viaGroup(db,acting.groupId)):await inheritedAdminVia(userId,group.id,db);
  const members=await directoryMembers(db,group.id,adminsOnly,'');
  const linked_groups=adminsOnly?[]:(await db.query<GroupSummary>(`SELECT g.id,g.handle,g.name,g.description,CASE m.role WHEN 'editor' THEN 'member' ELSE m.role END AS role,g.parent_id
   FROM group_links l JOIN groups g ON g.id=l.linked_group_id LEFT JOIN group_members m ON m.group_id=g.id AND m.user_id=$2 AND $3::text IS NULL

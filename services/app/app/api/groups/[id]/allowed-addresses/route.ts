@@ -31,12 +31,12 @@ export const GET = groupRoute(async (_request, userId, params, actor) => {
 const write = (present: boolean) => groupRoute(async (request, userId, params, actor) => {
   const refused = refusedTrustWrite(request);
   if (refused) return refused;
-  // Acting as a Member of one group (contracts acting): a Member changes no approval (lib/groups `actingGroupWriteRefusal`).
-  if (actor.acting) { const acted = await actingGroupWriteRefusal({ userId, acting: actor.acting }, 'admin', String(params.id)); return json(acted.body, acted.status, NO_STORE); }
+  // Acting in one group (contracts acting): an approval changes only where the acting seat administers (lib/groups `actingGroupWriteRefusal`).
+  if (actor.acting) { const acted = await actingGroupWriteRefusal({ userId, acting: actor.acting }, 'admin', String(params.id)); if (acted) return json(acted.body, acted.status, NO_STORE); }
   const body = await readJson(request);
   try {
     const { changed } = await setGroupAddresses(userId, String(params.id), parseGroupAddresses(body), present, { tokenId: actor.tokenId ?? null });
-    return json({ changed, addresses: await listGroupAddresses(userId, String(params.id)) }, 200, NO_STORE);
+    return json({ changed, addresses: await listGroupAddresses(userId, String(params.id), actor.acting) }, 200, NO_STORE);
   } catch (error) { return refusal(error); }
 });
 

@@ -1,6 +1,6 @@
 /**
  * ACTING CANNOT BE BYPASSED BY A NEW CALL (contracts acting). The person's REAL group role is read by a handful of
- * helpers and SQL fragments; a request acting as a Member of one group must reach each of them only where its acting
+ * helpers and SQL fragments; a request acting in one group (as a Member or an Admin) must reach each of them only where its acting
  * rule has been applied (lib/groups `actorGroupRole`, lib/artifact-access acting facts and scopes) or where acting has
  * already been refused (group writes: lib/groups `actingGroupWriteRefusal`). This test pins every use in the app, file
  * by file and count by count, with why each is safe: a use added, moved or removed fails it until it is reviewed for
@@ -23,8 +23,8 @@ type Uses=Partial<Record<keyof typeof PRIMITIVES,number>>;
 /** Every file that uses one, what it uses, and why acting cannot pass through it. */
 const REVIEWED:Record<string,{uses:Uses;why:string}>={
  'lib/groups/hierarchy.ts':{uses:{group_admins:1,group_members:2},why:'defines the fragments'},
- 'lib/groups/index.ts':{uses:{groupAdminSql:1,effectiveRoleSql:3,group_admins:2,getGroupRole:8,group_members:6,listGroups:1,getGroupDetail:1,searchGroupMembers:1},
-  why:'defines the role helpers; readers take the acting grant (`readerRoleSql`, `actorGroupRole`); group writes and Admin reads are refused while acting before they run'},
+ 'lib/groups/index.ts':{uses:{groupAdminSql:1,effectiveRoleSql:3,group_admins:2,getGroupRole:9,group_members:6,listGroups:1,getGroupDetail:1,searchGroupMembers:1},
+  why:'defines the role helpers; readers take the acting grant (`readerRoleSql`, `actorGroupRole`, `actingRoleOn`); group writes and Admin reads are decided for the acting seat before they run, the real role read only to say whether acting refused them'},
  'lib/artifact-access/access-facts.ts':{uses:{group_admins:2,reachedGroupsSql:5,getGroupRole:2,EDITOR_GROUPS_SQL:3,group_members:3},why:'the person facts; acting replaces every group fact (`actingFacts`), its group shares bounded by the person\'s own reach'},
  'lib/artifact-access/scopes.ts':{uses:{groupAdminSql:2,reachedGroupsSql:3,groupMemberPredicate:5,SHARE_PREDICATE:1,GROUP_SHARE_PREDICATE:3},why:'the person scopes; acting takes `actingScope` and the acting predicates, bounded by the person\'s own reach'},
  'lib/artifact-access/grants.ts':{uses:{EDITOR_GROUPS_SQL:2},why:'acting reads its editor groups from its facts'},

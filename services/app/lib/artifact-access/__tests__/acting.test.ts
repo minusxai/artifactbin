@@ -30,7 +30,7 @@ async function roleOf(id:string,actor:AccessActor&{userId:string}):Promise<Artif
  const read=live!=='none';
  expect(await readThrough(db,row,actor),'readThrough').toBe(read);
  if(!row.group_id)expect(await admitted(reactionScope(actor),id),'sql viewer').toBe(read);
- expect((await sql(`SELECT id FROM artifacts WHERE id=$1 AND ${policyReaderSql('$2','$3',actor.acting?'$4':undefined)}`,actor.acting?[id,actor.userId,null,actor.acting.groupId]:[id,actor.userId,null])).length===1,'sql policy reader').toBe(read);
+ expect((await sql(`SELECT id FROM artifacts WHERE id=$1 AND ${policyReaderSql('$2','$3',actor.acting?{group:'$4',role:actor.acting.role}:undefined)}`,actor.acting?[id,actor.userId,null,actor.acting.groupId]:[id,actor.userId,null])).length===1,'sql policy reader').toBe(read);
  // A relationship to the row (never the link) lists it and observes its comments; a link observes them only at commenter.
  const held=await roleWithoutLink(row,actor,liveAccessFacts(actor));
  expect(await admitted(commentMonitorScope(actor),id),'sql comment monitor').toBe(held!=='none'||reaches(live,'commenter'));
@@ -65,7 +65,7 @@ async function tree(){
  };
  return {ada,zed,mia,rita,root,team,squad,sibling,rows};
 }
-const acting=(actor:Account,group:{id:string}):AccessActor&{userId:string}=>({...actor,acting:{groupId:group.id,role:'member'}});
+const acting=(actor:Account,group:{id:string},role:'member'|'admin'='member'):AccessActor&{userId:string}=>({...actor,acting:{groupId:group.id,role}});
 
 describe('acting as a Member of one group decides as its direct Member does',()=>{
  it('an Admin of the parent, acting as a Member of Team, holds exactly what a direct Member of Team holds, by every source',async()=>{
@@ -95,6 +95,36 @@ describe('acting as a Member of one group decides as its direct Member does',()=
   const t=await tree();
   expect((await datasetWriteAccess(await head(t.rows.teamData),acting(t.ada,t.team))).role).toBe((await datasetWriteAccess(await head(t.rows.teamData),t.mia)).role);
   expect((await datasetWriteAccess(await head(t.rows.teamData),t.ada)).role).toBe('owner');
+ });
+});
+
+describe('acting as an Admin of one group decides as its direct Admin does',()=>{
+ it('an Admin of Root, acting as an Admin of Team, holds exactly what a direct Admin of Team alone holds, by every source',async()=>{
+  const t=await tree(),tess=await account('mxmx_test_act_tess@example.com');
+  await admitGroupMember(t.ada.userId,t.team.id,tess.userId,'admin');
+  const asAdmin=acting(t.ada,t.team,'admin');
+  for(const [name,id] of Object.entries(t.rows)){
+   const twin=await roleOf(id,tess),held=await roleOf(id,asAdmin),real=await roleOf(id,t.ada);
+   expect(held,name).toBe(twin);
+   expect(rankOf(held),`${name}: never above what she holds`).toBeLessThanOrEqual(rankOf(real));
+  }
+  // Team's and Squad's pages are hers to own; Root's she reads as its audience; Sibling's are nothing.
+  expect(await roleOf(t.rows.teamOwned,asAdmin)).toBe('owner');
+  expect(await roleOf(t.rows.squadOwned,asAdmin)).toBe('owner');
+  expect(await roleOf(t.rows.rootOwned,asAdmin)).toBe('viewer');
+  expect(await roleOf(t.rows.siblingOwned,asAdmin)).toBe('none');
+  expect((await datasetWriteAccess(await head(t.rows.teamData),asAdmin)).role).toBe((await datasetWriteAccess(await head(t.rows.teamData),tess)).role);
+ });
+
+ it('an Admin of Team alone, acting as an Admin of Squad below it, holds nothing more than without acting',async()=>{
+  const t=await tree(),ivy=await account('mxmx_test_act_ivy@example.com');
+  await admitGroupMember(t.ada.userId,t.team.id,ivy.userId,'admin');
+  const asAdmin=acting(ivy,t.squad,'admin');
+  for(const [name,id] of Object.entries(t.rows))expect(rankOf(await roleOf(id,asAdmin)),name).toBeLessThanOrEqual(rankOf(await roleOf(id,ivy)));
+  expect(await roleOf(t.rows.squadOwned,asAdmin)).toBe('owner');
+  expect(await roleOf(t.rows.teamOwned,asAdmin)).toBe('viewer');
+  // Squad's share reaches a direct Admin of Squad, never her, who holds no seat on it.
+  expect(await roleOf(t.rows.toSquad,asAdmin)).toBe('none');
  });
 });
 
