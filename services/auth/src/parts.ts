@@ -1,6 +1,6 @@
 /** Shared identity and login boundary. No proxy transport or rate policy. */
 import {CODE_DELIVERY_HEADER} from '@artifactbin/contracts/cli-auth';
-import {REVALIDATE_ACTOR_HEADER, ANONYMOUS, isGroupActor, isGroupActorRole, type Actor} from '@artifactbin/contracts/actor';
+import {REVALIDATE_ACTOR_HEADER, ANONYMOUS, isGroupActor, isGroupActorRole, isGroupPrincipalRole, type Actor} from '@artifactbin/contracts/actor';
 import {IDENTITY_SCHEMA} from '@artifactbin/contracts/identity-service';
 import {isInternalApiPath} from '@artifactbin/contracts/routes';
 import {ACTING_HEADER,ACTING_INVALID} from '@artifactbin/contracts/acting';
@@ -17,18 +17,20 @@ import {assemble} from '@artifactbin/utils/assemble';
 import {buildAssetRequest, buildAssetResponse} from '@artifactbin/utils/build-assets';
 import {attachActor, actorOf} from '@artifactbin/utils/upstream';
 import {mountOAuthRoutes} from './routes/oauth';
-import {acceptedOriginsOf,baseUrlOf,AUTH_BODY_LIMIT,payloadTooLarge,type GroupSignIns} from './routes/grants';
+import {acceptedOriginsOf,baseUrlOf,AUTH_BODY_LIMIT,GroupSignInRefused,isPageRequest,issueGrant,payloadTooLarge,resourceOf,type GroupSignIns,type OAuthRoutesOptions} from './routes/grants';
+import {exchangeGroupSignIn,groupPrincipalsRefused,refuse,registerClient,serviceById,serviceTokenAnswer} from './routes/token-exchange';
 import {say} from './events';
 import {sessionAuthority} from './session-authority';
-import {groupServiceTokenKey,serviceTokenKey} from './identity/service-tokens';
+import {SERVICE_TOKEN_TTL_SECONDS,groupServiceTokenKey,serviceTokenKey} from './identity/service-tokens';
 import {readLiveGroupSignIn} from './identity/bearer';
-import {ACCESS_TOKEN_TTL_SECONDS,createOAuthStore,parseOAuthClients} from './identity/oauth';
+import {ACCESS_TOKEN_TTL_SECONDS,ARTIFACT_SCOPE,createOAuthStore,parseOAuthClients} from './identity/oauth';
+import {MIN_TOKEN_TTL_MS} from '@artifactbin/contracts/handles';
 import {mintGroupSignIn} from './identity-store/accounts';
 import {groupLevelHeldSql} from './identity-store/rules';
 import {identityTables} from './identity-store/tables';
 import {readEnv} from './env';
 import {usesDevOutbox} from './mail';
-import {TRUSTED_SIGNIN_PATH,createTrustedTokenVerifier,joinsCompanyRoot,trustedCallbackPath,trustedEmailOf,trustedIssuersOf} from './identity/trusted-issuers';
+import {TRUSTED_SIGNIN_PATH,TRUSTED_TOKEN_PATH,createTrustedTokenVerifier,joinsCompanyRoot,trustedCallbackPath,trustedEmailOf,trustedIssuersOf,type TrustedDoor} from './identity/trusted-issuers';
 import {trustedSignIn} from './identity-store/trusted-sign-in';
 /** `setCookies`: Set-Cookie values the store wants sent back (a rolled-forward session cookie). */
 export interface SessionInfo {sessionId?:string;userId:string;email?:string;emailVerified?:boolean;setCookies?:string[];
@@ -159,7 +161,7 @@ export function loginRoutes(o: AuthOptions): Part<AuthEnv> {
       // A signed group list can be larger than an OTP. Bound both forms before parsing.
       a.use('/api/auth/*', async (c, next) => {
         if (c.req.method === 'GET' || c.req.method === 'HEAD' || c.req.method === 'OPTIONS') return next();
-        const limit = c.req.path === TRUSTED_SIGNIN_PATH ? 1024 * 1024 : AUTH_BODY_LIMIT;
+        const limit = c.req.path === TRUSTED_SIGNIN_PATH || c.req.path === TRUSTED_TOKEN_PATH ? 1024 * 1024 : AUTH_BODY_LIMIT;
         try { await readBody(c.req.raw.clone(), {limit}); }
         catch (error) { if (error instanceof BodyTooLargeError) return payloadTooLarge(); throw error; }
         return next();
@@ -201,11 +203,20 @@ export function loginRoutes(o: AuthOptions): Part<AuthEnv> {
 }
 
 /**
- * TRUSTED-ISSUER SIGN-IN (./identity/trusted-issuers): a form POST, usually a frame's navigation from the issuer's
- * page, so it answers like a sign-in page would: 303 to the same-origin `callbackUrl` (default `/`, `group` set to the
- * token's group when supplied) with the session
- * cookie, or a JSON refusal. Off (404) without a configured issuer. The token is checked before anything is written
- * (and the issuer's Origin before its signature); deployment admission and identity writes share a transaction before the session is created.
+ * TRUSTED-ISSUER SIGN-IN (./identity/trusted-issuers): two doors on ONE core, `admitTrusted`. The token is checked
+ * before anything is written (the door before its signature: the issuer's Origin, or its opt-in for its backend), its
+ * jti spent once across both doors; then deployment admission and the identity writes share a transaction
+ * (./identity-store/trusted-sign-in). The doors differ only in their last step:
+ *  - TRUSTED_SIGNIN_PATH, a browser's form POST (usually a frame's navigation from the issuer's page): answers like a
+ *    sign-in page would, 303 to the same-origin `callbackUrl` (default `/`, `group` set to the token's group when
+ *    supplied) with a new session's cookie.
+ *  - TRUSTED_TOKEN_PATH, the issuer's backend (`"tokens": true`; no Origin, never a page): JSON `{token, audience,
+ *    role?}`, answered with service `audience`'s token for the person in the token's active group at `role` (`member`
+ *    by default, `editor` only for a group Admin, never `admin`), issued as an agent's is: the person's group sign-in
+ *    (./routes/grants `issueGrant`, for an hour, under one client per mount; its bearer and refresh token never leave
+ *    here, and it is reused while live), exchanged for the service (./routes/token-exchange `exchangeGroupSignIn`:
+ *    minutes, no refresh; the backend asks again). The body and the service are checked before the token is spent.
+ * Off (404) without a configured issuer.
  */
 /** The callback with `group=<the token's group>`, so the page opens in that group rather than one it remembered. */
 const withGroup=(path:string,groupId:string):string=>{const url=new URL(path,'http://callback.invalid');url.searchParams.set('group',groupId);return `${url.pathname}${url.search}${url.hash}`;};
@@ -215,6 +226,24 @@ function mountTrustedSignIn(a:AuthApp,o:AuthOptions):void {
   const joinCompanyRoot=joinsCompanyRoot(o.env);
   const verifier=createTrustedTokenVerifier(trustedIssuersOf(o.env));
   const schema=readEnv(o.env,'AUTH__SCHEMA')??'auth';
+  type Refused={ok:false;error:string;status:401|403|503};
+  /** THE CORE both doors share: the token verified at `door`, then the person, groups and seats it names. Logged when refused. */
+  const admitTrusted=async(token:string,door:TrustedDoor,db:TransactionalQueryable):Promise<{ok:true;userId:string;groupId:string|null}|Refused>=>{
+    const checked=verifier.verify(token,door);
+    if(!checked.ok){
+      // Which check refused the token (./identity/trusted-issuers TrustedTokenFailure): the caller sees only the refusal.
+      const {ok:_ok,...refused}=checked;
+      console.warn(`[identity] trusted sign-in refused ${JSON.stringify(refused)}`);
+      return {ok:false,error:checked.refusal,status:checked.refusal==='forbidden_origin'||checked.refusal==='tokens_not_enabled'?403:401};
+    }
+    const {issuer,...claims}=checked.claims;
+    const result=await trustedSignIn(db,{...claims,issuer:issuer.issuer,joinCompanyRoot,
+      parentGroup:issuer.parentGroup,email:trustedEmailOf(issuer.issuer,claims.subject)},schema,o.appSchema??readEnv(o.env,'APP__SCHEMA'),
+      o.admitIdentity && ((person,tx)=>o.admitIdentity!({userId:person.userId,email:person.email,emailVerified:true,trustedIssuer:issuer.issuer},tx)));
+    if(result.ok)return {ok:true,userId:result.userId,groupId:result.groupId};
+    console.warn(`[identity] trusted sign-in refused ${JSON.stringify({refusal:result.refusal,issuer:issuer.issuer})}`);
+    return {ok:false,error:result.refusal,status:result.refusal==='parent_group_missing'?503:(result.refusal==='invalid_claims'||result.refusal==='replayed_token')?401:403};
+  };
   a.post(TRUSTED_SIGNIN_PATH,async c=>{
     // A browser's form navigation (the usual caller, inside the issuer's page) gets a page a person can act on; any other
     // caller the JSON refusal. Both name the same error code.
@@ -224,24 +253,55 @@ function mountTrustedSignIn(a:AuthApp,o:AuthOptions):void {
     if(!verifier.enabled||!o.identityTransactions||!o.sessions.start)return refuse('not_found',404);
     if(!/^application\/x-www-form-urlencoded(?:;|$)/i.test(c.req.header('content-type')??''))return refuse('unsupported_media_type',415);
     const form=new URLSearchParams(await c.req.text());
-    const checked=verifier.verify(form.get('token')??'',c.req.header('origin'));
-    if(!checked.ok){
-      // Which check refused the token (./identity/trusted-issuers TrustedTokenFailure): the caller sees only the refusal.
-      const {ok:_ok,...refused}=checked;
-      console.warn(`[identity] trusted sign-in refused ${JSON.stringify(refused)}`);
-      return refuse(checked.refusal,checked.refusal==='forbidden_origin'?403:401);
-    }
-    const {issuer,...claims}=checked.claims;
-    const result=await trustedSignIn(o.identityTransactions,{...claims,issuer:issuer.issuer,joinCompanyRoot,
-      parentGroup:issuer.parentGroup,email:trustedEmailOf(issuer.issuer,claims.subject)},schema,o.appSchema??readEnv(o.env,'APP__SCHEMA'),
-      o.admitIdentity && ((person,tx)=>o.admitIdentity!({userId:person.userId,email:person.email,emailVerified:true,trustedIssuer:issuer.issuer},tx)));
-    if(!result.ok)console.warn(`[identity] trusted sign-in refused ${JSON.stringify({refusal:result.refusal,issuer:issuer.issuer})}`);
-    if(!result.ok)return refuse(result.refusal,result.refusal==='parent_group_missing'?503:(result.refusal==='invalid_claims'||result.refusal==='replayed_token')?401:403);
-    const cookies=await o.sessions.start(result.userId);
+    const admitted=await admitTrusted(form.get('token')??'',{kind:'browser',origin:c.req.header('origin')},o.identityTransactions);
+    if(!admitted.ok)return refuse(admitted.error,admitted.status);
+    const cookies=await o.sessions.start(admitted.userId);
     const callback=trustedCallbackPath(form.get('callbackUrl'));
-    const headers=new Headers({location:result.groupId ? withGroup(callback,result.groupId) : callback,'cache-control':'no-store'});
+    const headers=new Headers({location:admitted.groupId ? withGroup(callback,admitted.groupId) : callback,'cache-control':'no-store'});
     for(const cookie of cookies)headers.append('set-cookie',cookie);
     return new Response(null,{status:303,headers});
+  });
+  const grants=oauthOptionsOf(o);
+  /**
+   * The person's group sign-in behind the backend door's tokens, kept per (person, group, role) while it has more than a
+   * service token's life left, so a backend asking every few minutes reuses one grant rather than writing another each
+   * time. Every exchange still re-reads it live (`exchangeGroupSignIn`); one it refuses is minted again.
+   */
+  const signIns=new Map<string,{tokenId:string;expiresAt:number}>();
+  let client:Promise<string>|null=null;
+  const clientId=(grants:OAuthRoutesOptions)=>client??=registerClient(grants).catch(error=>{client=null;throw error;});
+  a.post(TRUSTED_TOKEN_PATH,async c=>{
+    if(!verifier.tokens||!o.identityTransactions||!grants)return refuse(404,'not_found');
+    if(isPageRequest(c.req.raw))return refuse(403,'page_context_refused','Call this from the issuer\'s server, never from a page.');
+    if(!/^application\/json(?:;|$)/i.test(c.req.header('content-type')??''))return refuse(415,'unsupported_media_type');
+    let body:unknown=null;
+    try{body=JSON.parse(await c.req.text());}catch{/* refused below */}
+    const {token,audience,role='member'}=(body&&typeof body==='object'&&!Array.isArray(body)?body:{}) as Record<string,unknown>;
+    if(typeof token!=='string'||!token)return refuse(400,'invalid_request','Send {"token": "<the signed token>", "audience": "<service id>"}.');
+    const service=serviceById(grants,audience);
+    if(!service)return refuse(400,'invalid_audience','Name a configured service id.');
+    if(!isGroupPrincipalRole(role))return refuse(400,'invalid_role','role is member (the default) or editor.');
+    const notGroups=groupPrincipalsRefused(service);
+    if(notGroups)return notGroups;
+    const admitted=await admitTrusted(token,{kind:'backend'},o.identityTransactions);
+    if(!admitted.ok)return refuse(admitted.status,admitted.error);
+    const groupId=admitted.groupId;
+    if(!groupId)return refuse(403,'active_group_required','The token names no group to act in.');
+    const key=JSON.stringify([admitted.userId,groupId,role]),now=Date.now();
+    for(const [held,kept] of signIns)if(kept.expiresAt-now<=SERVICE_TOKEN_TTL_SECONDS*1000)signIns.delete(held);
+    const exchange=(tokenId:string)=>exchangeGroupSignIn(grants,{tokenId,groupId,groupRole:role,issuedBy:admitted.userId},service);
+    const kept=signIns.get(key);
+    let issued=kept?await exchange(kept.tokenId):null;
+    if(!issued||issued instanceof Response){
+      signIns.delete(key);
+      let signIn;
+      // The shortest sign-in the identity store mints: the person's group sign-in only ever backs this door's exchanges.
+      try{signIn=await issueGrant(grants,c.req.raw,{clientId:await clientId(grants),userId:admitted.userId,resource:resourceOf(grants,c.req.raw),scope:ARTIFACT_SCOPE,group:{id:groupId,role,expiresInMs:MIN_TOKEN_TTL_MS}});}
+      catch(error){return error instanceof GroupSignInRefused?refuse(403,'group_level_not_held','The person does not hold that role in the group.'):refuse(503,'temporarily_unavailable');}
+      signIns.set(key,{tokenId:signIn.minted.id,expiresAt:now+signIn.minted.expiresIn*1000});
+      issued=await exchange(signIn.minted.id);
+    }
+    return issued instanceof Response?issued:serviceTokenAnswer(issued,service,{group_id:groupId,group_role:role});
   });
 }
 
@@ -250,9 +310,20 @@ export function oauthRoutes(o: AuthOptions): Part<AuthEnv> {
   return {
     name: 'oauthRoutes',
     mount: (app) => {
-      if (!o.identityDb) return;
+      const options = oauthOptionsOf(o);
+      if (options) mountOAuthRoutes(app, options);
+    },
+  };
+}
+
+const oauthOptions = new WeakMap<AuthOptions, OAuthRoutesOptions>();
+/** What the credential routes need, built once per options (the OAuth routes and the trusted backend door share it); null without an identity database. */
+function oauthOptionsOf(o: AuthOptions): OAuthRoutesOptions | null {
+  if (!o.identityDb) return null;
+  let options = oauthOptions.get(o);
+  if (!options) {
       const schema = readEnv(o.env, 'AUTH__SCHEMA') ?? 'auth';
-      mountOAuthRoutes(app, {
+      options = {
         sessions: o.sessions,
         admitIdentity:o.admitIdentity,
         oauth: createOAuthStore(o.identityDb, schema, parseOAuthClients(readEnv(o.env, 'IDENTITY__OAUTH_CLIENTS'))),
@@ -264,9 +335,10 @@ export function oauthRoutes(o: AuthOptions): Part<AuthEnv> {
         serviceTokenKey: o.cookieSecret ? serviceTokenKey(o.cookieSecret) : null,
         groupServiceTokenKey: o.cookieSecret ? groupServiceTokenKey(o.cookieSecret) : null,
         groupSignIns: groupSignInsOf(o.identityDb, schema, readEnv(o.env, 'IDENTITY__SCHEMA') ?? IDENTITY_SCHEMA, parseServiceAudiences(readEnv(o.env, 'IDENTITY__SERVICE_AUDIENCES')), o.events),
-      });
-    },
-  };
+      };
+      oauthOptions.set(o, options);
+  }
+  return options;
 }
 
 /**
@@ -278,7 +350,7 @@ function groupSignInsOf(db: Queryable, authSchema: string, readSchema: string, s
   return {
     // Audited as a mint for the person who authorised it, at every issue and every refresh.
     mint: async input => {
-      const minted = await mintGroupSignIn(t, db, readSchema, {...input, expiresInMs: ACCESS_TOKEN_TTL_SECONDS * 1000});
+      const minted = await mintGroupSignIn(t, db, readSchema, {...input, expiresInMs: input.expiresInMs ?? ACCESS_TOKEN_TTL_SECONDS * 1000});
       void say(events, {kind: 'user', id: input.issuedBy}, 'minted', {kind: 'token', id: minted.id}, {name: minted.name, group_id: input.groupId});
       return minted;
     },

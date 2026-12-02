@@ -319,6 +319,15 @@ describe('trusted-issuer sign-in', () => {
     expect(await person(b)).toBe(await person(a));
     await expect(configured({parentGroup:'other_parent'})).rejects.toThrow(/parentGroup/);
     await expect(configured({audience:'other-audience'})).rejects.toThrow(/audience/);
+    await expect(configured({tokens:true})).rejects.toThrow(/tokens/);
+  });
+  it('keeps the browser door on its Origins for an issuer whose backend may take tokens', async () => {
+    await expect(app({TRUSTED_SIGNIN__ISSUERS:issuers({tokens:'yes'})})).rejects.toThrow(/tokens must be true or false/);
+    const target = await app({TRUSTED_SIGNIN__ISSUERS:issuers({tokens:true})});
+    const claims = {sub:'backend_enabled_reader', group:'backend_enabled_group'};
+    await refused(await post(target,{token:token(claims)},{}),403,'forbidden_origin');
+    await refused(await post(target,{token:token(claims)},{origin:'https://elsewhere.example'}),403,'forbidden_origin');
+    expect((await post(target,{token:token(claims)})).status).toBe(303);
   });
   it('restores a renamed legacy handle only to its bound issuer and person', async () => {
     const target = await app({TRUSTED_SIGNIN__ISSUERS:twoIssuers()});
