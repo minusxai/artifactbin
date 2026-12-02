@@ -226,6 +226,22 @@ export async function exchangePagesTicket(ticket: string, exchange: PagesExchang
   return session ? { cookie, ...session, repeat } : null;
 }
 
+/**
+ * THE CLEAN LOAD A REPEAT VIEW IS SENT ON TO (server/pages-host): the one request to the document's clean address that
+ * another origin started (the redirect's chain began at the app) and that still reads the session — noted for the new
+ * cookie as the redirect is answered, and claimed once, within REDEEM_AGAIN_MS.
+ */
+const CLEAN_LOAD_KIND = 'pages_clean_load';
+export async function notePagesCleanLoad(cookie: string, now = Date.now()): Promise<void> {
+  const store = await codes(), noted = () => store.peekByHash({ kind: CLEAN_LOAD_KIND, code: cookie, now });
+  // A repeat view asked again (its response was lost) sends the browser on with the same cookie: one note serves both.
+  if (await noted()) return;
+  await store.issue({ kind: CLEAN_LOAD_KIND, secret: cookie, ttlMs: REDEEM_AGAIN_MS, now }).catch(async (error: unknown) => { if (!await noted()) throw error; });
+}
+export async function claimPagesCleanLoad(cookie: string | null | undefined, now = Date.now()): Promise<boolean> {
+  return !!cookie && SECRET.test(cookie) && !!await (await codes()).claimByHash({ kind: CLEAN_LOAD_KIND, code: cookie, now });
+}
+
 /** The session a spent ticket bought, for the browser that spent it (the same cookie presented), within the window — or null. */
 async function redeemedAgain(ticket: string, binding: PagesBinding, held: string, now: number): Promise<PagesExchanged | null> {
   const record = await (await codes()).peekByHash({ kind: REDEEMED_KIND, code: ticket, now }) as { artifactId?: unknown; origin?: unknown; holder?: unknown; seal?: unknown; repeat?: unknown } | null;

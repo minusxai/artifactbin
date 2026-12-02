@@ -452,6 +452,36 @@ describe('a document frame at the acting access',()=>{
   expect(await served.text()).not.toContain('Squad page');
   expect(served.headers.get('set-cookie')).toBeNull();
  });
+ it('no request another origin starts reads a mount\'s session: a sibling access\'s calls, navigations and subresources read as no one',async()=>{
+  const s=await setting();
+  const tabs=browser(s);
+  const own=await tabs.mount(s.eve,s.pages.squad);
+  const asMember=await tabs.mount(s.eve,s.pages.squad,member(s.squad));
+  const ownCookie=tabs.jar.get(own.origin)!,memberCookie=tabs.jar.get(asMember.origin)!;
+  const ask=async(url:string,headers:Record<string,string>)=>{const served=await s.host.fetch(new Request(url,{headers}));const text=served.headers.get('content-type')?.includes('event-stream')?'':await served.text();await served.body?.cancel().catch(()=>{});return {status:served.status,text};};
+  // Its own requests read it: the page and a door (the live stream).
+  expect((await ask(own.origin+'/',{cookie:ownCookie,'sec-fetch-site':'same-origin'})).text).toContain('Squad page');
+  expect((await ask(`${own.origin}/a/${s.pages.squad}/events`,{cookie:ownCookie,'sec-fetch-site':'same-origin'})).status).toBe(200);
+  // A credentialed call from the other access's origin is refused, both ways.
+  expect((await ask(`${own.origin}/a/${s.pages.squad}/events`,{cookie:ownCookie,origin:asMember.origin})).status).toBe(403);
+  expect((await ask(`${asMember.origin}/a/${s.pages.squad}/events`,{cookie:memberCookie,origin:own.origin})).status).toBe(403);
+  // The Member's document navigating its frame onto her own origin, with or without a ticket of its own making: no one.
+  for(const path of ['/','/?_pt=madeupticketvalue0000']){
+   const navigated=await ask(own.origin+path,{cookie:ownCookie,'sec-fetch-site':'same-site','sec-fetch-mode':'navigate','sec-fetch-dest':'iframe'});
+   expect(navigated.text,path).not.toContain('Squad page');
+  }
+  // A subresource it loads from her own origin (no Origin header): no one.
+  expect((await ask(`${own.origin}/a/${s.pages.squad}/events`,{cookie:ownCookie,'sec-fetch-site':'same-site'})).status).not.toBe(200);
+  // A repeat view's redirect sends the frame on to the clean address once, from the app: that one load reads the session.
+  const frame=await send(s.host,s.eve,'GET',`/api/page/frame/${s.pages.squad}`,undefined,{session:true});
+  const repeat=await s.host.fetch(new Request(String(frame.body!.src),{headers:{cookie:ownCookie,'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate'}}));
+  expect(repeat.status).toBe(302);
+  const renewed=/^([^;]+)/.exec(repeat.headers.get('set-cookie')??'')![1]!;
+  const clean=new URL(repeat.headers.get('location')!,own.origin).href;
+  const sent={cookie:renewed,'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate','sec-fetch-dest':'iframe'};
+  expect((await ask(clean,sent)).text).toContain('Squad page');
+  expect((await ask(clean,sent)).text).not.toContain('Squad page');
+ });
 });
 
 describe('the header refuses 400 wherever it cannot be applied',()=>{
