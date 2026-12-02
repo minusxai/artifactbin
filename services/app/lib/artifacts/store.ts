@@ -903,7 +903,9 @@ export async function listArtifactPageFor(actor: AccessActor, limit: number, cur
   const relationship=filters.relationship??'all';
   const reach=relationship==='owned'?owner.where('$1'):relationship==='shared'?`(${shared} AND NOT (${owner.where('$1')}))`:`(${owner.where('$1')} OR ${shared})`;
   const predicates=[LIVE_ARTIFACT_SQL,`(${reach})`];
-  if(filters.group_id){const group=bind(filters.group_id);const user=bind(actor.userId);predicates.push(acting?(acting.role==='admin'?`${group} IN (${subtreeSql(acting.group)})`:`${group}=${acting.group}`):`(EXISTS (SELECT 1 FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE gm.group_id=${group} AND gm.user_id=${user} AND g.deleted_at IS NULL) OR ${groupAdminSql(user,group)})`);predicates.push(`(artifacts.group_id=${group} OR EXISTS (SELECT 1 FROM artifact_group_shares gs WHERE gs.artifact_id=artifacts.id AND gs.group_id=${group}))`);}
+  if(filters.group_id){const group=bind(filters.group_id);
+    // Acting, the reader's seat is the acting one; otherwise their own (bound only then: PostgreSQL refuses an unused parameter).
+    predicates.push(acting?(acting.role==='admin'?`${group} IN (${subtreeSql(acting.group)})`:`${group}=${acting.group}`):(user=>`(EXISTS (SELECT 1 FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE gm.group_id=${group} AND gm.user_id=${user} AND g.deleted_at IS NULL) OR ${groupAdminSql(user,group)})`)(bind(actor.userId)));predicates.push(`(artifacts.group_id=${group} OR EXISTS (SELECT 1 FROM artifact_group_shares gs WHERE gs.artifact_id=artifacts.id AND gs.group_id=${group}))`);}
   if(cursor)predicates.push(`(created_at,id)<(${bind(cursor.created)}::timestamptz,${bind(cursor.id)})`);
   if(filters.type)predicates.push(`format=ANY(${bind(filters.type==='file'?['image','pdf','file']:[filters.type==='artifact'?'html':filters.type])}::text[])`);
   if(filters.visibility)predicates.push(`visibility=${bind(filters.visibility)}`);

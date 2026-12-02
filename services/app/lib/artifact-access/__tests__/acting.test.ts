@@ -114,6 +114,10 @@ describe('acting as an Admin of one group decides as its direct Admin does',()=>
   expect(await roleOf(t.rows.rootOwned,asAdmin)).toBe('viewer');
   expect(await roleOf(t.rows.siblingOwned,asAdmin)).toBe('none');
   expect((await datasetWriteAccess(await head(t.rows.teamData),asAdmin)).role).toBe((await datasetWriteAccess(await head(t.rows.teamData),tess)).role);
+  // A listing filtered to a group, acting at either role, is its twin's.
+  const listed=async(actor:AccessActor,group:{id:string})=>(await listArtifactPageFor(actor,100,undefined,{group_id:group.id})).rows.map(r=>r.id).sort();
+  for(const group of [t.team,t.squad])expect(await listed(asAdmin,group),group.id).toEqual(await listed(tess,group));
+  expect(await listed(acting(t.ada,t.team),t.team)).toEqual(await listed(t.mia,t.team));
  });
 
  it('an Admin of Team alone, acting as an Admin of Squad below it, holds nothing more than without acting',async()=>{
