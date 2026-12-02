@@ -10,7 +10,10 @@
  *    author's reach, and a reply forged by the author's script carries no key the page will accept;
  *  · an envelope counts only when it is trusted, came from THIS window's parent, and from the app's origin;
  *  · the first `attach` loads the editor's document half (`@mx/frame-editor`, lib/islands/frame-editor) and hands
- *    it this door's `post`; everything else for that key is queued until it runs, then passed to it.
+ *    it this door's `post`; everything else for that key is queued until it runs, then passed to it;
+ *  · the door says `hello` from the document's <head> and the parent attaches at once, so an attach can arrive while
+ *    the parser has not reached <body>. The bridge paints into the body, so it starts only once the document has
+ *    parsed (readyState leaves 'loading'); its module loads meanwhile, and a detach or new attach still wins.
  *
  * Framework-free, value-free imports only: it is part of every framed reader's `@mx/page` chunk.
  */
@@ -66,6 +69,11 @@ export function openFrameDoor(win: Window, appOrigin: string, load: () => Promis
     report(`unhandled rejection: ${String(reason && typeof reason === 'object' && reason.stack ? reason.stack : event.reason)}`);
   };
   const end = () => { const ending = session; session = null; ending?.started?.dispose(); };
+  const doc = win.document;
+  const parsed = doc.readyState !== 'loading' ? null : new Promise<void>((resolve) => {
+    const done = () => { if (doc.readyState !== 'loading') { doc.removeEventListener('readystatechange', done); resolve(); } };
+    doc.addEventListener('readystatechange', done);
+  });
 
   const onMessage = (event: MessageEvent) => {
     const data = reflectApply(dataOf, event, []) as { type?: unknown; key?: unknown; payload?: unknown } | null;
@@ -81,7 +89,7 @@ export function openFrameDoor(win: Window, appOrigin: string, load: () => Promis
       session = current;
       const post = (out: FrameBridgeFramePayload) => { if (session === current) send({ type: FRAME_BRIDGE_MESSAGE, key, payload: out }); };
       for (const message of pendingErrors.splice(0)) post({ kind: 'error', message });
-      void load().then(({ startFrameBridge }) => {
+      void Promise.all([load(), parsed]).then(([{ startFrameBridge }]) => {
         if (session !== current) return;
         current.started = startFrameBridge({ win, post, attach: payload });
         for (const queued of current.queue.splice(0)) current.started.receive(queued);
