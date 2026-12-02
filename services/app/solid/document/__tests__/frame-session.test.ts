@@ -131,3 +131,15 @@ it('a document that answered ready after its load, then navigated somewhere sile
   expect(remint).toHaveBeenCalledTimes(1);
   expect(frame.src).toBe(`${PAGES}/?_pt=fresh1`);
 });
+
+it('the last words of the document a frame navigated away from, landing after the next load, do not vouch for it', async () => {
+  const size = () => win.dispatchEvent(new MessageEvent('message', { data: { type: STORY_FRAME_BRIDGE_MESSAGE, key: 'k', payload: { kind: 'size', height: 10 } }, origin: PAGES, source: frame.contentWindow as Window }));
+  hello(); load();
+  await vi.advanceTimersByTimeAsync(10_000);
+  load(); // its own script took the frame somewhere silent…
+  await vi.advanceTimersByTimeAsync(50);
+  size(); // …and a message the old document posted on its way out arrives after that load
+  await vi.advanceTimersByTimeAsync(3_000);
+  await flush();
+  expect(remint).toHaveBeenCalledTimes(1);
+});
