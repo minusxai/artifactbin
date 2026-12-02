@@ -9,7 +9,9 @@
  *      rail in the shell's panel, reads Alice's thread and replies; Alice, rail closed, is told of one unread thread;
  *   3. Alice resolves it from her rail; Bob's count goes back to 0, live;
  *   4. Carol, signed in on a document whose link grants viewing only, selects and right-clicks: no actions are offered;
- *   5. the rail wears the shell's theme tokens, light and dark.
+ *   5. the rail wears the shell's theme tokens, light and dark;
+ *   6. Alice views a page of her group as one of its Members and back, over and again in one browser: each mount's frame
+ *      shows the page at exactly the mount's access, never blank and never another mount's.
  *
  * Boots its own production server (dist/server.mjs, `npm run build` first) with the fixture shell, unless the base it is
  * handed already serves pages and that shell.
@@ -139,6 +141,23 @@ try {
   check(await offered() !== true, 'a signed-in viewer selecting words gets no selection toolbar');
   await C.frame.locator('[data-af-id="title"]').click({ button: 'right' });
   check(await offered() !== true, 'nor a context menu of actions');
+
+  // 6. Viewing as a Member and back, in one browser: one pages session per document, replaced by each mount's own.
+  const { id: group } = await send(alice.cookie, 'POST', '/api/groups', { handle: `hc_${stamp}`, name: 'Plan team' });
+  const { id: plan } = await send(alice.cookie, 'POST', '/api/my/artifacts', { title: 'Team plan', html: page('Team plan', 'Hiring resumes in spring.'), destination: { type: 'group', id: group }, visibility: 'private' });
+  const views = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await views.addCookies(alice.cookie.split('; ').map((pair) => { const at = pair.indexOf('='); return { name: pair.slice(0, at), value: pair.slice(at + 1), url: BASE }; }));
+  const tab = await views.newPage();
+  tab.on('pageerror', (error) => check.note(`page error: ${error.message}`));
+  for (const [step, asMember] of [['her own', false], ['as a Member', true], ['her own again', false], ['her own, a repeat view', false], ['as a Member again', true], ['as a Member, a repeat view', true], ['her own once more', false]]) {
+    await tab.goto('about:blank');
+    await tab.goto(`${BASE}/a/${plan}${asMember ? `#acting=${encodeURIComponent(group)}:member` : ''}`);
+    const shown = await tab.frameLocator('#doc iframe').locator('[data-af-id="p1"]').waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    const mounted = await tab.evaluate(() => window.hostDocument?.acting ?? null).catch(() => undefined);
+    check(shown, `${step}: the frame shows the page`);
+    check(JSON.stringify(mounted) === JSON.stringify(asMember ? { group, role: 'member' } : null), `${step}: the mount is at that access (${JSON.stringify(mounted)})`);
+  }
+  await views.close();
 } finally {
   await browser.close();
   server.stop();

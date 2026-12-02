@@ -18,9 +18,10 @@
  *       `_pt=<ticket>`  a ticket minted for THIS document and origin: a new session replaces whatever the browser
  *                       held — and serves the document in the same response, unless the browser held a live session of the
  *                       SAME reader (a repeat view), when it is a 302 to the same URL without `_pt` so the clean address
- *                       revalidates (304). The SAME browser asking again for that repeat view's URL within seconds (its
- *                       first response was lost: a retry, a prefetch) presents the live session it held then, and gets the
- *                       same answer with the same session (lib/accounts/pages-sessions). A replayed, expired or
+ *                       revalidates (304). The SAME browser asking again for that URL within seconds (its first response
+ *                       was lost: a retry, a prefetch) presents the live session it held then, and gets the same answer with
+ *                       the same session, whenever that session was the same account's, at its own access or acting
+ *                       (lib/accounts/pages-sessions). A replayed, expired or
  *                       foreign ticket mints nothing and renders as what the browser's own cookie says, or nobody (a back
  *                       navigation replaying the frame's first URL).
  *       `_pt=-`         the app page decided "nobody": the document renders as nobody even if a cookie is held,

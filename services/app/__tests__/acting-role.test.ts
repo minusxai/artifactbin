@@ -388,6 +388,30 @@ describe('a document frame at the acting access',()=>{
   expect(back.document!.status).toBe(200);
   expect((await pagesSessionOf(valueOf(back.cookie)))?.acting).toBeNull();
  });
+
+ it('a frame\'s first load the browser cut off and asked again, switching between her own access and acting, is served at the mount\'s access, never as no one',async()=>{
+  const s=await setting();
+  const plain=await framed(s,s.eve,s.pages.squad);
+  /** A mount whose first load's response never reached the browser: it asks the same first URL again with the cookie it held. */
+  const cutOff=async(acting:string|undefined,held:string)=>{
+   const frame=await send(s.host,s.eve,'GET',`/api/page/frame/${s.pages.squad}`,undefined,{session:true,...(acting===undefined?{}:{acting})});
+   expect(frame.status).toBe(200);
+   const ask=()=>s.host.fetch(new Request(String(frame.body!.src),{headers:{cookie:held}}));
+   await (await ask()).text();
+   const served=await ask();
+   return {status:served.status,text:await served.text(),cookie:/^([^;]+)/.exec(served.headers.get('set-cookie')??'')?.[1]??null};
+  };
+  const asMember=await cutOff(member(s.squad),plain.cookie!);
+  expect(asMember.status).toBe(200);
+  expect(asMember.text).toContain('Squad page');
+  expect((await pagesSessionOf(valueOf(asMember.cookie)))?.acting).toEqual({groupId:s.squad.id,role:'member'});
+  const own=await cutOff(undefined,asMember.cookie!);
+  expect(own.status).toBe(200);
+  expect(own.text).toContain('Squad page');
+  const session=await pagesSessionOf(valueOf(own.cookie));
+  expect(session?.actor.userId).toBe(s.eve.userId);
+  expect(session?.acting).toBeNull();
+ });
 });
 
 describe('the header refuses 400 wherever it cannot be applied',()=>{
