@@ -54,14 +54,16 @@ export const STORY_URL_VALUES_MESSAGE = 'mx:url-values';
 
 /**
  * A document framed on its own origin → the app page: the reader followed a link to an APP path (root-relative, or
- * absolute on either origin), which would otherwise resolve against the document's origin. `{ type, href }`, `href`
- * a root-relative path with its query and hash. The app page performs the navigation on itself and answers
- * STORY_NAVIGATING_MESSAGE first; a frame that hears no answer takes the top itself (lib/islands/frame-links).
+ * absolute on either origin), which would otherwise resolve against the document's origin. `{ type, href, newTab? }`,
+ * `href` a root-relative path with its query and hash, `newTab: true` when the reader asked for a new tab (a modified or
+ * middle click, a `target` link). The app page performs the navigation itself, or opens the tab, and answers
+ * STORY_NAVIGATING_MESSAGE first; a frame that hears no answer takes the top, or opens the tab, itself
+ * (lib/html-runtime/frame-links).
  */
 export const STORY_NAVIGATE_MESSAGE = 'mx:navigate';
 /** The app page → its framed document: "I am taking this navigation" (`{ type, href }`, the href it was asked for). */
 export const STORY_NAVIGATING_MESSAGE = 'mx:navigating';
-export interface StoryNavigateMessage { type: typeof STORY_NAVIGATE_MESSAGE | typeof STORY_NAVIGATING_MESSAGE; href: string }
+export interface StoryNavigateMessage { type: typeof STORY_NAVIGATE_MESSAGE | typeof STORY_NAVIGATING_MESSAGE; href: string; newTab?: true }
 
 /**
  * PAGE → FRAME: a dataset this document reads has changed (the page heard it

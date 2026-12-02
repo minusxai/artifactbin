@@ -21,7 +21,7 @@ import { mountDocument, HostShellError, type MountedDocument } from '../host-she
 import { ACTING_HEADER } from '@artifactbin/contracts/acting';
 import { createGroup } from '@/lib/groups';
 import type { HostComments, HostCommentsModule, HostCommentsOptions } from '../host-comments-contract';
-import { STORY_FRAME_BRIDGE_MESSAGE } from '../contract';
+import { STORY_FRAME_BRIDGE_MESSAGE, STORY_NAVIGATE_MESSAGE, STORY_NAVIGATING_MESSAGE } from '../contract';
 import { createAppServer } from '@/server/app';
 import { mintAccountToken, useAppHarness } from '@/__tests__/harness';
 import { guideExamples } from '@/test/helpers/skill-docs';
@@ -337,6 +337,30 @@ describe('a host page showing the document at a lower role (contracts acting)', 
     const lowered = await mountDocument(container, { id: w.privatePage, acting: { group: group.id, role: 'member' } }, win).catch((error: unknown) => error);
     expect((lowered as HostShellError).code).toBe('acting_refused');
     expect(container.querySelector('iframe')).toBeNull();
+  });
+});
+
+describe('a host page asked for a new tab by its frame', () => {
+  it('hears it as a cancellable af-document-open for every address, and opens the tab only when the host leaves it', async () => {
+    const w = world();
+    const { win, container } = hostPage(session(w.owner));
+    const opened: unknown[][] = [];
+    win.open = ((...args: unknown[]) => { opened.push(args); return null; }) as Window['open'];
+    const mounted = await mountDocument(container, { id: w.privatePage }, win);
+    const heard: Array<{ path: string }> = [];
+    container.addEventListener('af-document-open', (event) => {
+      const detail = (event as CustomEvent<{ path: string }>).detail;
+      heard.push(detail);
+      if (detail.path.endsWith('/download')) event.preventDefault();
+    });
+    const answers: unknown[] = [];
+    mounted.frame.contentWindow!.postMessage = ((data: unknown) => { answers.push(data); }) as Window['postMessage'];
+    for (const href of ['/a/B?x=1#h', '/a/B/download', '/'])
+      win.dispatchEvent(new win.MessageEvent('message', { data: { type: STORY_NAVIGATE_MESSAGE, href, newTab: true }, origin: mounted.origin, source: mounted.frame.contentWindow }));
+    expect(heard).toEqual([{ path: '/a/B?x=1#h' }, { path: '/a/B/download' }, { path: '/' }]);
+    expect(opened).toEqual([[`${APP}/a/B?x=1#h`, '_blank', 'noopener'], [`${APP}/`, '_blank', 'noopener']]);
+    expect(answers).toEqual(['/a/B?x=1#h', '/a/B/download', '/'].map((href) => ({ type: STORY_NAVIGATING_MESSAGE, href })));
+    mounted.destroy();
   });
 });
 

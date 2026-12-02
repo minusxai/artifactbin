@@ -105,3 +105,41 @@ it('reads a link that names a group as that group when the reader holds it, what
   expect(await read('warehouse')).toMatchObject({ status: 200, opened: [`warehouse/${first.id}`] });
   expect(await read(`warehouse/${outside.id}`)).toMatchObject({ status: 403, body: { error: 'permission_denied' }, opened: [] });
 });
+
+it('shown acting at a lower role in one group, reads as that seat alone, and only at the access it was shown with', async () => {
+  const { alice } = await readers();
+  const team = await createGroup(alice.userId!, { handle: 'acting_team', name: 'Team' });
+  const wider = await createGroup(alice.userId!, { handle: 'acting_wider', name: 'Wider' });
+  await setAccountPreferences(alice.userId!, { type: 'group', id: wider.id });
+  overrideConfig({}, { DATASETS__DEFAULT_CONNECTION: setting, DATASETS__ALLOW_PRIVATE_NETWORK: '1', DATASETS__GROUP_SCOPED_CONNECTIONS: '@default' });
+  const member = `${team.id}; role=member`;
+  const send = (path: string, body: unknown, acting?: string) =>
+    app.request(request(path, { method: 'POST', json: body, origin: APP, headers: { 'sec-fetch-site': 'same-origin', ...(acting ? { 'x-artifactbin-acting': acting } : {}) }, actor: session(alice) }));
+  const show = async (database: string, acting?: string) => {
+    const response = await send('/api/page/drafts', { html: PAGE.replace('default:warehouse/finance', `default:${database}`), files: FILES, liveSql: true }, acting);
+    const shown = await response.json() as { origin: string; acting: unknown };
+    expect(response.status, JSON.stringify(shown)).toBe(200);
+    return { ...shown, label: new URL(shown.origin).hostname.split('.')[0]! };
+  };
+  const read = async (label: string, acting?: string) => {
+    const before = wire.databases.length;
+    const response = await send('/api/page/drafts/sql', { draft: label, sql: 'select count(*)::int as n from wh.sales.orders', params: {} }, acting);
+    return { status: response.status, body: await response.json() as Record<string, unknown>, opened: wire.databases.slice(before) };
+  };
+  // The same bytes at her own access and as a Member of Team are two drafts, each saying the access it reads at.
+  const own = await show('warehouse'), team_ = await show('warehouse', member);
+  expect(team_.origin).not.toBe(own.origin);
+  expect([own.acting, team_.acting]).toEqual([null, { group: team.id, role: 'member' }]);
+  // A link naming no group: her own access reads as her default group (Wider); as a Member of Team, as Team alone.
+  expect(await read(own.label)).toMatchObject({ status: 200, opened: [`warehouse/${wider.id}`] });
+  expect(await read(team_.label, member)).toMatchObject({ status: 200, body: { rows: [{ n: 3 }] }, opened: [`warehouse/${team.id}`] });
+  // A link naming the group only her own wider access reaches: read at her own, refused as a Member of Team.
+  expect(await read((await show(`warehouse/${wider.id}`)).label)).toMatchObject({ status: 200 });
+  expect(await read((await show(`warehouse/${wider.id}`, member)).label, member)).toMatchObject({ status: 403, body: { error: 'permission_denied' }, opened: [] });
+  // A draft reads only at the access it was shown with: never at her own, at another role, or the other way round.
+  for (const [label, acting] of [[team_.label, undefined], [team_.label, `${team.id}; role=admin`], [own.label, member]] as const)
+    expect(await read(label, acting), `${label} at ${acting ?? 'her own access'}`).toMatchObject({ status: 403, body: { error: 'forbidden' }, opened: [] });
+  // A group she cannot act in is refused before any draft is made.
+  const outside = await createGroup((await person('dana')).userId!, { handle: 'acting_outside', name: 'Outside' });
+  expect((await send('/api/page/drafts', { html: PAGE, files: FILES }, `${outside.id}; role=member`)).status).toBe(400);
+});

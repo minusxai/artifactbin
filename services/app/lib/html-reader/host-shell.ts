@@ -13,7 +13,8 @@
  * /api/page/frame/<id> with this origin's session), its `sql` relayed exactly as on the app
  * page (path, revision and read-only pinning: frame-bridge/parent), reader mode and design system, selecting or
  * revealing a node, the address's hash, a top inset, following a new version, dataset wakeups, the frame's events
- * and link navigations, and the raw bridge (`bridge`) for the rest.
+ * and link navigations (`af-document-navigate` for an app page, `af-document-open` for a new tab the reader asked for,
+ * to any address: each cancellable, so the host may take it), and the raw bridge (`bridge`) for the rest.
  *
  * WITH `comments: true`, the reader's discussion as the app's own document page has it: the frame is granted its
  * selection actions (the toolbar and context menu: Comment, Select) as the reader's role allows, and the comments
@@ -41,6 +42,8 @@
  * `sql`) carry `X-Artifactbin-Acting`, and the pages session the ticket buys acts the same way for every read on the
  * document's origin. The mount says so (`acting`, null without it). Not with `comments`. Refusals: `acting_invalid` (a
  * value or group the person cannot act with), `acting_refused` (they may read the document, but not at that access).
+ * `mountDraft` takes `acting` too: the draft is asked for, reloaded and its live statements relayed at that access,
+ * which the server holds it to (lib/page-drafts); comments go with it there, a draft's being the host's own.
  *
  * Public code: it carries no credential and adds none (requests are this origin's own, `same-origin`). A document
  * trusts exactly one parent origin, baked in when it is served; the module refuses to mount anywhere else, and the
@@ -136,20 +139,25 @@ async function freshFrame(win: Window, id: string, search: string, acting: Recor
 }
 
 /** The mount's acting, checked as the header's grammar checks it (contracts acting); null without one. */
-function mountActing(options: MountDocumentOptions): MountActing | null {
-  if (options.acting === undefined) return null;
-  const { group, role } = options.acting ?? {} as Partial<MountActing>;
+function parsedActing(acting: MountActing | undefined): MountActing | null {
+  if (acting === undefined) return null;
+  const { group, role } = acting ?? {} as Partial<MountActing>;
   const parsed = typeof group === 'string' && typeof role === 'string' ? parseActing(`${group}; role=${role}`) : null;
   if (!parsed || parsed.groupId !== group) throw new HostShellError('acting_invalid', 'acting needs a group id and a role of member or admin.');
-  if (options.comments) throw new HostShellError('acting_invalid', 'The discussion is not shown while acting.');
   return { group: parsed.groupId, role: parsed.role };
 }
+function mountActing(options: MountDocumentOptions): MountActing | null {
+  const acting = parsedActing(options.acting);
+  if (acting && options.comments) throw new HostShellError('acting_invalid', 'The discussion is not shown while acting.');
+  return acting;
+}
+const actingHeadersOf = (acting: MountActing | null): Record<string, string> => acting ? { [ACTING_HEADER]: `${acting.group}; role=${acting.role}` } : {};
 
 /** Mount document `id` into `container`. Rejects with a HostShellError when it cannot. */
 export async function mountDocument(container: HTMLElement, options: MountDocumentOptions, win: Window = window, hooks: MountDocumentHooks = {}): Promise<MountedDocument> {
   const search = options.search ?? '';
   const acting = mountActing(options);
-  const actingHeaders: Record<string, string> = acting ? { [ACTING_HEADER]: `${acting.group}; role=${acting.role}` } : {};
+  const actingHeaders = actingHeadersOf(acting);
   // Asked for, the comments module loads beside the frame's ticket, never after it.
   const commentsModule = options.comments
     ? (hooks.loadComments ?? (() => import(/* @vite-ignore */ new URL(HOST_COMMENTS_PATH, win.location.href).href) as Promise<HostCommentsModule>))()
@@ -220,10 +228,12 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   });
   const remint = async (documentId: string) => { try { return (await freshFrame(win, documentId, search, actingHeaders)).src; } catch { return null; } };
   const stopSession = keepFrameSession({ win, frame, origin, id, remint });
-  // A link to an app path: the host may take it (preventDefault on the event), else the tab follows it.
+  // A link to an app path: the host may take it (preventDefault on the event), else the tab follows it. A new tab the
+  // reader asked for, to any address: the host may take it (`af-document-open`), else it opens.
   const stopNavigation = answerFrameNavigation({
     win, frame, frameOrigin: origin,
     navigate: (path) => { if (emit('af-document-navigate', { path }, true)) win.location.assign(path); },
+    openTab: (path) => emit('af-document-open', { path }, true),
   });
   const reload = () => { void remint(id).then((src) => { if (src) frame.src = src; }); };
   const followVersion = (version: number, live = 0) => followHtmlVersion({
@@ -294,6 +304,12 @@ export interface MountDraftOptions {
   fitHeight?: boolean;
   /** The frame offers Comment; the reader's choice arrives as `af-draft-comment` with the selection. */
   comments?: boolean;
+  /**
+   * Show it as the signed-in person acting at this lower role in this one group (contracts acting): the draft is asked
+   * for, and every live statement relayed, with `X-Artifactbin-Acting`, and its live reads run only at that access.
+   * The mount says so (`acting`). Comments go with it: a draft's are the host's own. Refused: `acting_invalid`.
+   */
+  acting?: MountActing;
 }
 export interface MountedDraft {
   readonly frame: HTMLIFrameElement;
@@ -303,6 +319,8 @@ export interface MountedDraft {
   /** The page's `default:` link names (live data it reads), and whether this mount allowed them. */
   readonly connections: readonly string[];
   readonly liveSql: boolean;
+  /** The acting this draft is shown and reads live at, as the server applied it; null for the person's own access. */
+  readonly acting: MountActing | null;
   setMode(mode: Mode): void;
   setDesignSystem(name: string, mode: Mode): void;
   setInset(px: number): void;
@@ -310,7 +328,7 @@ export interface MountedDraft {
   reload(): void;
   destroy(): void;
 }
-interface DraftAnswer { src: string; origin: string; appOrigin: string; connections: string[]; liveSql: boolean }
+interface DraftAnswer { src: string; origin: string; appOrigin: string; connections: string[]; liveSql: boolean; acting: MountActing | null }
 const DRAFT_CODES = new Set<string>(['invalid_draft', 'unresolved_draft_files', 'invalid_draft_csv', 'draft_too_large', 'draft_limit']);
 
 function base64Of(bytes: Uint8Array): string {
@@ -319,29 +337,34 @@ function base64Of(bytes: Uint8Array): string {
   return btoa(text);
 }
 
-async function freshDraft(win: Window, body: string): Promise<DraftAnswer> {
+async function freshDraft(win: Window, body: string, acting: MountActing | null): Promise<DraftAnswer> {
   let response: Response;
   try {
-    response = await win.fetch('/api/page/drafts', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body });
+    response = await win.fetch('/api/page/drafts', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json', ...actingHeadersOf(acting) }, body });
   } catch { throw new HostShellError('unavailable', 'The draft could not be requested.'); }
   const answer = await response.json().catch(() => null) as Partial<DraftAnswer> & { error?: unknown; message?: unknown } | null;
   if (response.status === 401) throw new HostShellError('unauthorized', 'Sign in to show this draft.');
+  if (acting && response.status === 400 && answer?.error === ACTING_INVALID) throw new HostShellError('acting_invalid', 'This reader cannot act at that role in that group.');
   if (!response.ok || !answer || typeof answer.src !== 'string' || typeof answer.origin !== 'string' || typeof answer.appOrigin !== 'string') {
     const code = typeof answer?.error === 'string' && DRAFT_CODES.has(answer.error) ? answer.error as HostShellErrorCode : 'unavailable';
     throw new HostShellError(code, typeof answer?.message === 'string' ? answer.message : 'The draft could not be shown.');
   }
-  return { src: answer.src, origin: answer.origin, appOrigin: answer.appOrigin, connections: Array.isArray(answer.connections) ? answer.connections.filter((name): name is string => typeof name === 'string') : [], liveSql: answer.liveSql === true };
+  // The server must say it applied exactly the access asked for: a draft is never shown at another one.
+  const applied = answer.acting && typeof answer.acting === 'object' ? answer.acting : null;
+  if (acting ? applied?.group !== acting.group || applied?.role !== acting.role : applied !== null) throw new HostShellError('acting_invalid', 'The draft was not shown at the access asked for.');
+  return { src: answer.src, origin: answer.origin, appOrigin: answer.appOrigin, connections: Array.isArray(answer.connections) ? answer.connections.filter((name): name is string => typeof name === 'string') : [], liveSql: answer.liveSql === true, acting };
 }
 
 /** Mount the reader's own draft into `container`. Rejects with a HostShellError (a draft's refusal keeps its code). */
 export async function mountDraft(container: HTMLElement, options: MountDraftOptions, win: Window = window): Promise<MountedDraft> {
   const body = JSON.stringify({ html: options.html, ...(options.entryPath ? { entryPath: options.entryPath } : {}), ...(options.title ? { title: options.title } : {}), ...(options.liveSql ? { liveSql: true } : {}),
     files: options.files.map((file) => ({ path: file.path, base64: base64Of(file.bytes), ...(file.contentType ? { contentType: file.contentType } : {}) })) });
-  const first = await freshDraft(win, body);
+  const acting = parsedActing(options.acting);
+  const first = await freshDraft(win, body, acting);
   if (first.appOrigin !== win.location.origin) throw new HostShellError('wrong_origin', `This draft trusts only ${first.appOrigin} as its parent; a host page must be served there, not at ${win.location.origin}.`);
   const { origin } = first;
   const label = new URL(origin).hostname.split('.')[0]!;
-  const emit = (name: string, detail: unknown) => container.dispatchEvent(new (win as unknown as typeof globalThis).CustomEvent(name, { detail }));
+  const emit = (name: string, detail: unknown, cancelable = false) => container.dispatchEvent(new (win as unknown as typeof globalThis).CustomEvent(name, { detail, cancelable }));
   const frame = container.ownerDocument.createElement('iframe');
   frame.setAttribute('sandbox', FRAME_SANDBOX);
   frame.setAttribute('allow', FRAME_ALLOW);
@@ -356,7 +379,12 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
   const relay = async (path: string, init: RequestInit): Promise<Response> => {
     if (!first.liveSql || path !== `/api/artifacts/${encodeURIComponent(id)}/sql` || typeof init.body !== 'string') return refuse();
     const sent = JSON.parse(init.body) as { sql?: unknown; params?: unknown };
-    return win.fetch('/api/page/drafts/sql', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ draft: label, sql: sent.sql, params: sent.params ?? {} }) });
+    const ask = () => win.fetch('/api/page/drafts/sql', { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'content-type': 'application/json', ...actingHeadersOf(acting) }, body: JSON.stringify({ draft: label, sql: sent.sql, params: sent.params ?? {} }) });
+    const answer = await ask();
+    // A draft the server forgot while the page sat open (its time ran out, or a cap): shown again, the same bytes at the
+    // same access, once, and the statement asked again. After a restart it moves instead (`af-draft-moved`, remint).
+    if (answer.status !== 404 || (await answer.clone().json().catch(() => null) as { error?: unknown } | null)?.error !== 'unavailable') return answer;
+    return await remint() ? ask() : answer;
   };
   const bridge = createFrameBridgeParent({
     win, frame, frameOrigin: origin, id,
@@ -376,13 +404,13 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
   // The same content keeps its origin while this server holds the key; after a restart it moves, and the frame's
   // bridge cannot follow: the host is told (`af-draft-moved`) and mounts the draft again.
   const remint = async () => {
-    try { const next = await freshDraft(win, body); if (next.origin === origin) return next.src; emit('af-draft-moved', { origin: next.origin }); return null; }
+    try { const next = await freshDraft(win, body, acting); if (next.origin === origin) return next.src; emit('af-draft-moved', { origin: next.origin }); return null; }
     catch (error) { emit('af-draft-unavailable', { code: error instanceof HostShellError ? error.code : 'unavailable', message: error instanceof Error ? error.message : '' }); return null; }
   };
   const stopSession = keepFrameSession({ win, frame, origin, id, remint });
-  const stopNavigation = answerFrameNavigation({ win, frame, frameOrigin: origin, navigate: (path) => emit('af-document-navigate', { path }) });
+  const stopNavigation = answerFrameNavigation({ win, frame, frameOrigin: origin, navigate: (path) => emit('af-document-navigate', { path }), openTab: (path) => emit('af-document-open', { path }, true) });
   return {
-    frame, origin, bridge, connections: first.connections, liveSql: first.liveSql,
+    frame, origin, bridge, connections: first.connections, liveSql: first.liveSql, acting: acting ? { ...acting } : null,
     setMode: (mode) => bridge.send({ type: STORY_READER_MODE_MESSAGE, mode }),
     setDesignSystem: (name, mode) => bridge.send({ type: 'mx:design-system', name, mode }),
     setInset: (px) => bridge.setTopInset(px),

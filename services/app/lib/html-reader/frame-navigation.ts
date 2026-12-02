@@ -10,7 +10,9 @@
  *
  *  · an app page (lib/http/app-pages: a static page, a profile) through the app's router;
  *  · anything else — another document, whose frame only the server draws — by a full load (`location.assign`), so
- *    back and forward cross documents as the browser's own history entries.
+ *    back and forward cross documents as the browser's own history entries;
+ *  · a new tab the reader asked for (`newTab`), to any address: the host's `openTab` is asked first and may take it
+ *    itself (false), else the page opens it (`noopener`) and this tab stays where it is.
  */
 import { STORY_NAVIGATE_MESSAGE, STORY_NAVIGATING_MESSAGE, type StoryNavigateMessage } from './contract';
 import { isAppPagePath } from '@/lib/http/app-pages';
@@ -22,6 +24,8 @@ interface FrameNavigationOptions {
   frameOrigin: string;
   /** The app's router (`useNavigate()`), for an app page. */
   navigate: (path: string) => void;
+  /** A new tab to `path` (its query and hash too), any address: false when the host took it itself. Absent, the page opens it. */
+  openTab?: (path: string) => boolean;
 }
 
 /** The URL on this page's own origin a frame's `href` names, or null: it must be a root-relative path. */
@@ -34,7 +38,7 @@ export function appNavigationTarget(win: Window, href: unknown): URL | null {
 }
 
 /** Listen for the frame's navigations; returns the disposer. */
-export function answerFrameNavigation({ win, frame, frameOrigin, navigate }: FrameNavigationOptions): () => void {
+export function answerFrameNavigation({ win, frame, frameOrigin, navigate, openTab }: FrameNavigationOptions): () => void {
   const onMessage = (event: MessageEvent) => {
     if (event.source !== frame.contentWindow || event.origin !== frameOrigin) return;
     const data = event.data as Partial<StoryNavigateMessage> | null;
@@ -47,7 +51,9 @@ export function answerFrameNavigation({ win, frame, frameOrigin, navigate }: Fra
     try {
       frame.contentWindow?.postMessage({ type: STORY_NAVIGATING_MESSAGE, href: data.href as string } satisfies StoryNavigateMessage, frameOrigin === 'null' ? '*' : frameOrigin);
     } catch { /* the frame went away */ }
-    if (isAppPagePath(url.pathname)) navigate(url.pathname + url.search + url.hash);
+    const path = url.pathname + url.search + url.hash;
+    if (data.newTab === true) { if (!openTab || openTab(path)) win.open(url.href, '_blank', 'noopener'); }
+    else if (isAppPagePath(url.pathname)) navigate(path);
     else win.location.assign(url.href);
   };
   win.addEventListener('message', onMessage);

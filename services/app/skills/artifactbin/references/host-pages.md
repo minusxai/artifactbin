@@ -116,8 +116,8 @@ Methods: `setMode`, `setDesignSystem(name, mode)`, `select(path, { reveal })`, `
 `followVersion(version)`, `notifyData(datasets)`, `destroy`; `bridge` is the raw bridge. Events
 on the container: `af-document-ready`, `af-document-selection`, `af-document-event` (every frame
 event), `af-document-scroll`, `af-document-url-values` (`{search, push}`: replace or push),
-`af-document-navigate` (a link to an app page: `preventDefault()` routes it yourself; a link to
-another document loads in the tab), `af-document-closed`.
+`af-document-navigate` (an app page link; documents load in the tab), `af-document-open` (a new
+tab to `{path}`), `af-document-closed`; `preventDefault()` takes either.
 Comments: `mountDocument(container, { id, comments: true, presence: true })` loads the
 discussion (`hostComments` in the manifest): selection actions by role, pins, threads, replies,
 mentions, live updates and new versions. `openComments(panel)` draws the rail in your element

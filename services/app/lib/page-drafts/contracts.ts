@@ -5,6 +5,7 @@
  * file's bytes and all of them together are a published page's (contracts PAGE_FILE_LIMITS). The skill ships the
  * same numbers to agents (skills/artifactbin/scripts/toolbox-limits.mjs, pinned equal by a test).
  */
+import type { ActingRole } from '@artifactbin/contracts/acting';
 import { PAGE_FILE_LIMITS } from '@artifactbin/contracts/page-limits';
 
 export const DRAFT_LIMITS = {
@@ -24,6 +25,9 @@ export const DRAFT_LIMITS = {
 
 /** A draft's refusal codes (each with a message naming what to fix). */
 export type DraftRefusalCode = 'invalid_draft' | 'unresolved_draft_files' | 'invalid_draft_csv' | 'draft_too_large' | 'draft_limit';
+
+/** The lower role and group (by id) a draft was shown acting at (contracts acting): its live reads run only there. */
+export interface DraftAccess { group: string; role: ActingRole }
 
 /** A draft's link to the install's default connection (`href="default:DB"`), read live only when the embedding app allows it. */
 export interface DraftConnection { kind: 'default-connection'; name: string; namespace: string }

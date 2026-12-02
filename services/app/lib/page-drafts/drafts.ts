@@ -8,6 +8,10 @@
  * process starts, so it cannot be guessed, differs per reader, and names nothing after a restart. The document is
  * released only for a one-time ticket (`_pt`, spent once, `ticketSeconds`); the files it links are served by path for
  * the draft's life, read-only, to whoever holds the label: the page's own browser.
+ *
+ * A draft shown while the reader acts at a lower role in one group (contracts acting) keeps that access: it is part of
+ * the label (the same bytes at another access are another draft), and its live reads run only at exactly that access
+ * (`draftConnections`), never at the reader's own.
  */
 import { createHash, createHmac, randomBytes } from 'node:crypto';
 import path from 'node:path';
@@ -17,7 +21,8 @@ import { inferColumns } from '@artifactbin/utils/shape';
 import { planPublicationBundle } from '@/lib/html-publication-bundle';
 import { coerceRows, parseCsv } from '@/lib/data-ingest';
 import { nativeDraftDocument, type NativeDraftRender } from '@/lib/document-serving';
-import { DRAFT_LIMITS, type DraftConnection, type DraftInput, type DraftRefusalCode } from './contracts';
+import type { ActingGrant } from '@/lib/accounts';
+import { DRAFT_LIMITS, type DraftAccess, type DraftConnection, type DraftInput, type DraftRefusalCode } from './contracts';
 
 export class DraftRefusal extends Error {
   constructor(readonly code: DraftRefusalCode, message: string, readonly status = code === 'draft_limit' ? 429 : 400) { super(message); this.name = 'DraftRefusal'; }
@@ -32,6 +37,8 @@ interface Draft {
   /** Its `default:` links, and whether the embedding app allowed them to read live. */
   connections: DraftConnection[];
   liveSql: boolean;
+  /** The lower role and group it was shown acting at, or null for the reader's own access. */
+  acting: DraftAccess | null;
   bytes: number;
   expires: number;
   tickets: Map<string, number>;
@@ -126,14 +133,18 @@ function tableOf(name: string, file: string, bytes: Buffer): NativeDraftRender['
   return { schema: 'main', name, file, columns: [{ name: '_id', type: 'string' }, ...columns], rows: records.map((row, i) => ({ _id: String(i + 1), ...row })) };
 }
 
-/** The draft of `reader`'s page and files, made or found, with a fresh ticket for its document. */
-export async function createDraft(reader: string, input: unknown, appOrigin: string, now = Date.now()): Promise<{ label: string; ticket: string; entryPath: string; connections: string[]; liveSql: boolean }> {
+const accessOf = (acting: ActingGrant | null | undefined): DraftAccess | null => acting ? { group: acting.groupId, role: acting.role } : null;
+const sameAccess = (a: DraftAccess | null, b: DraftAccess | null): boolean => a === null || b === null ? a === b : a.group === b.group && a.role === b.role;
+
+/** The draft of `reader`'s page and files, made or found, with a fresh ticket for its document; `acting`, the request's. */
+export async function createDraft(reader: string, input: unknown, appOrigin: string, acting: ActingGrant | null = null, now = Date.now()): Promise<{ label: string; ticket: string; entryPath: string; connections: string[]; liveSql: boolean; acting: DraftAccess | null }> {
   sweep(now);
   const draft = admitted(input);
-  const digest = createHash('sha256').update(JSON.stringify([draft.liveSql, draft.entryPath, draft.html, draft.files.map((file) => [file.path, file.contentType, createHash('sha256').update(file.bytes).digest('hex')]).sort()])).digest();
+  const access = accessOf(acting);
+  const digest = createHash('sha256').update(JSON.stringify([access, draft.liveSql, draft.entryPath, draft.html, draft.files.map((file) => [file.path, file.contentType, createHash('sha256').update(file.bytes).digest('hex')]).sort()])).digest();
   const label = `draft-${base32(createHmac('sha256', KEY).update(reader).update('\0').update(digest).digest()).slice(0, 26)}`;
   const held = drafts.get(label);
-  if (held && held.reader === reader) { held.expires = now + DRAFT_LIMITS.ttlSeconds * 1000; return { label, ticket: ticketFor(held, now), entryPath: held.entryPath, connections: held.connections.map((c) => c.name), liveSql: held.liveSql }; }
+  if (held && held.reader === reader) { held.expires = now + DRAFT_LIMITS.ttlSeconds * 1000; return { label, ticket: ticketFor(held, now), entryPath: held.entryPath, connections: held.connections.map((c) => c.name), liveSql: held.liveSql, acting: held.acting }; }
   let plan;
   try { plan = planPublicationBundle(draft.html, { entryPath: draft.entryPath, files: draft.files.map((file) => ({ path: file.path, contentType: file.contentType, base64: file.bytes.toString('base64') })) }, { filesServedByPath: true }); }
   catch (cause) { throw new DraftRefusal('unresolved_draft_files', cause instanceof Error ? cause.message : 'the page links files the draft does not carry'); }
@@ -156,9 +167,9 @@ export async function createDraft(reader: string, input: unknown, appOrigin: str
   const mine = [...drafts.values()].filter((other) => other.reader === reader).sort((a, b) => a.expires - b.expires);
   let total = mine.reduce((sum, other) => sum + other.bytes, 0);
   while (mine.length && (mine.length >= DRAFT_LIMITS.perReader || total + size > DRAFT_LIMITS.readerBytes)) { const oldest = mine.shift()!; total -= oldest.bytes; drafts.delete(oldest.label); }
-  const made: Draft = { label, reader, html, files, entryPath: plan.entryPath, connections, liveSql: draft.liveSql, bytes: size, expires: now + DRAFT_LIMITS.ttlSeconds * 1000, tickets: new Map() };
+  const made: Draft = { label, reader, html, files, entryPath: plan.entryPath, connections, liveSql: draft.liveSql, acting: access, bytes: size, expires: now + DRAFT_LIMITS.ttlSeconds * 1000, tickets: new Map() };
   drafts.set(label, made);
-  return { label, ticket: ticketFor(made, now), entryPath: made.entryPath, connections: connections.map((c) => c.name), liveSql: draft.liveSql };
+  return { label, ticket: ticketFor(made, now), entryPath: made.entryPath, connections: connections.map((c) => c.name), liveSql: draft.liveSql, acting: access };
 }
 
 /** The draft's document for a ticket minted for it, spent here; null for any other ticket, a spent one or a gone draft. */
@@ -196,12 +207,14 @@ export function draftAwaitsConsent(reader: string, label: string, now = Date.now
 
 /**
  * The default-connection links `reader`'s own draft `label` may read live, or null: no such draft, another reader's,
- * or one whose embedding app did not allow live reads. Asking keeps the draft.
+ * or one whose embedding app did not allow live reads; `other_access` when the request's `acting` is not exactly the
+ * access the draft was shown with. Asking keeps the draft.
  */
-export function draftConnections(reader: string, label: string, now = Date.now()): DraftConnection[] | null {
+export function draftConnections(reader: string, label: string, acting: ActingGrant | null, now = Date.now()): DraftConnection[] | 'other_access' | null {
   sweep(now);
   const draft = drafts.get(label);
   if (!draft || draft.reader !== reader || !draft.liveSql) return null;
+  if (!sameAccess(draft.acting, accessOf(acting))) return 'other_access';
   draft.expires = now + DRAFT_LIMITS.ttlSeconds * 1000;
   return draft.connections;
 }

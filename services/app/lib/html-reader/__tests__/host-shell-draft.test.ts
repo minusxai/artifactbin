@@ -9,6 +9,7 @@ import { attachActor } from '@artifactbin/utils';
 import type { Actor } from '@artifactbin/contracts/actor';
 import { pagesSite } from '@/lib/http';
 import { resetDrafts } from '@/lib/page-drafts';
+import { createGroup } from '@/lib/groups';
 import { mountDraft, HostShellError } from '../host-shell';
 import { STORY_FRAME_BRIDGE_MESSAGE } from '../contract';
 import { createAppServer } from '@/server/app';
@@ -28,11 +29,13 @@ describe('mountDraft (/af/host.js)', () => {
   function hostPage(reader: Actor | null, origin = APP) {
     const dom = new JSDOM('<!doctype html><html><body><main id="host"></main></body></html>', { url: `${origin}/shell` });
     const win = dom.window as unknown as Window & typeof globalThis;
+    const asked: Array<[path: string, acting: string | null]> = [];
     win.fetch = (async (input: string | URL, init?: RequestInit) => {
       const request = new Request(new URL(String(input), APP), { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers).entries()), origin } });
+      asked.push([new URL(request.url).pathname, request.headers.get('x-artifactbin-acting')]);
       return app.request(reader ? attachActor(request, reader) : request);
     }) as typeof fetch;
-    return { win, container: win.document.getElementById('host')! };
+    return { win, asked, container: win.document.getElementById('host')! };
   }
 
   it('frames the draft on its own origin, reads nothing of the app through the bridge, and offers no writes', async () => {
@@ -81,6 +84,67 @@ describe('mountDraft (/af/host.js)', () => {
       else expect(result.status).toBe(403);
       mounted.destroy();
     }
+  });
+
+  it('with acting, asks for the draft, its reloads and every relayed live statement at that access, and says so', async () => {
+    const owner = await mintAccountToken('draft_owner');
+    const team = await createGroup(owner.userId!, { handle: 'draft_team', name: 'Team' });
+    const html = '<html><head><link rel="af-dataset" data-af-name="wh" href="default:warehouse"></head><body></body></html>';
+    const { win, asked, container } = hostPage(session(owner));
+    const acting = { group: team.id, role: 'member' as const };
+    // Comments are the host's own on a draft, so they go with acting.
+    const mounted = await mountDraft(container, { html, files: [], liveSql: true, comments: true, acting }, win);
+    expect(mounted.acting).toEqual(acting);
+    const own = await mountDraft(hostPage(session(owner)).container, { html, files: [], liveSql: true }, win);
+    expect(own.acting).toBeNull();
+    expect(own.origin, 'the same bytes at her own access are another draft').not.toBe(mounted.origin);
+    own.destroy();
+    asked.length = 0;
+    const posted: Array<{ payload: Record<string, unknown> }> = [];
+    const frameWindow = mounted.frame.contentWindow!;
+    frameWindow.postMessage = ((message: never) => { posted.push(message); }) as Window['postMessage'];
+    const send = (payload: unknown, key?: string) => win.dispatchEvent(new win.MessageEvent('message', { data: { type: STORY_FRAME_BRIDGE_MESSAGE, ...(key ? { key } : {}), payload }, origin: mounted.origin, source: frameWindow }));
+    send({ kind: 'hello' });
+    const attach = posted.find((entry) => entry.payload?.kind === 'attach') as unknown as { key: string; payload: { id: string } };
+    send({ kind: 'ready', nonce: 'n'.repeat(16) }, attach.key);
+    send({ kind: 'fetch', call: 1, path: `/api/artifacts/${encodeURIComponent(attach.payload.id)}/sql`, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sql: 'select 1 from wh.t', params: {} }) }, attach.key);
+    await expect.poll(() => posted.some((entry) => entry.payload?.kind === 'fetch-result')).toBe(true);
+    const result = posted.find((entry) => entry.payload?.kind === 'fetch-result')!.payload as { status: number; body: string };
+    expect({ status: result.status, error: JSON.parse(result.body).error }, 'admitted at that access: this install has no default connection').toEqual({ status: 404, error: 'dataset_not_found' });
+    mounted.reload();
+    await expect.poll(() => asked.length).toBe(2);
+    expect(asked).toEqual([['/api/page/drafts/sql', `${team.id}; role=member`], ['/api/page/drafts', `${team.id}; role=member`]]);
+    mounted.destroy();
+    // A group this reader cannot act in, or a malformed acting, is refused before anything is shown.
+    const outside = await createGroup((await mintAccountToken('draft_other')).userId!, { handle: 'draft_outside', name: 'Outside' });
+    for (const wrong of [{ group: outside.id, role: 'member' }, { group: team.id, role: 'viewer' }, { group: '', role: 'member' }]) {
+      const page = hostPage(session(owner));
+      expect(await mountDraft(page.container, { html, files: [], acting: wrong as never }, page.win).catch((error: unknown) => (error as HostShellError).code), JSON.stringify(wrong)).toBe('acting_invalid');
+      expect(page.container.querySelector('iframe')).toBeNull();
+    }
+  });
+
+  it('shows a draft the server forgot again, the same bytes at the same access, and asks its live statement again', async () => {
+    const owner = await mintAccountToken('draft_owner');
+    const team = await createGroup(owner.userId!, { handle: 'draft_again', name: 'Team' });
+    const { win, asked, container } = hostPage(session(owner));
+    const mounted = await mountDraft(container, { html: '<html><head><link rel="af-dataset" data-af-name="wh" href="default:warehouse"></head><body></body></html>', files: [], liveSql: true, acting: { group: team.id, role: 'member' } }, win);
+    const posted: Array<{ payload: Record<string, unknown> }> = [];
+    const frameWindow = mounted.frame.contentWindow!;
+    frameWindow.postMessage = ((message: never) => { posted.push(message); }) as Window['postMessage'];
+    const send = (payload: unknown, key?: string) => win.dispatchEvent(new win.MessageEvent('message', { data: { type: STORY_FRAME_BRIDGE_MESSAGE, ...(key ? { key } : {}), payload }, origin: mounted.origin, source: frameWindow }));
+    send({ kind: 'hello' });
+    const attach = posted.find((entry) => entry.payload?.kind === 'attach') as unknown as { key: string; payload: { id: string } };
+    send({ kind: 'ready', nonce: 'n'.repeat(16) }, attach.key);
+    resetDrafts();
+    asked.length = 0;
+    send({ kind: 'fetch', call: 1, path: `/api/artifacts/${encodeURIComponent(attach.payload.id)}/sql`, method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sql: 'select 1 from wh.t', params: {} }) }, attach.key);
+    await expect.poll(() => posted.some((entry) => entry.payload?.kind === 'fetch-result')).toBe(true);
+    const result = posted.find((entry) => entry.payload?.kind === 'fetch-result')!.payload as { status: number; body: string };
+    expect({ status: result.status, error: JSON.parse(result.body).error }).toEqual({ status: 404, error: 'dataset_not_found' });
+    const member = `${team.id}; role=member`;
+    expect(asked).toEqual([['/api/page/drafts/sql', member], ['/api/page/drafts', member], ['/api/page/drafts/sql', member]]);
+    mounted.destroy();
   });
 
   it('tells the host the page\'s height and, with fitHeight, sizes the frame to it', async () => {
