@@ -109,7 +109,7 @@ remote.execute = async (request) => {
 /** Original trusted frame door owns source/origin/key checks; this adapter supplies native HTML geometry. */
 export function startFrameBridge({ win, post, attach }: FrameBridgeStartOptions): FrameBridgeSession {
   const stopFileNavigation = refuseFileNavigation(win);
-  const stopLinks = config.appOrigin ? followAppLinks(win, config.appOrigin) : () => {};
+  const stopLinks = config.appOrigin ? followAppLinks(win, config.appOrigin, undefined, attach?.links) : () => {};
   const nonce = runtimeId();
   /** One event for the parent, signed with this session's nonce. */
   const emit = (event: Omit<FrameEvent, 'nonce'>) => post({ kind: 'event', event: { ...event, nonce } as FrameEvent });

@@ -8,7 +8,7 @@
  *    which hand out something that outlives the request (a credential, a browser browsing as the person) and could not
  *    carry it. A document's frame (`/api/page/frame/<id>`) does carry it: its ticket and the pages session it buys act
  *    the same way (lib/accounts pages-sessions). It applies to the API and the reader's adapters beside it
- *    (`/a/<id>/export`, `/a/<id>/download`, the live stream `/a/<id>/events`) only: every other address (the app's pages, a document's own
+ *    (`/a/<id>/export`, `/a/<id>/download`, a file's own bytes `/a/<id>/raw`, the live stream `/a/<id>/events`) only: every other address (the app's pages, a document's own
  *    origin, a publishing host) refuses it. Every door also resolves such a request to no one, so nothing reached otherwise runs with the header unread.
  *  - TOLD when acting refused it: an access refusal (a 403 or 404 with one of `ACCESS_REFUSALS`, never a cross-site
  *    cookie's) answered while acting is compared with the same decisions taken by the person not acting, on what the
@@ -26,8 +26,8 @@ import { actingRoleOn, getGroupRole } from '@/lib/groups';
 import { getDb, runWithRequest } from '@/lib/platform';
 import { actingInvalid, refusesCrossSite, resolveRequestIdentity } from '@/lib/authentication';
 
-/** Where the header applies: the API, and the reader's read adapters beside it (an export, a download, the live stream). */
-const ACTING_APPLIES = /^\/(?:api\/|a\/[A-Za-z0-9]+\/(?:export|download|events)\/?$)/;
+/** Where the header applies: the API, and the reader's read adapters beside it (an export, a download, a file's bytes, the live stream). */
+const ACTING_APPLIES = /^\/(?:api\/|a\/[A-Za-z0-9]+\/(?:export|download|raw|events)\/?$)/;
 /** Routes whose result outlives the request (method, path pattern): a header there is refused, never dropped. */
 const ACTING_REFUSED_ROUTES: readonly (readonly [method: string, pattern: RegExp])[] = [
   // A browser session browses as the person, with their own token, long after this request.

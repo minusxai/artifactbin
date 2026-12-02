@@ -58,12 +58,20 @@ export const STORY_URL_VALUES_MESSAGE = 'mx:url-values';
  * `href` a root-relative path with its query and hash, `newTab: true` when the reader asked for a new tab (a modified or
  * middle click, a `target` link). The app page performs the navigation itself, or opens the tab, and answers
  * STORY_NAVIGATING_MESSAGE first; a frame that hears no answer takes the top, or opens the tab, itself
- * (lib/html-runtime/frame-links).
+ * (lib/html-runtime/frame-links). From a contained frame (FrameLinks `contained`), `outside: true`: `href` is the
+ * absolute http(s) address of another site the reader followed, which the frame cannot open itself; the page decides.
  */
 export const STORY_NAVIGATE_MESSAGE = 'mx:navigate';
 /** The app page → its framed document: "I am taking this navigation" (`{ type, href }`, the href it was asked for). */
 export const STORY_NAVIGATING_MESSAGE = 'mx:navigating';
-export interface StoryNavigateMessage { type: typeof STORY_NAVIGATE_MESSAGE | typeof STORY_NAVIGATING_MESSAGE; href: string; newTab?: true }
+export interface StoryNavigateMessage { type: typeof STORY_NAVIGATE_MESSAGE | typeof STORY_NAVIGATING_MESSAGE; href: string; newTab?: true; outside?: true }
+/**
+ * What the host says of a framed document's links when it attaches (FrameBridgeAttach `links`, lib/html-runtime/frame-links):
+ * `contained`, the frame may not leave by itself (its sandbox has no popups or no top navigation), so a link to another
+ * site is asked of the page too (STORY_NAVIGATE_MESSAGE `outside`); `search`, the query set on a link to one of the
+ * app's documents when the reader opens it from the browser's own menu or drags it, and no such menu on any other app link.
+ */
+export interface FrameLinks { contained?: true; search?: string }
 
 /**
  * PAGE → FRAME: a dataset this document reads has changed (the page heard it
@@ -135,6 +143,8 @@ export interface FrameBridgeAttach {
   /** The version's SOURCE nodes, which comments and selections are classified against. */
   editId: string;
   source: string | null;
+  /** What the host says of the document's links (FrameLinks); absent, nothing. */
+  links?: FrameLinks;
 }
 
 /** Page → frame. */

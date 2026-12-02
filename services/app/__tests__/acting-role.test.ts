@@ -292,6 +292,24 @@ describe('a live stream',()=>{
  });
 });
 
+describe('a file\'s own bytes',()=>{
+ it('are answered at the acting access where a direct Member\'s would be, and refused, saying so, where only her Admin role reaches',async()=>{
+  const s=await setting();
+  const beside=await createGroup(s.ada.userId,{handle:'ga_file_beside',name:'Beside',parent_id:s.team.id});
+  const file=async(group:{id:string},text:string)=>String((await s.host.call('POST','/api/artifacts',s.ada.token,{title:text,file:{filename:'notes.txt',contentType:'text/plain',base64:Buffer.from(text).toString('base64')},destination:{type:'group',id:group.id},visibility:'private'})).body!.id);
+  const [squadFile,besideFile]=[await file(s.squad,'Squad notes'),await file(beside,'Beside notes')];
+  const raw=async(id:string,acting?:string)=>{
+   const response=await s.host.fetch(new Request(origin+`/a/${id}/raw`,{headers:{cookie:s.eve.cookie,...(acting?{[ACTING_HEADER]:acting}:{})}}));
+   return {status:response.status,text:await response.text()};
+  };
+  expect(await raw(squadFile,member(s.squad))).toEqual({status:200,text:'Squad notes'});
+  expect(await raw(besideFile)).toEqual({status:200,text:'Beside notes'});
+  const refused=await raw(besideFile,member(s.squad));
+  expect(refused.status).toBe(403);
+  expect(JSON.parse(refused.text)).toMatchObject({acting_role:'member'});
+ });
+});
+
 describe('what outlives the request carries acting, or is not handed out',()=>{
  it('an export\'s capture reads as the acting reader; an app page refuses the header',async()=>{
   const s=await setting();

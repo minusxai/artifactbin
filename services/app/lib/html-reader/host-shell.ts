@@ -48,7 +48,13 @@
  * WITH `popups: false` (either mount), the frame's sandbox has no popup permissions: the page cannot open a window or
  * tab by itself (a script's `window.open`, a form's or a link's own `target`); the browser refuses it. A reader's link
  * still reaches the host as `af-document-open` (a new tab) or `af-document-navigate`, so the host decides where
- * every one goes. The mount says so (`popups`, true without it).
+ * every one goes. The mount says so (`popups`, true without it). WITH `topNavigation: false`, no top navigation either:
+ * the page cannot load another document in the whole tab (a script's `top.location`, a `target="_top"` form). Either way
+ * the frame is told it is contained when the bridge attaches, so a reader's link to another site reaches the host too, as
+ * a cancellable `af-document-outside` (`{href, newTab}`; left alone, the page opens it as asked). WITH `linkSearch` (a
+ * query such as `a=1&b=2`), the browser's own menu (Open in new tab, Copy link) and a drag on a link in the page to one
+ * of the app's documents give the app's address with those parameters set, and on any other app link are refused
+ * (lib/html-runtime/frame-links). The mount says each (`topNavigation`, `linkSearch`, null without one).
  *
  * Public code: it carries no credential and adds none (requests are this origin's own, `same-origin`). A document
  * trusts exactly one parent origin, baked in when it is served; the module refuses to mount anywhere else, and the
@@ -56,8 +62,8 @@
  */
 import { ACTING_HEADER, ACTING_INVALID, ACTING_REFUSAL_FIELD, parseActing, type ActingRole } from '@artifactbin/contracts/acting';
 import { createFrameBridgeParent, urlValuesOf, type FrameBridgeParent } from './frame-bridge/parent';
-import { STORY_FRAME_HASH_MESSAGE, STORY_READER_MODE_MESSAGE, STORY_URL_VALUES_MESSAGE } from './contract';
-import { FRAME_ALLOW, FRAME_SANDBOX, FRAME_SANDBOX_NO_POPUPS } from './frame-markup';
+import { STORY_FRAME_HASH_MESSAGE, STORY_READER_MODE_MESSAGE, STORY_URL_VALUES_MESSAGE, type FrameLinks } from './contract';
+import { FRAME_ALLOW, frameSandbox } from './frame-markup';
 import { keepFrameSession } from './frame-session';
 import { answerFrameNavigation } from './frame-navigation';
 import { followHtmlVersion } from './follow-version';
@@ -82,6 +88,10 @@ export interface MountDocumentOptions {
   acting?: MountActing;
   /** false: the frame may not open a window or tab by itself (see the header). Default true. */
   popups?: boolean;
+  /** false: the frame may not load another document in the whole tab (see the header). Default true. */
+  topNavigation?: boolean;
+  /** The query a reader's link to one of the app's documents carries from the browser's own menu (see the header). */
+  linkSearch?: string;
 }
 /** A group, by id, and the role to act at in it (contracts acting). */
 export interface MountActing { group: string; role: ActingRole }
@@ -101,6 +111,10 @@ export interface MountedDocument {
   readonly acting: MountActing | null;
   /** Whether the frame may open a window or tab by itself (its sandbox's popup permissions). */
   readonly popups: boolean;
+  /** Whether the frame may load another document in the whole tab (its sandbox's top navigation). */
+  readonly topNavigation: boolean;
+  /** The query its links carry from the browser's own menu, or null. */
+  readonly linkSearch: string | null;
   setMode(mode: Mode): void;
   setDesignSystem(name: string, mode: Mode): void;
   /** Select the node `[data-af-id=path]` (null clears); `reveal` scrolls it into view. Answered by `af-document-selection`. */
@@ -161,6 +175,13 @@ function mountActing(options: MountDocumentOptions): MountActing | null {
   return acting;
 }
 const actingHeadersOf = (acting: MountActing | null): Record<string, string> => acting ? { [ACTING_HEADER]: `${acting.group}; role=${acting.role}` } : {};
+/** What a mount keeps from its frame, and tells it of its links (contract FrameLinks): see the header. */
+function containment(options: { popups?: boolean; topNavigation?: boolean; linkSearch?: string }) {
+  const popups = options.popups !== false, topNavigation = options.topNavigation !== false;
+  const linkSearch = typeof options.linkSearch === 'string' && options.linkSearch.replace(/^\?/, '') ? options.linkSearch.replace(/^\?/, '') : null;
+  const links: FrameLinks = { ...(!popups || !topNavigation ? { contained: true as const } : {}), ...(linkSearch ? { search: linkSearch } : {}) };
+  return { popups, topNavigation, linkSearch, sandbox: frameSandbox({ popups, topNavigation }), links: Object.keys(links).length ? links : undefined };
+}
 
 /** Mount document `id` into `container`. Rejects with a HostShellError when it cannot. */
 export async function mountDocument(container: HTMLElement, options: MountDocumentOptions, win: Window = window, hooks: MountDocumentHooks = {}): Promise<MountedDocument> {
@@ -181,8 +202,8 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   const nonceListeners = new Set<(nonce: string) => void>();
 
   const frame = doc.createElement('iframe');
-  const popups = options.popups !== false;
-  frame.setAttribute('sandbox', popups ? FRAME_SANDBOX : FRAME_SANDBOX_NO_POPUPS);
+  const kept = containment(options);
+  frame.setAttribute('sandbox', kept.sandbox);
   frame.setAttribute('allow', FRAME_ALLOW);
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.title = options.title ?? 'Document';
@@ -195,7 +216,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   let shown: {user:string;group:string} | undefined;
   const bridge = createFrameBridgeParent({
     win, frame, frameOrigin: origin, id,
-    editId: () => first.editId, source: () => null,
+    editId: () => first.editId, source: () => null, links: kept.links,
     // Acting, the page's relayed requests ask at that access too.
     ...(acting ? { appFetch: (path: string, init: RequestInit) => {
       const headers = new Headers(init.headers);
@@ -244,6 +265,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
     win, frame, frameOrigin: origin,
     navigate: (path) => { if (emit('af-document-navigate', { path }, true)) win.location.assign(path); },
     openTab: (path) => emit('af-document-open', { path }, true),
+    openOutside: (href, newTab) => emit('af-document-outside', { href, newTab }, true),
   });
   const reload = () => { void remint(id).then((src) => { if (src) frame.src = src; }); };
   const followVersion = (version: number, live = 0) => followHtmlVersion({
@@ -273,7 +295,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   }, () => emit('af-document-comments-unavailable', {}));
 
   return {
-    frame, origin, bridge, acting: acting ? { ...acting } : null, popups,
+    frame, origin, bridge, acting: acting ? { ...acting } : null, popups: kept.popups, topNavigation: kept.topNavigation, linkSearch: kept.linkSearch,
     get revision() { return revision; },
     setMode(next) { mode = next; bridge.send({ type: STORY_READER_MODE_MESSAGE, mode: next }); comments?.setMode(next); },
     setDesignSystem: (name, mode) => bridge.send({ type: 'mx:design-system', name, mode }),
@@ -322,6 +344,10 @@ export interface MountDraftOptions {
   acting?: MountActing;
   /** false: the frame may not open a window or tab by itself (see the header). Default true. */
   popups?: boolean;
+  /** false: the frame may not load another document in the whole tab (see the header). Default true. */
+  topNavigation?: boolean;
+  /** The query a reader's link to one of the app's documents carries from the browser's own menu (see the header). */
+  linkSearch?: string;
 }
 export interface MountedDraft {
   readonly frame: HTMLIFrameElement;
@@ -335,6 +361,10 @@ export interface MountedDraft {
   readonly acting: MountActing | null;
   /** Whether the frame may open a window or tab by itself (its sandbox's popup permissions). */
   readonly popups: boolean;
+  /** Whether the frame may load another document in the whole tab (its sandbox's top navigation). */
+  readonly topNavigation: boolean;
+  /** The query its links carry from the browser's own menu, or null. */
+  readonly linkSearch: string | null;
   setMode(mode: Mode): void;
   setDesignSystem(name: string, mode: Mode): void;
   setInset(px: number): void;
@@ -380,8 +410,8 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
   const label = new URL(origin).hostname.split('.')[0]!;
   const emit = (name: string, detail: unknown, cancelable = false) => container.dispatchEvent(new (win as unknown as typeof globalThis).CustomEvent(name, { detail, cancelable }));
   const frame = container.ownerDocument.createElement('iframe');
-  const popups = options.popups !== false;
-  frame.setAttribute('sandbox', popups ? FRAME_SANDBOX : FRAME_SANDBOX_NO_POPUPS);
+  const kept = containment(options);
+  frame.setAttribute('sandbox', kept.sandbox);
   frame.setAttribute('allow', FRAME_ALLOW);
   frame.setAttribute('referrerpolicy', 'no-referrer');
   frame.title = options.title ?? 'Draft';
@@ -403,7 +433,7 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
   };
   const bridge = createFrameBridgeParent({
     win, frame, frameOrigin: origin, id,
-    editId: () => '', source: () => null, appFetch: relay,
+    editId: () => '', source: () => null, appFetch: relay, links: kept.links,
     htmlContext: () => ({ revision: 'draft', readOnly: true }),
     // Every new controller (a reload starts one) is granted Comment again: a grant does not outlive its document.
     onReady: (nonce) => { if (nonce && options.comments) bridge.send({ type: 'mx:selection-actions', edit: false, annotate: true, select: false }); if (nonce) emit('af-document-ready', { nonce }); },
@@ -423,9 +453,9 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
     catch (error) { emit('af-draft-unavailable', { code: error instanceof HostShellError ? error.code : 'unavailable', message: error instanceof Error ? error.message : '' }); return null; }
   };
   const stopSession = keepFrameSession({ win, frame, origin, id, remint });
-  const stopNavigation = answerFrameNavigation({ win, frame, frameOrigin: origin, navigate: (path) => emit('af-document-navigate', { path }), openTab: (path) => emit('af-document-open', { path }, true) });
+  const stopNavigation = answerFrameNavigation({ win, frame, frameOrigin: origin, navigate: (path) => emit('af-document-navigate', { path }), openTab: (path) => emit('af-document-open', { path }, true), openOutside: (href, newTab) => emit('af-document-outside', { href, newTab }, true) });
   return {
-    frame, origin, bridge, connections: first.connections, liveSql: first.liveSql, acting: acting ? { ...acting } : null, popups,
+    frame, origin, bridge, connections: first.connections, liveSql: first.liveSql, acting: acting ? { ...acting } : null, popups: kept.popups, topNavigation: kept.topNavigation, linkSearch: kept.linkSearch,
     setMode: (mode) => bridge.send({ type: STORY_READER_MODE_MESSAGE, mode }),
     setDesignSystem: (name, mode) => bridge.send({ type: 'mx:design-system', name, mode }),
     setInset: (px) => bridge.setTopInset(px),

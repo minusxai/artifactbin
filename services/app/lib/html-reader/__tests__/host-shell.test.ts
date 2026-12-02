@@ -355,8 +355,41 @@ describe('a host page that keeps the frame from opening windows itself (`popups:
     mounted.destroy();
     const plain = await mountDocument(container, { id: w.privatePage }, win);
     expect(plain.frame.getAttribute('sandbox')).toBe(FRAME_SANDBOX);
-    expect(plain.popups).toBe(true);
+    expect([plain.popups, plain.topNavigation, plain.linkSearch]).toEqual([true, true, null]);
     plain.destroy();
+  });
+});
+
+describe('a host page that keeps the frame from leaving by itself (`topNavigation: false`) and carries a query on its links (`linkSearch`)', () => {
+  it('frames the document without top navigation, tells the frame so with the query when it attaches, and hears a link to another site', async () => {
+    const w = world();
+    const { win, container } = hostPage(session(w.owner));
+    const mounted = await mountDocument(container, { id: w.privatePage, popups: false, topNavigation: false, linkSearch: '?group=g1&as=member' }, win);
+    expect(mounted.frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-downloads');
+    expect([mounted.popups, mounted.topNavigation, mounted.linkSearch]).toEqual([false, false, 'group=g1&as=member']);
+    // The frame learns it when the bridge attaches: before its link listener exists, so no link is ever missed.
+    const posted: Array<{ payload?: { kind?: string; links?: unknown } }> = [];
+    const frameWindow = mounted.frame.contentWindow!;
+    frameWindow.postMessage = ((message: never) => { posted.push(message); }) as Window['postMessage'];
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'hello' } }, origin: mounted.origin, source: frameWindow }));
+    expect(posted.find((entry) => entry.payload?.kind === 'attach')?.payload?.links).toEqual({ contained: true, search: 'group=g1&as=member' });
+    // A link to another site the reader followed: the host hears it, and may take it; left to it, the page opens it.
+    const outside: Array<{ href: string; newTab: boolean }> = [];
+    const opened: unknown[][] = [];
+    win.open = ((...args: unknown[]) => { opened.push(args); return null; }) as typeof win.open;
+    let take = true;
+    container.addEventListener('af-document-outside', (event) => { outside.push((event as CustomEvent<{ href: string; newTab: boolean }>).detail); if (take) event.preventDefault(); });
+    const ask = (data: Record<string, unknown>) => win.dispatchEvent(new win.MessageEvent('message', { data: { type: STORY_NAVIGATE_MESSAGE, ...data }, origin: mounted.origin, source: frameWindow }));
+    ask({ href: 'https://elsewhere.test/x?y=1', outside: true });
+    ask({ href: 'https://elsewhere.test/t', outside: true, newTab: true });
+    // Not another site: the app's own origin, a path, another scheme.
+    for (const href of [`${win.location.origin}/a/x`, '/a/x', 'javascript:alert(1)']) ask({ href, outside: true, newTab: true });
+    expect(outside).toEqual([{ href: 'https://elsewhere.test/x?y=1', newTab: false }, { href: 'https://elsewhere.test/t', newTab: true }]);
+    expect(opened).toEqual([]);
+    take = false;
+    ask({ href: 'https://elsewhere.test/t', outside: true, newTab: true });
+    expect(opened).toEqual([['https://elsewhere.test/t', '_blank', 'noopener']]);
+    mounted.destroy();
   });
 });
 
