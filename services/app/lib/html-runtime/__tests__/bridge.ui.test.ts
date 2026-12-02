@@ -432,3 +432,60 @@ describe('the reader\'s place while a new version replaces the document', () => 
     bridge.dispose();
   });
 });
+it('an attach that arrives while the document is still parsing starts the bridge once its body exists, comments on, and its reads and app links go out', async () => {
+  const location = window.location;
+  vi.stubGlobal('__AF_RUNTIME_CONFIG__', { pageId: 'p1', revision: '3', backends: ['orders'], appOrigin: 'https://platform.example', annotationObservation: 'imported-source-v1' });
+  vi.stubGlobal('window', { parent: {} });
+  const runtime = await import('../browser-client');
+  const { openFrameDoor } = await import('../frame-door');
+  const reader = document.createElement('iframe'); document.body.append(reader);
+  const doc = reader.contentDocument!, readerWindow = reader.contentWindow!;
+  // Mid-parse: the core in <head> has run, the parser has not reached <body>.
+  doc.body.remove();
+  let readyState: DocumentReadyState = 'loading';
+  Object.defineProperty(doc, 'readyState', { configurable: true, get: () => readyState });
+  const navigations: unknown[] = [], opened: unknown[] = [], posts: Array<{ kind: string; [key: string]: unknown }> = [];
+  const KEY = 'k'.repeat(24);
+  class FakeEvent { stopped = false; stopImmediatePropagation() { this.stopped = true; } }
+  class FakeMessageEvent extends FakeEvent {
+    readonly isTrusted = true;
+    constructor(private readonly init: { data: unknown; origin: string; source: unknown }) { super(); }
+    get data() { return this.init.data; } get origin() { return this.init.origin; } get source() { return this.init.source; }
+  }
+  const parent = { postMessage: (message: unknown) => {
+    const envelope = message as { type?: string; key?: string; payload?: { kind: string } };
+    if (envelope?.type === 'mx:frame-bridge') { if (envelope.key === KEY) posts.push(envelope.payload as { kind: string }); } else navigations.push(message);
+  } };
+  const messageListeners: Array<(event: unknown) => void> = [];
+  // The door's window (its message dispatch is the browser's, as in frame-door.test); the bridge runs in the iframe's real document.
+  const win = new Proxy(readerWindow, { get: (target, key) => key === 'parent' ? parent : key === 'top' ? { location: { href: '' } } : key === 'location' ? location
+    : key === 'open' ? (...args: unknown[]) => { opened.push(args); return null; } : key === 'MessageEvent' ? FakeMessageEvent : key === 'Event' ? FakeEvent
+      : key === 'addEventListener' ? (type: string, listener: (event: unknown) => void, options?: unknown) => { if (type === 'message' && options === true) messageListeners.push(listener); else readerWindow.addEventListener(type, listener as EventListener, options as AddEventListenerOptions); }
+        : typeof Reflect.get(target, key, target) === 'function' ? Reflect.get(target, key, target).bind(target) : Reflect.get(target, key, target) });
+  const close = openFrameDoor(win, 'https://platform.example', async () => runtime);
+  bridges.push({ dispose: close });
+  const settle = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)); };
+  // An author's read starts before the page attaches; the parent attaches on the door's hello, before the body exists.
+  const read = Promise.resolve(runtime.sql`select total from orders`);
+  for (const listener of messageListeners) listener(new FakeMessageEvent({ data: { type: 'mx:frame-bridge', key: KEY, payload: { kind: 'attach', id: 'p1', editId: '3', source: null } }, origin: 'https://platform.example', source: parent }));
+  await settle();
+  expect(posts.filter((payload) => payload.kind === 'error')).toEqual([]);
+  expect(posts.filter((payload) => payload.kind === 'ready' || payload.kind === 'fetch')).toEqual([]);
+  // The parser reaches the body: the bridge starts and the read goes out through the relay.
+  doc.documentElement.append(doc.createElement('body'));
+  readyState = 'interactive'; doc.dispatchEvent(new Event('readystatechange'));
+  await settle();
+  expect(posts.filter((payload) => payload.kind === 'error')).toEqual([]);
+  expect(posts.filter((payload) => payload.kind === 'ready')).toHaveLength(1);
+  const fetch = posts.find((payload) => payload.kind === 'fetch')!;
+  expect(fetch.path).toBe('/api/artifacts/p1/sql');
+  for (const listener of messageListeners) listener(new FakeMessageEvent({ data: { type: 'mx:frame-bridge', key: KEY, payload: { kind: 'fetch-result', call: fetch.call, status: 200, headers: {}, body: JSON.stringify({ rows: [{ total: 9 }], columns: [{ name: 'total', type: 'number' }] }) } }, origin: 'https://platform.example', source: parent }));
+  expect(await read).toMatchObject([{ total: 9 }]);
+  // App links follow through the app page, in this tab and in a new one.
+  doc.body.innerHTML = '<a href="https://platform.example/a/other">Other</a><a target="_blank" href="/a/next">Next</a>';
+  const [other, next] = [...doc.querySelectorAll('a')];
+  const click = new MouseEvent('click', { bubbles: true, cancelable: true, composed: true }); other!.dispatchEvent(click);
+  next!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true }));
+  expect(click.defaultPrevented).toBe(true);
+  expect(navigations).toEqual([{ type: 'mx:navigate', href: '/a/other' }, { type: 'mx:navigate', href: '/a/next', newTab: true }]);
+});

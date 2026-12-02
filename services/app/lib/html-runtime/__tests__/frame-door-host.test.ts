@@ -44,7 +44,7 @@ it('opens a bridge session only for its parent on the app origin it was served w
   }
   const listeners: Array<(event: unknown) => void> = [];
   const parent = { postMessage() {} };
-  const frame = { parent, MessageEvent: FakeMessageEvent, Event: FakeEvent, addEventListener: (_type: string, listener: (event: unknown) => void) => listeners.push(listener), removeEventListener() {} };
+  const frame = { parent, MessageEvent: FakeMessageEvent, Event: FakeEvent, document: { readyState: 'complete' }, addEventListener: (_type: string, listener: (event: unknown) => void) => listeners.push(listener), removeEventListener() {} };
   let started = 0;
   const close = openFrameDoor(frame as unknown as Window, config.appOrigin, async () => { started++; return { startFrameBridge: () => ({ receive() {}, dispose() {} }) }; });
   const attach = { type: STORY_FRAME_BRIDGE_MESSAGE, key: 'k'.repeat(24), payload: { kind: 'attach', id, editId: '', source: null } };

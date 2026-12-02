@@ -23,7 +23,7 @@ describe('the frame door envelope', () => {
  */
 describe('the door keeps region sessions out of the author\'s reach', () => {
   const APP = 'https://app.example';
-  function frame() {
+  function frame(document: { readyState: string; addEventListener?: unknown; removeEventListener?: unknown } = { readyState: 'complete' }) {
     const parentPosts: [unknown, string][] = [];
     const parent = { postMessage: (message: unknown, origin: string) => { parentPosts.push([message, origin]); } };
     class FakeEvent { stopped = false; stopImmediatePropagation() { this.stopped = true; } }
@@ -35,7 +35,7 @@ describe('the door keeps region sessions out of the author\'s reach', () => {
     }
     const listeners: { type: string; listener: (event: unknown) => void }[] = [];
     const win = {
-      parent, MessageEvent: FakeMessageEvent, Event: FakeEvent,
+      parent, MessageEvent: FakeMessageEvent, Event: FakeEvent, document,
       addEventListener: (type: string, listener: (event: unknown) => void) => { listeners.push({ type, listener }); },
       removeEventListener: (type: string, listener: (event: unknown) => void) => { const at = listeners.findIndex((entry) => entry.type === type && entry.listener === listener); if (at >= 0) listeners.splice(at, 1); },
     };
@@ -44,11 +44,12 @@ describe('the door keeps region sessions out of the author\'s reach', () => {
       for (const { type, listener } of [...listeners]) { if (event.stopped) break; if (type === 'message') listener(event); }
     };
     const received: { kind: string }[] = [];
+    const started: unknown[] = [];
     let post: ((payload: unknown) => void) | null = null;
     const close = openFrameDoor(win as unknown as Window, APP, async () => ({
-      startFrameBridge: (options) => { post = options.post as (payload: unknown) => void; return { receive: (payload) => { received.push(payload); }, dispose() {} }; },
+      startFrameBridge: (options) => { started.push(options.attach); post = options.post as (payload: unknown) => void; return { receive: (payload) => { received.push(payload); }, dispose() {} }; },
     }));
-    return { win, dispatch, received, parentPosts, close, post: (payload: unknown) => post!(payload) };
+    return { win, dispatch, received, started, parentPosts, close, post: (payload: unknown) => post!(payload) };
   }
   const KEY = 'k'.repeat(24);
   const envelope = (payload: unknown, key: unknown = KEY) => ({ type: STORY_FRAME_BRIDGE_MESSAGE, key, payload });
@@ -79,6 +80,27 @@ describe('the door keeps region sessions out of the author\'s reach', () => {
     // Messages that are not envelopes are the author's own business.
     f.dispatch({ type: 'author-message' }, { source: f.win, origin: 'https://page.example' });
     expect(seenByAuthor).toEqual([{ type: 'author-message' }]);
+    f.close();
+  });
+
+  it('an attach while the document is still parsing starts the bridge once parsing ends, for the session current then only', async () => {
+    let parsed: (() => void) | null = null;
+    const document = { readyState: 'loading', addEventListener: (_type: string, listener: () => void) => { parsed = listener; }, removeEventListener: () => { parsed = null; } };
+    const f = frame(document);
+    const first = { kind: 'attach', id: 'p1', editId: '1', source: null }, second = { ...first, editId: '2' };
+    f.dispatch(envelope(first));
+    await settle();
+    f.dispatch(envelope({ kind: 'detach' }));
+    f.dispatch(envelope(second, 'h'.repeat(24)));
+    f.dispatch(envelope(session, 'h'.repeat(24)));
+    await settle();
+    expect(f.started).toEqual([]);
+    document.readyState = 'interactive';
+    parsed!();
+    await settle();
+    expect(f.started).toEqual([second]);
+    expect(f.received).toEqual([session]);
+    expect(parsed).toBe(null);
     f.close();
   });
 });
