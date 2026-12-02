@@ -1,7 +1,7 @@
 /** Every document on its own origin: the APP__PAGES_HOST setting and the hostname ⇄ id mapping. */
 import { describe, expect, it } from 'vitest';
 import { parsePagesHost, requirePagesHost } from '@/lib/platform/config';
-import { idFromPagesHost, idFromPagesLabel, idFromPagesOrigin, isPagesApexHost, pagesCookieName, pagesFrameUrl, pagesLabel, pagesOriginFor, pagesSiteFor, withoutPagesTicket } from '@/lib/http/pages-origin';
+import { idFromPagesHost, idFromPagesLabel, idFromPagesOrigin, isPagesApexHost, pagesActingKey, pagesAddressOfHost, pagesAddressOfOrigin, pagesCookieName, pagesFrameUrl, pagesLabel, pagesOriginFor, pagesSiteFor, withoutPagesTicket } from '@/lib/http/pages-origin';
 
 const prod = pagesSiteFor('pages.example.com', 'https://app.example.com')!;
 const dev = pagesSiteFor('lvh.me', 'http://app.lvh.me:11001')!;
@@ -42,6 +42,19 @@ describe('the hostname ⇄ id mapping', () => {
     expect(withoutPagesTicket('?$a=1&_pt=x&b=%20c')).toBe('?$a=1&b=%20c');
     expect(withoutPagesTicket('?_pt=x')).toBe('');
     expect(withoutPagesTicket('')).toBe('');
+  });
+  it('serves each acting access at an origin of its own, keyed by a hash of the group and role, and reads it back', () => {
+    const member = { groupId: 'grp_squad', role: 'member' }, admin = { groupId: 'grp_squad', role: 'admin' };
+    const own = pagesOriginFor('Ab3xK9', prod), asMember = pagesOriginFor('Ab3xK9', prod, member);
+    expect(asMember).toBe(`https://416233784b39-${pagesActingKey(member)}.pages.example.com`);
+    expect(new Set([own, asMember, pagesOriginFor('Ab3xK9', prod, admin), pagesOriginFor('Ab3xK9', prod, { groupId: 'grp_other', role: 'member' })]).size).toBe(4);
+    expect(asMember).not.toContain('grp_squad');
+    expect(pagesAddressOfOrigin(asMember, prod)).toEqual({ id: 'Ab3xK9', key: pagesActingKey(member) });
+    expect(pagesAddressOfOrigin(own, prod)).toEqual({ id: 'Ab3xK9', key: null });
+    expect(idFromPagesOrigin(asMember, prod)).toBe('Ab3xK9');
+    // Anything else under the pages host names no document: a short or foreign key, or a draft's label.
+    for (const host of ['416233784b39-abc.pages.example.com', '416233784b39-zzzzzzzzzzzzzzzz.pages.example.com', '416233784b39--0123456789abcdef.pages.example.com', 'draft-abcdefghijklmnopqrstuvwxyz.pages.example.com'])
+      expect(pagesAddressOfHost(host, prod), host).toBeNull();
   });
   it('round-trips every id shape and survives the browser lowercasing the host', () => {
     for (const id of ['Ab3xK9', 'zzzzzz', 'A1B2C3D4E5F6']) {

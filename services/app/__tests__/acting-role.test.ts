@@ -388,6 +388,100 @@ describe('a document frame at the acting access',()=>{
   expect(back.document!.status).toBe(200);
   expect((await pagesSessionOf(valueOf(back.cookie)))?.acting).toBeNull();
  });
+
+ /**
+  * A browser's cookie jar for the pages origins: host-only, so each origin holds its own cookie, and a frame's requests send
+  * the one its origin holds. Two mounts of one document in one browser (two tabs) share the jar.
+  */
+ const browser=(s:Setting)=>{
+  const jar=new Map<string,string>();
+  const keep=(origin:string,response:Response)=>{const set=/^([^;]+)/.exec(response.headers.get('set-cookie')??'')?.[1];if(set)jar.set(origin,set);};
+  return {jar,
+   /** Mount `id` as `who`, at `acting` or her own access: the frame's first load, on the origin the frame route names. */
+   async mount(who:Caller,id:string,acting?:string){
+    const frame=await send(s.host,who,'GET',`/api/page/frame/${id}`,undefined,{session:true,...(acting===undefined?{}:{acting})});
+    expect(frame.status,JSON.stringify(frame.body)).toBe(200);
+    const origin=String(frame.body!.origin),held=jar.get(origin);
+    const served=await s.host.fetch(new Request(String(frame.body!.src),held?{headers:{cookie:held}}:{}));
+    keep(origin,served);
+    return {origin,status:served.status,text:await served.text()};
+   },
+   /** A later read of the mounted document on its own origin, with the cookie the jar holds there. */
+   async read(origin:string){const held=jar.get(origin);const served=await s.host.fetch(new Request(origin+'/',held?{headers:{cookie:held}}:{}));keep(origin,served);return {status:served.status,text:await served.text()};},
+  };
+ };
+
+ it('two mounts of one document in one browser, her own and a Member\'s, each read at exactly its own access, whichever mounted last',async()=>{
+  const s=await setting();
+  const tabs=browser(s);
+  const own=await tabs.mount(s.eve,s.pages.squad);
+  const asMember=await tabs.mount(s.eve,s.pages.squad,member(s.squad));
+  expect(own.text).toContain('Squad page');
+  expect(asMember.text).toContain('Squad page');
+  // Each access is its own origin, so its own cookie: neither mount can replace or read through the other's session.
+  expect(asMember.origin).not.toBe(own.origin);
+  expect((await pagesSessionOf(valueOf(tabs.jar.get(own.origin)!)))?.acting).toBeNull();
+  expect((await pagesSessionOf(valueOf(tabs.jar.get(asMember.origin)!)))?.acting).toEqual({groupId:s.squad.id,role:'member'});
+  // The page moves beside Squad: her own access reads it, a Member of Squad's does not.
+  const aside=await beside(s);
+  await sql('UPDATE artifacts SET group_id=$2 WHERE id=$1',[s.pages.squad,aside.group.id]);
+  const check=async()=>{
+   expect((await tabs.read(own.origin)).text).toContain('Squad page');
+   expect((await tabs.read(asMember.origin)).text).not.toContain('Squad page');
+  };
+  await check();
+  // Her own tab mounts again: the Member's tab still reads as the Member, never at her own access.
+  await sql('UPDATE artifacts SET group_id=$2 WHERE id=$1',[s.pages.squad,s.squad.id]);
+  expect((await tabs.mount(s.eve,s.pages.squad)).origin).toBe(own.origin);
+  await sql('UPDATE artifacts SET group_id=$2 WHERE id=$1',[s.pages.squad,aside.group.id]);
+  await check();
+  // The Member's tab mounts again: her own tab still reads at her own access.
+  await sql('UPDATE artifacts SET group_id=$2 WHERE id=$1',[s.pages.squad,s.squad.id]);
+  expect((await tabs.mount(s.eve,s.pages.squad,member(s.squad))).origin).toBe(asMember.origin);
+  await sql('UPDATE artifacts SET group_id=$2 WHERE id=$1',[s.pages.squad,aside.group.id]);
+  await check();
+  // A session read on another access's origin is no one's there, never its own access: it fails closed both ways.
+  await sql('UPDATE artifacts SET group_id=$2 WHERE id=$1',[s.pages.squad,s.squad.id]);
+  const across=async(cookieOf:string,at:string)=>(await s.host.fetch(new Request(at+'/',{headers:{cookie:tabs.jar.get(cookieOf)!}}))).text();
+  expect(await across(own.origin,asMember.origin)).not.toContain('Squad page');
+  expect(await across(asMember.origin,own.origin)).not.toContain('Squad page');
+  // A ticket is spent only on the origin it names: an own frame's first URL moved onto the Member's origin buys nothing.
+  const frame=await send(s.host,s.eve,'GET',`/api/page/frame/${s.pages.squad}`,undefined,{session:true});
+  const moved=String(frame.body!.src).replace(own.origin,asMember.origin);
+  const served=await s.host.fetch(new Request(moved));
+  expect(await served.text()).not.toContain('Squad page');
+  expect(served.headers.get('set-cookie')).toBeNull();
+ });
+ it('no request another origin starts reads a mount\'s session: a sibling access\'s calls, navigations and subresources read as no one',async()=>{
+  const s=await setting();
+  const tabs=browser(s);
+  const own=await tabs.mount(s.eve,s.pages.squad);
+  const asMember=await tabs.mount(s.eve,s.pages.squad,member(s.squad));
+  const ownCookie=tabs.jar.get(own.origin)!,memberCookie=tabs.jar.get(asMember.origin)!;
+  const ask=async(url:string,headers:Record<string,string>)=>{const served=await s.host.fetch(new Request(url,{headers}));const text=served.headers.get('content-type')?.includes('event-stream')?'':await served.text();await served.body?.cancel().catch(()=>{});return {status:served.status,text};};
+  // Its own requests read it: the page and a door (the live stream).
+  expect((await ask(own.origin+'/',{cookie:ownCookie,'sec-fetch-site':'same-origin'})).text).toContain('Squad page');
+  expect((await ask(`${own.origin}/a/${s.pages.squad}/events`,{cookie:ownCookie,'sec-fetch-site':'same-origin'})).status).toBe(200);
+  // A credentialed call from the other access's origin is refused, both ways.
+  expect((await ask(`${own.origin}/a/${s.pages.squad}/events`,{cookie:ownCookie,origin:asMember.origin})).status).toBe(403);
+  expect((await ask(`${asMember.origin}/a/${s.pages.squad}/events`,{cookie:memberCookie,origin:own.origin})).status).toBe(403);
+  // The Member's document navigating its frame onto her own origin, with or without a ticket of its own making: no one.
+  for(const path of ['/','/?_pt=madeupticketvalue0000']){
+   const navigated=await ask(own.origin+path,{cookie:ownCookie,'sec-fetch-site':'same-site','sec-fetch-mode':'navigate','sec-fetch-dest':'iframe'});
+   expect(navigated.text,path).not.toContain('Squad page');
+  }
+  // A subresource it loads from her own origin (no Origin header): no one.
+  expect((await ask(`${own.origin}/a/${s.pages.squad}/events`,{cookie:ownCookie,'sec-fetch-site':'same-site'})).status).not.toBe(200);
+  // A repeat view's redirect sends the frame on to the clean address once, from the app: that one load reads the session.
+  const frame=await send(s.host,s.eve,'GET',`/api/page/frame/${s.pages.squad}`,undefined,{session:true});
+  const repeat=await s.host.fetch(new Request(String(frame.body!.src),{headers:{cookie:ownCookie,'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate'}}));
+  expect(repeat.status).toBe(302);
+  const renewed=/^([^;]+)/.exec(repeat.headers.get('set-cookie')??'')![1]!;
+  const clean=new URL(repeat.headers.get('location')!,own.origin).href;
+  const sent={cookie:renewed,'sec-fetch-site':'cross-site','sec-fetch-mode':'navigate','sec-fetch-dest':'iframe'};
+  expect((await ask(clean,sent)).text).toContain('Squad page');
+  expect((await ask(clean,sent)).text).not.toContain('Squad page');
+ });
 });
 
 describe('the header refuses 400 wherever it cannot be applied',()=>{

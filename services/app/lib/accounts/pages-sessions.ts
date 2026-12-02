@@ -29,7 +29,9 @@
  * the acting group and role in its ticket and in the session it buys (`acting`). The document's origin hands it to the
  * request resolver with the request (server/pages-host, lib/http `markPagesRequest`), which applies it exactly as the
  * header, checking it again on every request: a session whose acting no longer stands reads as no one, never as the
- * person in full. One pages cookie per document per browser: a frame of the same document at another access replaces it.
+ * person in full. Each access is its own origin (lib/http pages-origin), so its own pages cookie: a frame of the same
+ * document at another access never replaces or reads through this one's, and a session presented at another access's origin
+ * is no one's there (server/pages-host).
  */
 import crypto from 'node:crypto';
 import { createCodeStore } from '@artifactbin/utils/codes';
@@ -222,6 +224,22 @@ export async function exchangePagesTicket(ticket: string, exchange: PagesExchang
   });
   if (!spent) return redeemedAgain(ticket, binding, held, now);
   return session ? { cookie, ...session, repeat } : null;
+}
+
+/**
+ * THE CLEAN LOAD A REPEAT VIEW IS SENT ON TO (server/pages-host): the one request to the document's clean address that
+ * another origin started (the redirect's chain began at the app) and that still reads the session — noted for the new
+ * cookie as the redirect is answered, and claimed once, within REDEEM_AGAIN_MS.
+ */
+const CLEAN_LOAD_KIND = 'pages_clean_load';
+export async function notePagesCleanLoad(cookie: string, now = Date.now()): Promise<void> {
+  const store = await codes(), noted = () => store.peekByHash({ kind: CLEAN_LOAD_KIND, code: cookie, now });
+  // A repeat view asked again (its response was lost) sends the browser on with the same cookie: one note serves both.
+  if (await noted()) return;
+  await store.issue({ kind: CLEAN_LOAD_KIND, secret: cookie, ttlMs: REDEEM_AGAIN_MS, now }).catch(async (error: unknown) => { if (!await noted()) throw error; });
+}
+export async function claimPagesCleanLoad(cookie: string | null | undefined, now = Date.now()): Promise<boolean> {
+  return !!cookie && SECRET.test(cookie) && !!await (await codes()).claimByHash({ kind: CLEAN_LOAD_KIND, code: cookie, now });
 }
 
 /** The session a spent ticket bought, for the browser that spent it (the same cookie presented), within the window — or null. */

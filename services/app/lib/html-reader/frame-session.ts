@@ -69,9 +69,11 @@ export function keepFrameSession(options: FrameSessionOptions): () => void {
     const data = event.data as { type?: unknown; payload?: { kind?: unknown } } | null;
     // `ready` answers an attach to this document's door, so it proves the door opened just as `hello` does — and it
     // still arrives when this watchdog started (lazily) after the door's hello, which would otherwise make the served
-    // document's own first load look like a silent reload and re-navigate the frame, re-sending every query.
+    // document's own first load look like a silent reload and re-navigate the frame, re-sending every query. Only
+    // before the first load, though: a document's ready usually lands after its own load event, and counted then it
+    // would vouch for whatever the frame loads next (its own script navigating it somewhere silent).
     const kind = data && typeof data === 'object' && data.type === STORY_FRAME_BRIDGE_MESSAGE ? data.payload?.kind : undefined;
-    if (kind === 'hello' || kind === 'ready') lastHello = lastMessage;
+    if (kind === 'hello' || (kind === 'ready' && previousLoad === -Infinity)) lastHello = lastMessage;
   };
   const onLoad = () => {
     clearTimeout(timer);

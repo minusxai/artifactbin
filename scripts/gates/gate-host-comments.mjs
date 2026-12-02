@@ -9,7 +9,9 @@
  *      rail in the shell's panel, reads Alice's thread and replies; Alice, rail closed, is told of one unread thread;
  *   3. Alice resolves it from her rail; Bob's count goes back to 0, live;
  *   4. Carol, signed in on a document whose link grants viewing only, selects and right-clicks: no actions are offered;
- *   5. the rail wears the shell's theme tokens, light and dark.
+ *   5. the rail wears the shell's theme tokens, light and dark;
+ *   6. Alice views a page of her group as one of its Members and back, over and again in one browser, and in two tabs at
+ *      once: each mount's frame shows the page at exactly the mount's access, on that access's own origin, never blank.
  *
  * Boots its own production server (dist/server.mjs, `npm run build` first) with the fixture shell, unless the base it is
  * handed already serves pages and that shell.
@@ -139,6 +141,46 @@ try {
   check(await offered() !== true, 'a signed-in viewer selecting words gets no selection toolbar');
   await C.frame.locator('[data-af-id="title"]').click({ button: 'right' });
   check(await offered() !== true, 'nor a context menu of actions');
+
+  // 6. Viewing as a Member and back, in one browser: one pages session per document, replaced by each mount's own.
+  const { id: group } = await send(alice.cookie, 'POST', '/api/groups', { handle: `hc_${stamp}`, name: 'Plan team' });
+  const { id: plan } = await send(alice.cookie, 'POST', '/api/my/artifacts', { title: 'Team plan', html: page('Team plan', 'Hiring resumes in spring.'), destination: { type: 'group', id: group }, visibility: 'private' });
+  const views = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await views.addCookies(alice.cookie.split('; ').map((pair) => { const at = pair.indexOf('='); return { name: pair.slice(0, at), value: pair.slice(at + 1), url: BASE }; }));
+  const tab = await views.newPage();
+  tab.on('pageerror', (error) => check.note(`page error: ${error.message}`));
+  for (const [step, asMember] of [['her own', false], ['as a Member', true], ['her own again', false], ['her own, a repeat view', false], ['as a Member again', true], ['as a Member, a repeat view', true], ['her own once more', false]]) {
+    await tab.goto('about:blank');
+    await tab.goto(`${BASE}/a/${plan}${asMember ? `#acting=${encodeURIComponent(group)}:member` : ''}`);
+    const shown = await tab.frameLocator('#doc iframe').locator('[data-af-id="p1"]').waitFor({ timeout: 15_000 }).then(() => true, () => false);
+    const mounted = await tab.evaluate(() => window.hostDocument?.acting ?? null).catch(() => undefined);
+    check(shown, `${step}: the frame shows the page`);
+    check(JSON.stringify(mounted) === JSON.stringify(asMember ? { group, role: 'member' } : null), `${step}: the mount is at that access (${JSON.stringify(mounted)})`);
+  }
+  // Two tabs of the same page in that browser, her own and a Member's, each mounting again in turn: each frame is on its
+  // own access's origin and keeps showing the page.
+  const ownTab = await views.newPage(), memberTab = await views.newPage();
+  const show = async (on, asMember) => {
+    await on.goto('about:blank');
+    await on.goto(`${BASE}/a/${plan}${asMember ? `#acting=${encodeURIComponent(group)}:member` : ''}`);
+    return on.frameLocator('#doc iframe').locator('[data-af-id="p1"]').waitFor({ timeout: 15_000 }).then(() => true, () => false);
+  };
+  const origin = (on) => on.evaluate(() => window.hostDocument && new URL(window.hostDocument.frame.src).origin);
+  check(await show(ownTab, false) && await show(memberTab, true), 'her own tab and a Member\'s tab of one page both show it');
+  check(await origin(ownTab) !== await origin(memberTab), `each access is its own origin (${await origin(ownTab)}, ${await origin(memberTab)})`);
+  check(await show(ownTab, false) && await memberTab.frameLocator('#doc iframe').locator('[data-af-id="p1"]').isVisible(), 'her own tab mounts again; the Member\'s still shows the page');
+  check(await show(memberTab, true) && await ownTab.frameLocator('#doc iframe').locator('[data-af-id="p1"]').isVisible(), 'the Member\'s tab mounts again; hers still shows the page');
+  // The Member's document navigating its own frame onto her own origin: the mount takes its frame back to the Member's.
+  // (On https that load also reads there as no one, for another origin started it: server/pages-host's Fetch Metadata
+  // check, asserted in __tests__/acting-role. Over this gate's plain http Chromium sends no Fetch Metadata, so it is not
+  // asserted here; what the escaped frame showed is noted.)
+  const ownOrigin = await origin(ownTab), memberOrigin = await origin(memberTab);
+  const frameAt = (at) => memberTab.frames().find((f) => { try { return new URL(f.url()).origin === at; } catch { return false; } });
+  await frameAt(memberOrigin).evaluate((to) => { location.href = `${to}/`; }, ownOrigin);
+  const escaped = await until(async () => frameAt(ownOrigin), (f) => !!f, 5000);
+  check.note(`the escaped frame (${escaped ? 'on her own origin' : 'not seen'}) showed: ${JSON.stringify(await escaped?.evaluate(() => document.body?.innerText.slice(0, 80)).catch(() => null) ?? null)}`);
+  check(await until(async () => frameAt(memberOrigin) && await frameAt(memberOrigin).locator('[data-af-id="p1"]').count(), (n) => n > 0, 15_000) > 0 && !frameAt(ownOrigin), 'the Member\'s frame navigated onto her own origin is taken back to the Member\'s by its mount');
+  await views.close();
 } finally {
   await browser.close();
   server.stop();
