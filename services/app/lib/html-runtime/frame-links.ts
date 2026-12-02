@@ -16,12 +16,21 @@
  * page for a new tab the same way (`newTab: true`), so the page decides where it opens; unanswered, the frame opens the
  * APP's address in a new tab itself, never the document origin's.
  *
+ * What the host said when it attached (contract FrameLinks): CONTAINED, the frame cannot leave by itself, so a link to
+ * another site (http or https) is asked of the page too (`outside: true`, its absolute address), and the frame opens
+ * nothing itself. With a SEARCH, the browser's own menu on a link (Open in new tab, Copy link) and a drag read the link's
+ * address at that moment: on a link to one of the app's documents (its address, its pretty alias or a profile) the
+ * address becomes the app's, with each of the search's parameters set; on any other app link the menu and the drag are
+ * refused, since that address cannot carry them.
+ *
  * Framework-free: it is part of every framed reader's `@mx/page` chunk.
  */
-import { STORY_NAVIGATE_MESSAGE, STORY_NAVIGATING_MESSAGE, type StoryNavigateMessage } from '@/lib/html-reader/contract';
+import { STORY_NAVIGATE_MESSAGE, STORY_NAVIGATING_MESSAGE, type FrameLinks, type StoryNavigateMessage } from '@/lib/html-reader/contract';
 
 /** A document's download or export address on the app (`/a/<id>/download`, `/a/<id>/export`). */
 const APP_SAVE_PATH = /^\/a\/[A-Za-z0-9_-]+\/(?:download|export)\/?$/;
+/** One of the app's documents: its address, its pretty alias or a profile (the paths a host's `search` can be carried on). */
+const APP_DOCUMENT_PATH = /^\/(?:a\/[A-Za-z0-9_-]{1,64}(?:\/edit)?|@[a-z0-9_]+(?:\/[^/?#]+)?)\/?$/;
 /** How long the frame waits for the app page's answer before taking the top itself: a cross-process round trip. */
 const NAVIGATE_ANSWER_MS = 300;
 
@@ -53,9 +62,21 @@ const EDITABLE = '[contenteditable=""],[contenteditable="true"],[contenteditable
 const editable = (link: Link) => link.isContentEditable === true || !!link.closest(EDITABLE);
 const opensElsewhere = (link: Link) => { const target = link.target.trim().toLowerCase(); return !!target && !['_self', '_top', '_parent'].includes(target); };
 
-/** Follow app links through the app page. `appOrigin` is the origin that frames this document (door `frameAppOrigin`). */
-export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGATE_ANSWER_MS): () => void {
+/** The absolute address of another site a link leads to (http or https, neither this document's origin nor the app's), or null. */
+function outsideHref(href: string, documentUrl: string, appOrigin: string): string | null {
+  let url: URL;
+  try { url = new URL(href, documentUrl); } catch { return null; }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+  return url.origin === new URL(documentUrl).origin || url.origin === appOrigin ? null : url.href;
+}
+
+/**
+ * Follow app links through the app page. `appOrigin` is the origin that frames this document (door `frameAppOrigin`);
+ * `links`, what its host said when it attached (contract FrameLinks).
+ */
+export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGATE_ANSWER_MS, links: FrameLinks = {}): () => void {
   if (!/^https?:\/\/[^/]+$/.test(appOrigin)) return () => {};
+  const contained = links.contained === true, search = typeof links.search === 'string' && links.search ? new URLSearchParams(links.search) : null;
   const parent = win.parent;
   let waiting: { href: string; timer: number } | null = null;
   const openTab = (href: string) => { win.open(appOrigin + href, '_blank', 'noopener'); };
@@ -76,6 +97,15 @@ export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGA
     if (event.defaultPrevented) return;
     const link = linkOf(event);
     if (!link || editable(link)) return;
+    const newTab = event.button === 1 || event.metaKey || event.ctrlKey || event.shiftKey || opensElsewhere(link);
+    // Contained, another site too is the page's to open: the frame cannot.
+    const away = contained ? outsideHref(link.href, win.location.href, appOrigin) : null;
+    if (away !== null) {
+      event.preventDefault();
+      const message: StoryNavigateMessage = newTab ? { type: STORY_NAVIGATE_MESSAGE, href: away, outside: true, newTab: true } : { type: STORY_NAVIGATE_MESSAGE, href: away, outside: true };
+      try { parent.postMessage(message, appOrigin); } catch { /* the page went away */ }
+      return;
+    }
     // A download of this document's own files stays the frame's; one naming the app's origin, or the app's download or
     // export address of a document (which no document's origin serves), is the app's, so the app page is asked, as for
     // any app link.
@@ -99,11 +129,21 @@ export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGA
     const href = appLinkPath(link.href, raw, win.location.href, appOrigin);
     if (href === null) return;
     event.preventDefault();
-    const newTab = event.button === 1 || event.metaKey || event.ctrlKey || event.shiftKey || opensElsewhere(link);
     settle();
     waiting = { href, timer: win.setTimeout(() => { waiting = null; if (newTab) openTab(href); else takeTop(href); }, answerMs) };
     const message: StoryNavigateMessage = newTab ? { type: STORY_NAVIGATE_MESSAGE, href, newTab: true } : { type: STORY_NAVIGATE_MESSAGE, href };
     try { parent.postMessage(message, appOrigin); } catch { /* the page went away */ }
+  };
+  // The browser's own menu and a drag take the link's address as it is now: a document's carries the host's search.
+  const carry = (event: Event) => {
+    const link = linkOf(event);
+    if (!search || !link || editable(link)) return;
+    const path = appLinkPath(link.href, link.getAttribute('href'), win.location.href, appOrigin);
+    if (path === null) return;
+    const url = new URL(path, appOrigin);
+    if (!APP_DOCUMENT_PATH.test(url.pathname)) { event.preventDefault(); return; }
+    for (const [name, value] of search) url.searchParams.set(name, value);
+    link.setAttribute('href', url.href);
   };
   const onClick = (event: MouseEvent) => { if (event.button === 0) follow(event); };
   const onAuxClick = (event: MouseEvent) => { if (event.button === 1) follow(event); };
@@ -111,8 +151,12 @@ export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGA
   win.addEventListener('click', onClick);
   win.addEventListener('auxclick', onAuxClick);
   win.addEventListener('message', onAnswer);
+  win.addEventListener('contextmenu', carry, true);
+  win.addEventListener('dragstart', carry, true);
   return () => {
     settle();
+    win.removeEventListener('contextmenu', carry, true);
+    win.removeEventListener('dragstart', carry, true);
     win.removeEventListener('click', onClick);
     win.removeEventListener('auxclick', onAuxClick);
     win.removeEventListener('message', onAnswer);

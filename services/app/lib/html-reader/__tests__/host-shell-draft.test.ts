@@ -101,6 +101,14 @@ describe('mountDraft (/af/host.js)', () => {
     const contained = await mountDraft(hostPage(session(owner)).container, { html, files: [], acting, popups: false }, win);
     expect([contained.popups, contained.frame.getAttribute('sandbox')]).toEqual([false, 'allow-scripts allow-same-origin allow-forms allow-top-navigation-by-user-activation allow-downloads']);
     contained.destroy();
+    // Nor leave by itself, its links carrying the query: the frame is told when it attaches.
+    const kept = await mountDraft(hostPage(session(owner)).container, { html, files: [], acting, popups: false, topNavigation: false, linkSearch: 'group=g1&as=member' }, win);
+    expect([kept.topNavigation, kept.linkSearch, kept.frame.getAttribute('sandbox')]).toEqual([false, 'group=g1&as=member', 'allow-scripts allow-same-origin allow-forms allow-downloads']);
+    const keptPosts: Array<{ payload?: { kind?: string; links?: unknown } }> = [];
+    kept.frame.contentWindow!.postMessage = ((message: never) => { keptPosts.push(message); }) as Window['postMessage'];
+    win.dispatchEvent(new win.MessageEvent('message', { data: { type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'hello' } }, origin: kept.origin, source: kept.frame.contentWindow }));
+    expect(keptPosts.find((entry) => entry.payload?.kind === 'attach')?.payload?.links).toEqual({ contained: true, search: 'group=g1&as=member' });
+    kept.destroy();
     const own = await mountDraft(hostPage(session(owner)).container, { html, files: [], liveSql: true }, win);
     expect(own.acting).toBeNull();
     expect(own.origin, 'the same bytes at her own access are another draft').not.toBe(mounted.origin);

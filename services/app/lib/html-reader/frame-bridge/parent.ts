@@ -8,7 +8,7 @@ const loadUploadRelay=()=>import('./upload');
  * page's SQL endpoint, pinned to the trusted shell's revision and read mode.
  */
 import { runtimeId } from '@artifactbin/utils/runtime-id';
-import { STORY_DATA_MESSAGE, STORY_FRAME_BRIDGE_MESSAGE, STORY_URL_VALUES_MESSAGE, isFrameBridgeEnvelope, type FrameBridgeFramePayload, type FrameBridgeParentPayload, type IslandStoryController } from '@/lib/html-reader/contract';
+import { STORY_DATA_MESSAGE, STORY_FRAME_BRIDGE_MESSAGE, STORY_URL_VALUES_MESSAGE, isFrameBridgeEnvelope, type FrameBridgeFramePayload, type FrameBridgeParentPayload, type FrameLinks, type IslandStoryController } from '@/lib/html-reader/contract';
 
 export interface ReaderScope { user: string; group: string; name: string; requestAccess?: boolean; choices: {id:string;name:string}[] }
 interface HtmlRelayContext { revision: string; readOnly: boolean; selection?: {user: string; group: string}; uploadSession?:{state:'loading'|'signed-out'|'signed-in'|'unavailable';subject?:string} }
@@ -42,6 +42,8 @@ interface FrameBridgeParentOptions {
   onUrlValues?: (search: string, push: boolean) => void;
   /** The reader first pressed, touched, typed or selected in a document attached without its tree (contract `pressed`). */
   onPressed?: () => void;
+  /** Sent with every attach: what the host says of the document's links (contract FrameLinks). */
+  links?: FrameLinks;
 }
 
 export interface FrameBridgeParent extends IslandStoryController {
@@ -234,7 +236,7 @@ export function createFrameBridgeParent(options: FrameBridgeParentOptions): Fram
   /** (Re)send this session's attach: the door starts the frame half on the first one and ignores a key it holds. */
   const attach = () => {
     if (attached || closed || !frame.contentWindow) return;
-    envelope({ kind: 'attach', id, editId: options.editId(), source: options.source(), ...(options.htmlContext?{uploadContext:readUploadContext()}:{}) });
+    envelope({ kind: 'attach', id, editId: options.editId(), source: options.source(), ...(options.htmlContext?{uploadContext:readUploadContext()}:{}), ...(options.links?{links:options.links}:{}) });
   };
   /** A new document in the frame: its controller is gone, so a new session starts under a fresh key. */
   const reattach = () => {

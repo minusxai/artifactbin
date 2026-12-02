@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appLinkPath, followAppLinks } from '@/lib/html-runtime/frame-links';
-import { STORY_NAVIGATE_MESSAGE, STORY_NAVIGATING_MESSAGE } from '@/lib/html-reader/contract';
+import { STORY_NAVIGATE_MESSAGE, STORY_NAVIGATING_MESSAGE, type FrameLinks } from '@/lib/html-reader/contract';
 
 const APP = 'https://app.test';
 const DOC = window.location.origin;
@@ -24,7 +24,7 @@ const cleanups: Array<() => void> = [];
 afterEach(() => { for (const cleanup of cleanups.splice(0).reverse()) cleanup(); document.body.replaceChildren(); });
 
 /** A document framed by `parent`, with its links in `story`; jsdom's own navigation is stopped after the runtime has run. */
-function framed(markup: string, answerMs = 40) {
+function framed(markup: string, answerMs = 40, links?: FrameLinks) {
   const parentFrame = document.createElement('iframe');
   document.body.append(parentFrame);
   const parent = parentFrame.contentWindow!;
@@ -40,7 +40,7 @@ function framed(markup: string, answerMs = 40) {
   const story = document.createElement('div');
   story.innerHTML = markup;
   document.body.append(story);
-  cleanups.push(followAppLinks(win, APP, answerMs));
+  cleanups.push(followAppLinks(win, APP, answerMs, links));
   const stopJsdom = (event: Event) => event.preventDefault();
   window.addEventListener('click', stopJsdom);
   cleanups.push(() => window.removeEventListener('click', stopJsdom));
@@ -190,6 +190,52 @@ describe('followAppLinks', () => {
     shadow.innerHTML = '<a href="/@ada"><span>Ada</span></a>';
     shadow.querySelector('span')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, composed: true, button: 0 }));
     expect(frame.navigations()).toEqual([[{ type: STORY_NAVIGATE_MESSAGE, href: '/@ada' }, APP]]);
+  });
+
+  it('contained (its host keeps it from leaving by itself), asks the app page about a link to another site and opens nothing itself', () => {
+    const frame = framed('<a id="away" href="https://elsewhere.test/x?y=1">Away</a><a id="tab" href="https://elsewhere.test/t" target="_blank">Tab</a><a id="file" href="https://elsewhere.test/f.pdf" download>File</a><a id="mail" href="mailto:ada@example.test">Mail</a><a id="app" href="/a/B">B</a>', 40, { contained: true });
+    expect(frame.click('#away').defaultPrevented).toBe(true);
+    frame.click('#tab');
+    frame.click('#file', { ctrlKey: true });
+    frame.click('#mail');
+    frame.click('#app');
+    frame.answer('/a/B');
+    wait(80);
+    expect(frame.navigations()).toEqual([
+      [{ type: STORY_NAVIGATE_MESSAGE, href: 'https://elsewhere.test/x?y=1', outside: true }, APP],
+      [{ type: STORY_NAVIGATE_MESSAGE, href: 'https://elsewhere.test/t', outside: true, newTab: true }, APP],
+      [{ type: STORY_NAVIGATE_MESSAGE, href: 'https://elsewhere.test/f.pdf', outside: true, newTab: true }, APP],
+      [{ type: STORY_NAVIGATE_MESSAGE, href: '/a/B' }, APP],
+    ]);
+    expect([frame.opened, frame.top.location.href], 'unanswered, a contained frame still opens no other site itself').toEqual([[], '']);
+  });
+
+  it('with its host\'s query (`search`), the browser\'s own menu or a drag on a link to a document opens it at the app with that query, and on any other app link offers nothing', () => {
+    const frame = framed('<a id="doc" href="/a/B?x=1&as=admin#h">B</a><a id="pretty" href="/@team/b-report">P</a><a id="raw" href="/a/B/raw">Raw</a><a id="screen" href="/chat">Chat</a><a id="away" href="https://elsewhere.test/">Away</a><a id="hash" href="#part">Part</a>', 40, { contained: true, search: 'group=g1&as=member' });
+    const menu = (selector: string, type = 'contextmenu') => {
+      const event = new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, button: 2 });
+      frame.story.querySelector(selector)!.dispatchEvent(event);
+      return [event.defaultPrevented, frame.story.querySelector<HTMLAnchorElement>(selector)!.getAttribute('href')];
+    };
+    expect(menu('#doc')).toEqual([false, `${APP}/a/B?x=1&as=member&group=g1#h`]);
+    expect(menu('#doc'), 'again, the same').toEqual([false, `${APP}/a/B?x=1&as=member&group=g1#h`]);
+    expect(menu('#pretty', 'dragstart')).toEqual([false, `${APP}/@team/b-report?group=g1&as=member`]);
+    expect(menu('#raw')).toEqual([true, '/a/B/raw']);
+    expect(menu('#screen', 'dragstart')).toEqual([true, '/chat']);
+    expect(menu('#away')).toEqual([false, 'https://elsewhere.test/']);
+    expect(menu('#hash')).toEqual([false, '#part']);
+    // Followed by a click afterwards, it asks for the same address.
+    frame.click('#doc');
+    expect(frame.navigations()).toEqual([[{ type: STORY_NAVIGATE_MESSAGE, href: '/a/B?x=1&as=member&group=g1#h' }, APP]]);
+  });
+
+  it('without a query from its host, the browser\'s own menu on a link is the browser\'s', () => {
+    const plain = framed('<a id="doc2" href="/a/C">C</a><a id="raw2" href="/a/C/raw">Raw</a>', 40, { contained: true });
+    for (const [id, href] of [['#doc2', '/a/C'], ['#raw2', '/a/C/raw']]) {
+      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+      plain.story.querySelector(id)!.dispatchEvent(event);
+      expect([event.defaultPrevented, plain.story.querySelector(id)!.getAttribute('href')]).toEqual([false, href]);
+    }
   });
 
   it('installs nothing for an app origin that is not an http(s) origin', () => {
