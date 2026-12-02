@@ -108,7 +108,7 @@ describe('followAppLinks', () => {
     expect(frame.top.location.href).toBe(`${APP}/a/B?x=1#h`);
   });
 
-  it('leaves a hash in the document, another host, a download, an editable region and a link the author handled', async () => {
+  it('leaves a hash in the document, another host, a download from the document\'s own origin, an editable region and a link the author handled', async () => {
     const frame = framed([
       '<a id="hash" href="#part">Part</a>',
       '<a id="away" href="https://elsewhere.test/a/B">Away</a>',
@@ -120,6 +120,25 @@ describe('followAppLinks', () => {
     for (const id of ['#hash', '#away', '#file', '#editing', '#author']) frame.click(id);
     wait(80);
     expect(frame.navigations()).toEqual([]);
+    expect(frame.top.location.href).toBe('');
+    expect(frame.opened).toEqual([]);
+  });
+
+  it('asks the app page for a download that names the app\'s own origin, or the app\'s download or export address, which the browser would otherwise load itself', () => {
+    const frame = framed(`<a id="save" href="${APP}/a/B/download" download>Save</a><a id="tab" href="${APP}/a/B/export" download target="_blank">Tab</a><a id="root" href="/a/C/download" download>Root</a>`);
+    frame.click('#save');
+    frame.answer('/a/B/download');
+    frame.click('#tab');
+    frame.answer('/a/B/export');
+    // Written root-relative, it resolves on the document's origin, which serves no other document's download.
+    frame.click('#root');
+    frame.answer('/a/C/download');
+    wait(80);
+    expect(frame.navigations()).toEqual([
+      [{ type: STORY_NAVIGATE_MESSAGE, href: '/a/B/download' }, APP],
+      [{ type: STORY_NAVIGATE_MESSAGE, href: '/a/B/export', newTab: true }, APP],
+      [{ type: STORY_NAVIGATE_MESSAGE, href: '/a/C/download' }, APP],
+    ]);
     expect(frame.top.location.href).toBe('');
     expect(frame.opened).toEqual([]);
   });
@@ -138,13 +157,31 @@ describe('followAppLinks', () => {
     expect(frame.top.location.href).toBe('');
   });
 
-  it('a modified click, a middle click or a link to another tab opens the APP\'s address in a new tab', () => {
-    const frame = framed('<a id="plain" href="/a/B">B</a><a id="blank" href="/a/C" target="_blank">C</a>');
+  it('a modified click, a middle click or a link to another tab asks the app page for a new tab, and opens none itself once answered', () => {
+    const frame = framed('<a id="plain" href="/a/B">B</a><a id="blank" href="/a/C/download" target="_blank">C</a>');
     frame.click('#plain', { metaKey: true });
+    frame.answer('/a/B');
     frame.click('#blank');
+    frame.answer('/a/C/download');
     frame.story.querySelector('#plain')!.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 }));
-    expect(frame.opened).toEqual([[`${APP}/a/B`, '_blank', 'noopener'], [`${APP}/a/C`, '_blank', 'noopener'], [`${APP}/a/B`, '_blank', 'noopener']]);
-    expect(frame.navigations()).toEqual([]);
+    frame.answer('/a/B');
+    wait(80);
+    expect(frame.navigations()).toEqual([
+      [{ type: STORY_NAVIGATE_MESSAGE, href: '/a/B', newTab: true }, APP],
+      [{ type: STORY_NAVIGATE_MESSAGE, href: '/a/C/download', newTab: true }, APP],
+      [{ type: STORY_NAVIGATE_MESSAGE, href: '/a/B', newTab: true }, APP],
+    ]);
+    expect(frame.opened, 'the app page took each tab').toEqual([]);
+    expect(frame.top.location.href, 'a new tab never moves this one').toBe('');
+  });
+
+  it('opens the APP\'s address in a new tab itself only when the app page does not answer', () => {
+    const frame = framed('<a id="plain" href="/a/B">B</a>');
+    frame.click('#plain', { ctrlKey: true });
+    expect(frame.opened, 'nothing before the answer window passes').toEqual([]);
+    wait(80);
+    expect(frame.opened).toEqual([[`${APP}/a/B`, '_blank', 'noopener']]);
+    expect(frame.top.location.href).toBe('');
   });
 
   it('follows a link an island drew inside a shadow root', () => {

@@ -11,14 +11,17 @@
  *
  * A hash within this document stays in the frame despite the compiled page's top-navigation base.
  * Left alone: another host or scheme, a
- * `download`, a link the author's script already handled (`defaultPrevented`), and any link in an editable region —
- * the browser follows no link while editing. A modified or middle click, or a `target` other than this tab, opens
- * the APP's address in a new tab instead of the document origin's.
+ * `download` of the document's own files, a link the author's script already handled (`defaultPrevented`), and any link in an editable region —
+ * the browser follows no link while editing. A modified or middle click, or a `target` other than this tab, asks the app
+ * page for a new tab the same way (`newTab: true`), so the page decides where it opens; unanswered, the frame opens the
+ * APP's address in a new tab itself, never the document origin's.
  *
  * Framework-free: it is part of every framed reader's `@mx/page` chunk.
  */
 import { STORY_NAVIGATE_MESSAGE, STORY_NAVIGATING_MESSAGE, type StoryNavigateMessage } from '@/lib/html-reader/contract';
 
+/** A document's download or export address on the app (`/a/<id>/download`, `/a/<id>/export`). */
+const APP_SAVE_PATH = /^\/a\/[A-Za-z0-9_-]+\/(?:download|export)\/?$/;
 /** How long the frame waits for the app page's answer before taking the top itself: a cross-process round trip. */
 const NAVIGATE_ANSWER_MS = 300;
 
@@ -55,6 +58,7 @@ export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGA
   if (!/^https?:\/\/[^/]+$/.test(appOrigin)) return () => {};
   const parent = win.parent;
   let waiting: { href: string; timer: number } | null = null;
+  const openTab = (href: string) => { win.open(appOrigin + href, '_blank', 'noopener'); };
   const settle = () => { if (waiting) { win.clearTimeout(waiting.timer); waiting = null; } };
   const takeTop = (href: string) => {
     let url: URL;
@@ -71,7 +75,14 @@ export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGA
   const follow = (event: MouseEvent) => {
     if (event.defaultPrevented) return;
     const link = linkOf(event);
-    if (!link || link.hasAttribute('download') || editable(link)) return;
+    if (!link || editable(link)) return;
+    // A download of this document's own files stays the frame's; one naming the app's origin, or the app's download or
+    // export address of a document (which no document's origin serves), is the app's, so the app page is asked, as for
+    // any app link.
+    if (link.hasAttribute('download')) {
+      const saved = new URL(link.href, win.location.href);
+      if (saved.origin !== appOrigin && !APP_SAVE_PATH.test(saved.pathname)) return;
+    }
     const raw = link.getAttribute('href');
     // The compiled base defaults ordinary links to the top. A same-document anchor must instead
     // scroll this running document, keeping its reader state and the surrounding app in place.
@@ -88,13 +99,11 @@ export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGA
     const href = appLinkPath(link.href, raw, win.location.href, appOrigin);
     if (href === null) return;
     event.preventDefault();
-    if (event.button === 1 || event.metaKey || event.ctrlKey || event.shiftKey || opensElsewhere(link)) {
-      win.open(appOrigin + href, '_blank', 'noopener');
-      return;
-    }
+    const newTab = event.button === 1 || event.metaKey || event.ctrlKey || event.shiftKey || opensElsewhere(link);
     settle();
-    waiting = { href, timer: win.setTimeout(() => { waiting = null; takeTop(href); }, answerMs) };
-    try { parent.postMessage({ type: STORY_NAVIGATE_MESSAGE, href } satisfies StoryNavigateMessage, appOrigin); } catch { /* the page went away */ }
+    waiting = { href, timer: win.setTimeout(() => { waiting = null; if (newTab) openTab(href); else takeTop(href); }, answerMs) };
+    const message: StoryNavigateMessage = newTab ? { type: STORY_NAVIGATE_MESSAGE, href, newTab: true } : { type: STORY_NAVIGATE_MESSAGE, href };
+    try { parent.postMessage(message, appOrigin); } catch { /* the page went away */ }
   };
   const onClick = (event: MouseEvent) => { if (event.button === 0) follow(event); };
   const onAuxClick = (event: MouseEvent) => { if (event.button === 1) follow(event); };

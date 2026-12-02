@@ -113,6 +113,40 @@ describe('answerFrameNavigation', () => {
     expect(clicked.assign).toHaveBeenCalledWith('https://app.test/a/B');
   });
 
+  it('opens a new tab the frame asks for, at any address on this origin, answering first and never moving this page', () => {
+    const { win, assign } = page();
+    const open = vi.fn();
+    const tabbed = new Proxy(win, { get: (target, key) => key === 'open' ? open : Reflect.get(target, key, target) });
+    const frame = frameIn();
+    const answers = recordAnswers(frame);
+    const navigate = vi.fn();
+    const asked: string[] = [];
+    const stop = answerFrameNavigation({ win: tabbed, frame, frameOrigin: FRAMED_ORIGIN, navigate, openTab: (path) => { asked.push(path); return path !== '/a/C/download'; } });
+    const askTab = (href: string) => window.dispatchEvent(new MessageEvent('message', { data: { type: STORY_NAVIGATE_MESSAGE, href, newTab: true }, origin: FRAMED_ORIGIN, source: frame.contentWindow }));
+    askTab('/');
+    askTab('/a/B#part');
+    askTab('/a/C/download');
+    askTab('//evil.test/a/B');
+    stop();
+    expect(asked, 'the host is asked about every address').toEqual(['/', '/a/B#part', '/a/C/download']);
+    expect(open.mock.calls, 'the one the host took itself opens nothing').toEqual([['https://app.test/', '_blank', 'noopener'], ['https://app.test/a/B#part', '_blank', 'noopener']]);
+    expect(navigate).not.toHaveBeenCalled();
+    expect(assign).not.toHaveBeenCalled();
+    expect(answers).toEqual(['/', '/a/B#part', '/a/C/download'].map((href) => [{ type: STORY_NAVIGATING_MESSAGE, href }, FRAMED_ORIGIN]));
+  });
+
+  it('without a host to ask, opens the new tab itself', () => {
+    const { win } = page();
+    const open = vi.fn();
+    const tabbed = new Proxy(win, { get: (target, key) => key === 'open' ? open : Reflect.get(target, key, target) });
+    const frame = frameIn();
+    recordAnswers(frame);
+    const stop = answerFrameNavigation({ win: tabbed, frame, frameOrigin: FRAMED_ORIGIN, navigate: vi.fn() });
+    window.dispatchEvent(new MessageEvent('message', { data: { type: STORY_NAVIGATE_MESSAGE, href: '/a/B', newTab: true }, origin: FRAMED_ORIGIN, source: frame.contentWindow }));
+    stop();
+    expect(open.mock.calls).toEqual([['https://app.test/a/B', '_blank', 'noopener']]);
+  });
+
   it('names the target on this page\'s own origin', () => {
     expect(appNavigationTarget(window, '/a/B?x=1#h')?.href).toBe(`${window.location.origin}/a/B?x=1#h`);
     expect(appNavigationTarget(window, '//elsewhere.test/')).toBeNull();
