@@ -24,6 +24,12 @@
  * A guest (nobody signed in, no agent cookie) gets a ticket only when the app page has something to carry for them
  * (an "Allow once" grant): its session is NOBODY's (`credential: 'none'`, the doors read it as anonymous) and holds
  * only what was carried.
+ *
+ * ACTING (contracts acting): a frame asked for with `X-Artifactbin-Acting` (an account session's own request) records
+ * the acting group and role in its ticket and in the session it buys (`acting`). The document's origin hands it to the
+ * request resolver with the request (server/pages-host, lib/http `markPagesRequest`), which applies it exactly as the
+ * header, checking it again on every request: a session whose acting no longer stands reads as no one, never as the
+ * person in full. One pages cookie per document per browser: a frame of the same document at another access replaces it.
  */
 import crypto from 'node:crypto';
 import { createCodeStore } from '@artifactbin/utils/codes';
@@ -31,7 +37,8 @@ import { ANONYMOUS, type Actor } from '@artifactbin/contracts/actor';
 import type { Queryable } from '@artifactbin/contracts/db';
 import { getDb,services } from '../platform';
 import { resolveTokenById, sha256 } from './tokens';
-import type { AccessActor, RequestIdentity } from './actors';
+import { ACTING_ROLES, type ActingRole } from '@artifactbin/contracts/acting';
+import type { AccessActor, ActingGrant, RequestIdentity } from './actors';
 import { canAuthenticateUser } from '../user-kinds';
 
 /** How long a ticket is good for: the frame loads it at once. */
@@ -49,7 +56,7 @@ const SECRET = /^[A-Za-z0-9_-]{16,128}$/;
 /** The one document a ticket (and the session it buys) is for: its id and its exact origin. */
 export interface PagesBinding { artifactId: string; origin: string }
 
-interface ActorSnapshot { sessionId?:string; credential: 'session' | 'agent-cookie' | 'none'; userId: string | null; tokenId: string | null; email: string | null; emailVerified: boolean | null }
+interface ActorSnapshot { sessionId?:string; credential: 'session' | 'agent-cookie' | 'none'; userId: string | null; tokenId: string | null; email: string | null; emailVerified: boolean | null; acting?: ActingGrant | null }
 /** A guest's snapshot: nobody, there only to carry the app page's decisions across. */
 const NOBODY: ActorSnapshot = { credential: 'none', userId: null, tokenId: null, email: null, emailVerified: null };
 const CREDENTIALS: ReadonlySet<unknown> = new Set(['session', 'agent-cookie', 'none']);
@@ -64,15 +71,15 @@ const codes = async () => createCodeStore(await getDb());
  * a browser holding a token, so its pages session is exactly that: an agent cookie for that token.
  */
 function snapshotOf(actor: RequestIdentity, browserSession: boolean): ActorSnapshot | null {
-  // A request acting at a lower role (contracts acting) gets no ticket: a pages session outlives the request and could
-  // not carry it, so the frame reads as no one, never as the person in full.
-  if (actor.acting) return null;
   const credential = actor.credential === 'session' ? actor.credential
     : actor.credential === 'bearer' && browserSession && actor.tokenId ? 'agent-cookie' : null;
   if (!credential) return null;
   if (!actor.userId && !actor.tokenId) return null;
+  // A request acting at a lower role (contracts acting) carries it into the session: only an account session's, the one
+  // browser that may act; anything else acting gets no ticket, so the frame reads as no one, never as the person in full.
+  if (actor.acting && credential !== 'session') return null;
   // The CLAIM is stored, never the grant it earned: the document origin re-resolves it per request.
-  return { sessionId:actor.sessionId, credential, userId: actor.userId, tokenId: actor.tokenId, email: actor.email, emailVerified: actor.emailVerified };
+  return { sessionId:actor.sessionId, credential, userId: actor.userId, tokenId: actor.tokenId, email: actor.email, emailVerified: actor.emailVerified, acting: actor.acting ? { groupId: actor.acting.groupId, role: actor.acting.role } : null };
 }
 
 /**
@@ -106,8 +113,11 @@ export async function sweepExpiredPagesTickets(db: Queryable, now = Date.now()):
   [TICKET_KIND, new Date(now).toISOString()]);
 }
 
-/** A pages session as the document's origin reads it. */
-export interface PagesSession { actor: Actor; carried: PagesCarried }
+/**
+ * A pages session as the document's origin reads it: its reader, what the app page carried, and the acting grant the
+ * frame was asked for with (null for none), which the request resolver applies and checks again per request.
+ */
+export interface PagesSession { actor: Actor; carried: PagesCarried; acting: ActingGrant | null }
 
 /** The exchange on a document's origin: the ticket's binding, and the pages cookie the browser presented with it, if any. */
 export interface PagesExchange extends PagesBinding { held?: string | null }
@@ -118,8 +128,9 @@ export interface PagesExchange extends PagesBinding { held?: string | null }
  */
 export interface PagesExchanged extends PagesSession { cookie: string; repeat: boolean }
 
-/** The same person (or token) on both sides. */
-const sameReader = (a: Actor, b: Actor): boolean => (a.userId ?? null) === (b.userId ?? null) && (a.tokenId ?? null) === (b.tokenId ?? null);
+/** The same person (or token) at the same access on both sides: a session at another acting grant is another reader. */
+const sameReader = (a: PagesSession, b: PagesSession): boolean => (a.actor.userId ?? null) === (b.actor.userId ?? null) && (a.actor.tokenId ?? null) === (b.actor.tokenId ?? null)
+  && (a.acting?.groupId ?? null) === (b.acting?.groupId ?? null) && (a.acting?.role ?? null) === (b.acting?.role ?? null);
 
 /** What a ticket's payload holds once claimed. */
 type TicketPayload = Partial<ActorSnapshot> & { carried?: PagesCarried; artifactId?: string; origin?: string };
@@ -131,7 +142,7 @@ async function ticketReader(payload: TicketPayload | null, binding: PagesBinding
   // Nobody's session exists only to carry something: never an empty one.
   if (payload.credential === 'none' && !Object.keys(payload.carried ?? {}).length) return null;
   // The ticket is a snapshot up to a minute old: the reader is resolved again now, so a revoked token never renders once.
-  return readerOf({ human_session_id:payload.sessionId, credential: payload.credential as string, user_id: payload.userId ?? null, token_id: payload.tokenId ?? null, email: payload.email ?? null, email_verified: payload.emailVerified ?? null, carried: payload.carried ?? {} });
+  return readerOf({ human_session_id:payload.sessionId, credential: payload.credential as string, user_id: payload.userId ?? null, token_id: payload.tokenId ?? null, email: payload.email ?? null, email_verified: payload.emailVerified ?? null, carried: payload.carried ?? {}, acting_group_id: payload.acting?.groupId ?? null, acting_role: payload.acting?.role ?? null });
 }
 
 /** Write the session a ticket bought, under `cookie` (only its sha256 is stored). */
@@ -139,8 +150,8 @@ async function writeSession(q: Queryable, cookie: string, payload: TicketPayload
   // Hygiene rides the write path, as the code store's does: no background job.
   await q.query('DELETE FROM pages_sessions WHERE expires_at < $1', [new Date(now).toISOString()]);
   await q.query(
-    'INSERT INTO pages_sessions (id_hash, credential, user_id, token_id, email, email_verified, carried, artifact_id, expires_at, human_session_id) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)',
-    [sha256(cookie), payload.credential, payload.userId ?? null, payload.tokenId ?? null, payload.email ?? null, payload.emailVerified ?? null, JSON.stringify(payload.carried ?? {}), artifactId, new Date(now + PAGES_SESSION_TTL_MS).toISOString(), payload.sessionId??null],
+    'INSERT INTO pages_sessions (id_hash, credential, user_id, token_id, email, email_verified, carried, artifact_id, expires_at, human_session_id, acting_group_id, acting_role) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)',
+    [sha256(cookie), payload.credential, payload.userId ?? null, payload.tokenId ?? null, payload.email ?? null, payload.emailVerified ?? null, JSON.stringify(payload.carried ?? {}), artifactId, new Date(now + PAGES_SESSION_TTL_MS).toISOString(), payload.sessionId??null, payload.acting?.groupId ?? null, payload.acting?.role ?? null],
   );
 }
 
@@ -196,7 +207,7 @@ export async function exchangePagesTicket(ticket: string, exchange: PagesExchang
   if (!payload) return redeemedAgain(ticket, binding, held, now);
   const session = await ticketReader(payload, binding);
   const before = session ? await pagesSessionOf(held, now, binding.artifactId) : null;
-  const repeat = !!before && !!session && sameReader(before.actor, session.actor);
+  const repeat = !!before && !!session && sameReader(before, session);
   // Only a live session of the same ACCOUNT proves the browser (see above): two guests' sessions are "the same reader" too.
   const recorded = repeat && session!.actor.credential !== 'none';
   const cookie = randomSecret(32);
@@ -239,8 +250,8 @@ export async function pagesSessionActor(cookie: string | null | undefined, artif
 export async function pagesSessionOf(cookie: string | null | undefined, now = Date.now(), artifactId?: string): Promise<PagesSession | null> {
   if (!cookie || !SECRET.test(cookie)) return null;
   const db = await getDb();
-  const row = (await db.query<{ credential: string; user_id: string | null; token_id: string | null; email: string | null; email_verified: boolean | null; carried: unknown; artifact_id: string | null }>(
-    'SELECT credential, user_id, token_id, email, email_verified, carried, artifact_id, human_session_id FROM pages_sessions WHERE id_hash = $1 AND expires_at > $2',
+  const row = (await db.query<SessionRow & { artifact_id: string | null }>(
+    'SELECT credential, user_id, token_id, email, email_verified, carried, artifact_id, human_session_id, acting_group_id, acting_role FROM pages_sessions WHERE id_hash = $1 AND expires_at > $2',
     [sha256(cookie), new Date(now).toISOString()],
   )).rows[0];
   if (!row || !CREDENTIALS.has(row.credential)) return null;
@@ -248,13 +259,21 @@ export async function pagesSessionOf(cookie: string | null | undefined, now = Da
   return readerOf(row);
 }
 
-interface SessionRow { human_session_id?:string|null; credential: string; user_id: string | null; token_id: string | null; email: string | null; email_verified: boolean | null; carried: unknown }
+interface SessionRow { human_session_id?:string|null; credential: string; user_id: string | null; token_id: string | null; email: string | null; email_verified: boolean | null; carried: unknown; acting_group_id?: string | null; acting_role?: string | null }
 
-/** The reader a stored session names, as of now: nobody for a guest's, null when its account or token no longer stands. */
+/**
+ * The reader a stored session names, as of now: nobody for a guest's, null when its account or token no longer stands, or
+ * when it records acting it cannot be read as (half a grant, a role this release does not know, on anything but an account
+ * session): never the person in full.
+ */
 async function readerOf(row: SessionRow): Promise<PagesSession | null> {
   const carried = typeof row.carried === 'string' ? JSON.parse(row.carried) as unknown : row.carried;
   const held: PagesCarried = carried && typeof carried === 'object' && !Array.isArray(carried) ? carried as PagesCarried : {};
-  if (row.credential === 'none') return { actor: ANONYMOUS, carried: held };
+  const group = row.acting_group_id ?? null, role = row.acting_role ?? null;
+  if ((group === null) !== (role === null)) return null;
+  if (role !== null && (!(ACTING_ROLES as readonly string[]).includes(role) || row.credential !== 'session')) return null;
+  const acting: ActingGrant | null = group !== null ? { groupId: group, role: role as ActingRole } : null;
+  if (row.credential === 'none') return { actor: ANONYMOUS, carried: held, acting: null };
   if (!await canAuthenticateUser(row.user_id)) return null;
   if(row.credential==='session'&&(!row.human_session_id||!row.user_id||!await services().humanSessions.live(row.human_session_id,row.user_id)))return null;
   if (row.token_id) {
@@ -270,6 +289,7 @@ async function readerOf(row: SessionRow): Promise<PagesSession | null> {
       ...(row.email_verified !== null ? { emailVerified: row.email_verified } : {}),
     },
     carried: held,
+    acting,
   };
 }
 

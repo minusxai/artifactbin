@@ -3,7 +3,8 @@
  * that builds the frame itself rather than adopting the one the server drew (brief B's framed story):
  * `{ src, origin }`, where `src` is the document's own address carrying a one-time ticket for THIS reader and
  * document (lib/accounts/pages-sessions, with the reader's once-grants carried), spent at `origin`. Same read ACL as the
- * page; a document the reader may not read is the uniform 404.
+ * page; a document the reader may not read is the uniform 404. Asked with `X-Artifactbin-Acting` (contracts acting), the
+ * read is decided at that access, and the ticket and the pages session it buys carry it.
  * Never cached, and readable only by the app's own origin (no CORS; a pages origin is refused before
  * it gets here, server/pages-host).
  */

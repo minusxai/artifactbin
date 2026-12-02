@@ -12,6 +12,7 @@
  *
  * Pure: the site is an argument (tests build their own); `pagesSite()` is this deployment's.
  */
+import type { ActingRole } from '@artifactbin/contracts/acting';
 import { idFromPagesLabel } from '@artifactbin/contracts/owner-host';
 import { PUBLIC_BASE_URL, requirePagesHost } from '@/lib/platform';
 
@@ -149,6 +150,11 @@ interface PagesRequest {
   site: PagesSite;
   /** What the app page carried across with the reader's ticket (lib/accounts/pages-sessions PagesCarried); `{}` for none. */
   carried?: Readonly<Record<string, unknown>>;
+  /**
+   * The acting grant the reader's pages session records (contracts acting), or null: the request resolver applies it as
+   * it applies the header, and checks it again (lib/authentication request-identity).
+   */
+  acting?: { groupId: string; role: ActingRole } | null;
 }
 /** The mark rides ON the Request object (as `attachActor` does), so no header can forge it. */
 const pagesRequests = new WeakMap<Request, PagesRequest>();

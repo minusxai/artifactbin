@@ -28,7 +28,7 @@ describe('pages tickets', () => {
     expect(spent).toMatchObject({ actor: { credential: 'session', userId: user.id, email: user.email, emailVerified: true }, carried: { grant: 'once' }, repeat: false });
     expect(await exchangePagesTicket(ticket!, binding)).toBeNull();
     expect(await pagesSessionActor(spent!.cookie, binding.artifactId)).toEqual(spent!.actor);
-    expect(await pagesSessionOf(spent!.cookie, Date.now(), binding.artifactId)).toEqual({ actor: spent!.actor, carried: { grant: 'once' } });
+    expect(await pagesSessionOf(spent!.cookie, Date.now(), binding.artifactId)).toEqual({ actor: spent!.actor, carried: { grant: 'once' }, acting: null });
     // Only the cookie's hash is stored.
     const stored = await (await getDb()).query('SELECT 1 FROM pages_sessions WHERE id_hash = $1', [spent!.cookie]);
     expect(stored.rows).toHaveLength(0);
@@ -81,7 +81,7 @@ describe('pages tickets', () => {
     const spent = await exchangePagesTicket(ticket!, binding);
     expect(spent).toMatchObject({ actor: ANONYMOUS, carried: { allow: ['https://api.example.test'] } });
     expect(await pagesSessionActor(spent!.cookie, binding.artifactId)).toBeNull();
-    expect(await pagesSessionOf(spent!.cookie, Date.now(), binding.artifactId)).toEqual({ actor: ANONYMOUS, carried: { allow: ['https://api.example.test'] } });
+    expect(await pagesSessionOf(spent!.cookie, Date.now(), binding.artifactId)).toEqual({ actor: ANONYMOUS, carried: { allow: ['https://api.example.test'] }, acting: null });
   });
 
   it.each(['revoked', 'expired'])('a bearer gets a document-bound scripted session and loses it when its token is %s', async state => {

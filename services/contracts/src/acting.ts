@@ -18,7 +18,14 @@
  * browser, a pages-host agent cookie, nobody; on a malformed value or a role other than those listed; on a group the
  * person neither belongs to directly nor administers through an ancestor (for `role=admin`, one they do not
  * administer); on a route that would hand out something outliving the request (a credential), which could not carry
- * it. A request refused BECAUSE of it (the same decision without it would have allowed) answers 403
+ * it.
+ *
+ * A DOCUMENT'S FRAME carries it: `GET /api/page/frame/<id>` with the header (an account session's own request) mints a
+ * ticket recording the group and role, and the pages session it buys on the document's own origin decides every read
+ * there exactly as a request carrying the header would, checked again on every request: once the person no longer holds
+ * that reach it reads as no one, never as them in full. The header itself is refused on a document's origin, so nothing
+ * there changes or sheds it. A browser holds one pages session per document: the same document framed at another
+ * access replaces it. A request refused BECAUSE of it (the same decision without it would have allowed) answers 403
  * `{"error": <the refusal's code>, "acting_role": <role>}`. Leaving a group and creating a root group change the
  * person's real seats, which a view never does: both are refused while acting, at either role.
  */

@@ -36,10 +36,17 @@
  * selection-contract: `path` the element's `data-af-id`, `tag`, `label`, `quote`, and `source`, its start tag's line and
  * column in the `html` sent). What to do with it is the host's: the draft stores no comment.
  *
+ * WITH `acting: {group, role}` (contracts acting), the document as the signed-in person acting at that lower role in that
+ * one group: the frame's ticket and every request this module makes for it (the frame, its reloads, the page's relayed
+ * `sql`) carry `X-Artifactbin-Acting`, and the pages session the ticket buys acts the same way for every read on the
+ * document's origin. The mount says so (`acting`, null without it). Not with `comments`. Refusals: `acting_invalid` (a
+ * value or group the person cannot act with), `acting_refused` (they may read the document, but not at that access).
+ *
  * Public code: it carries no credential and adds none (requests are this origin's own, `same-origin`). A document
  * trusts exactly one parent origin, baked in when it is served; the module refuses to mount anywhere else, and the
  * document's door (lib/html-runtime/frame-door) drops every message from another origin regardless.
  */
+import { ACTING_HEADER, ACTING_INVALID, ACTING_REFUSAL_FIELD, parseActing, type ActingRole } from '@artifactbin/contracts/acting';
 import { createFrameBridgeParent, urlValuesOf, type FrameBridgeParent } from './frame-bridge/parent';
 import { STORY_FRAME_HASH_MESSAGE, STORY_READER_MODE_MESSAGE, STORY_URL_VALUES_MESSAGE } from './contract';
 import { FRAME_ALLOW, FRAME_SANDBOX } from './frame-markup';
@@ -63,7 +70,11 @@ export interface MountDocumentOptions {
   comments?: boolean;
   /** With `comments`: publish this reader's presence and report the others (`af-document-presence`). */
   presence?: boolean;
+  /** Show it acting at this lower role in this one group (see the header). Not with `comments`. */
+  acting?: MountActing;
 }
+/** A group, by id, and the role to act at in it (contracts acting). */
+export interface MountActing { group: string; role: ActingRole }
 
 /** For tests: how the comments module is loaded (default: its pinned address, same-origin). */
 export interface MountDocumentHooks { loadComments?: () => Promise<HostCommentsModule> }
@@ -76,6 +87,8 @@ export interface MountedDocument {
   readonly revision: string;
   /** The raw parent half of the bridge (send, subscribe, sendRegion, subscribeRegion, …), for what this module leaves out. */
   readonly bridge: FrameBridgeParent;
+  /** The acting this document is shown and read at, as the mount applied it; null for the person's own access. */
+  readonly acting: MountActing | null;
   setMode(mode: Mode): void;
   setDesignSystem(name: string, mode: Mode): void;
   /** Select the node `[data-af-id=path]` (null clears); `reveal` scrolls it into view. Answered by `af-document-selection`. */
@@ -99,33 +112,50 @@ export interface MountedDocument {
 interface FreshFrame { src: string; origin: string; appOrigin: string; revision: string; editId: string }
 
 /** A draft's refusals are lib/page-drafts DraftRefusalCode, passed through as the server named them. */
-type HostShellErrorCode = 'not_found' | 'wrong_origin' | 'unavailable' | 'unauthorized' | 'invalid_draft' | 'unresolved_draft_files' | 'invalid_draft_csv' | 'draft_too_large' | 'draft_limit';
+type HostShellErrorCode = 'not_found' | 'wrong_origin' | 'unavailable' | 'unauthorized' | 'acting_invalid' | 'acting_refused' | 'invalid_draft' | 'unresolved_draft_files' | 'invalid_draft_csv' | 'draft_too_large' | 'draft_limit';
 export class HostShellError extends Error {
   constructor(readonly code: HostShellErrorCode, message: string) { super(message); this.name = 'HostShellError'; }
 }
 
-async function freshFrame(win: Window, id: string, search: string): Promise<FreshFrame> {
+async function freshFrame(win: Window, id: string, search: string, acting: Record<string, string> = {}): Promise<FreshFrame> {
   let response: Response;
   try {
-    response = await win.fetch(`/api/page/frame/${encodeURIComponent(id)}${search}`, { credentials: 'same-origin', cache: 'no-store' });
+    response = await win.fetch(`/api/page/frame/${encodeURIComponent(id)}${search}`, { credentials: 'same-origin', cache: 'no-store', ...(Object.keys(acting).length ? { headers: acting } : {}) });
   } catch { throw new HostShellError('unavailable', 'The document frame could not be requested.'); }
   // A document this reader may not read is the same uniform 404 the app page gets.
   if (response.status === 404) throw new HostShellError('not_found', `Document ${id} was not found, or this reader may not read it.`);
+  if (Object.keys(acting).length && (response.status === 400 || response.status === 403)) {
+    const refusal = await response.json().catch(() => null) as Record<string, unknown> | null;
+    if (response.status === 400 && refusal?.error === ACTING_INVALID) throw new HostShellError('acting_invalid', 'This reader cannot act at that role in that group.');
+    if (response.status === 403 && refusal?.[ACTING_REFUSAL_FIELD] !== undefined) throw new HostShellError('acting_refused', `Document ${id} cannot be read at that role in that group.`);
+  }
   const answer = await response.json().catch(() => null) as Partial<FreshFrame> | null;
   if (!response.ok || !answer || typeof answer.src !== 'string' || typeof answer.origin !== 'string' || typeof answer.appOrigin !== 'string' || typeof answer.revision !== 'string')
     throw new HostShellError('unavailable', 'The document frame could not be requested.');
   return { src: answer.src, origin: answer.origin, appOrigin: answer.appOrigin, revision: answer.revision, editId: typeof answer.editId === 'string' ? answer.editId : '' };
 }
 
+/** The mount's acting, checked as the header's grammar checks it (contracts acting); null without one. */
+function mountActing(options: MountDocumentOptions): MountActing | null {
+  if (options.acting === undefined) return null;
+  const { group, role } = options.acting ?? {} as Partial<MountActing>;
+  const parsed = typeof group === 'string' && typeof role === 'string' ? parseActing(`${group}; role=${role}`) : null;
+  if (!parsed || parsed.groupId !== group) throw new HostShellError('acting_invalid', 'acting needs a group id and a role of member or admin.');
+  if (options.comments) throw new HostShellError('acting_invalid', 'The discussion is not shown while acting.');
+  return { group: parsed.groupId, role: parsed.role };
+}
+
 /** Mount document `id` into `container`. Rejects with a HostShellError when it cannot. */
 export async function mountDocument(container: HTMLElement, options: MountDocumentOptions, win: Window = window, hooks: MountDocumentHooks = {}): Promise<MountedDocument> {
   const search = options.search ?? '';
+  const acting = mountActing(options);
+  const actingHeaders: Record<string, string> = acting ? { [ACTING_HEADER]: `${acting.group}; role=${acting.role}` } : {};
   // Asked for, the comments module loads beside the frame's ticket, never after it.
   const commentsModule = options.comments
     ? (hooks.loadComments ?? (() => import(/* @vite-ignore */ new URL(HOST_COMMENTS_PATH, win.location.href).href) as Promise<HostCommentsModule>))()
     : null;
   commentsModule?.catch(() => {});
-  const first = await freshFrame(win, options.id, search);
+  const first = await freshFrame(win, options.id, search, actingHeaders);
   if (first.appOrigin !== win.location.origin) throw new HostShellError('wrong_origin', `This document trusts only ${first.appOrigin} as its parent; a host page must be served there, not at ${win.location.origin}.`);
   const { origin, id } = { origin: first.origin, id: options.id };
   let revision = first.revision;
@@ -148,6 +178,12 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   const bridge = createFrameBridgeParent({
     win, frame, frameOrigin: origin, id,
     editId: () => first.editId, source: () => null,
+    // Acting, the page's relayed requests ask at that access too.
+    ...(acting ? { appFetch: (path: string, init: RequestInit) => {
+      const headers = new Headers(init.headers);
+      for (const [name, value] of Object.entries(actingHeaders)) headers.set(name, value);
+      return win.fetch(path, { ...init, headers, credentials: 'same-origin', cache: 'no-store' });
+    } } : {}),
     // No upload session: the bridge refuses uploads before any request.
     htmlContext: () => ({ revision, readOnly: false, selection }),
     onReaderScope(scope) {
@@ -182,7 +218,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
     const data = event as { type?: unknown; nonce?: unknown; selection?: unknown } | null;
     if (data?.type === 'mx:selection' && data.nonce === bridge.nonce) emit('af-document-selection', data.selection ?? null);
   });
-  const remint = async (documentId: string) => { try { return (await freshFrame(win, documentId, search)).src; } catch { return null; } };
+  const remint = async (documentId: string) => { try { return (await freshFrame(win, documentId, search, actingHeaders)).src; } catch { return null; } };
   const stopSession = keepFrameSession({ win, frame, origin, id, remint });
   // A link to an app path: the host may take it (preventDefault on the event), else the tab follows it.
   const stopNavigation = answerFrameNavigation({
@@ -217,7 +253,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   }, () => emit('af-document-comments-unavailable', {}));
 
   return {
-    frame, origin, bridge,
+    frame, origin, bridge, acting: acting ? { ...acting } : null,
     get revision() { return revision; },
     setMode(next) { mode = next; bridge.send({ type: STORY_READER_MODE_MESSAGE, mode: next }); comments?.setMode(next); },
     setDesignSystem: (name, mode) => bridge.send({ type: 'mx:design-system', name, mode }),
