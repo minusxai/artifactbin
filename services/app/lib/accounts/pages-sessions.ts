@@ -29,7 +29,9 @@
  * the acting group and role in its ticket and in the session it buys (`acting`). The document's origin hands it to the
  * request resolver with the request (server/pages-host, lib/http `markPagesRequest`), which applies it exactly as the
  * header, checking it again on every request: a session whose acting no longer stands reads as no one, never as the
- * person in full. One pages cookie per document per browser: a frame of the same document at another access replaces it.
+ * person in full. Each access is its own origin (lib/http pages-origin), so its own pages cookie: a frame of the same
+ * document at another access never replaces or reads through this one's, and a session presented at another access's origin
+ * is no one's there (server/pages-host).
  */
 import crypto from 'node:crypto';
 import { createCodeStore } from '@artifactbin/utils/codes';
@@ -128,10 +130,8 @@ export interface PagesExchange extends PagesBinding { held?: string | null }
  */
 export interface PagesExchanged extends PagesSession { cookie: string; repeat: boolean }
 
-/** The same person (or token) on both sides, at whatever access: a session of theirs proves the browser that holds it. */
-const sameAccount = (a: PagesSession, b: PagesSession): boolean => (a.actor.userId ?? null) === (b.actor.userId ?? null) && (a.actor.tokenId ?? null) === (b.actor.tokenId ?? null);
-/** The same account at the same access on both sides: a session at another acting grant is another reader. */
-const sameReader = (a: PagesSession, b: PagesSession): boolean => sameAccount(a, b)
+/** The same person (or token) at the same access on both sides: a session at another acting grant is another reader. */
+const sameReader = (a: PagesSession, b: PagesSession): boolean => (a.actor.userId ?? null) === (b.actor.userId ?? null) && (a.actor.tokenId ?? null) === (b.actor.tokenId ?? null)
   && (a.acting?.groupId ?? null) === (b.acting?.groupId ?? null) && (a.acting?.role ?? null) === (b.acting?.role ?? null);
 
 /** What a ticket's payload holds once claimed. */
@@ -177,14 +177,13 @@ function sealed(value: string, ticket: string): string {
  * A LOAD THE BROWSER CUT OFF. The response that carries the new cookie can be lost after the ticket is spent — WebKit
  * reloads a frame the page moves, a prefetch or a retried connection asks twice — and the browser asks again with the same
  * ticket and the cookie it held before. When that cookie names a LIVE session of the SAME account for this document (a
- * repeat view, or the same account at another access: a mount switching between the person's own access and acting), the
- * exchange is one transaction that also records the redemption (REDEEMED_KIND, keyed by the ticket's hash,
+ * repeat view), the exchange is one transaction that also records the redemption (REDEEMED_KIND, keyed by the ticket's hash,
  * REDEEM_AGAIN_MS): the sha256 of the cookie presented, and the new value sealed under the ticket. The same ticket presented
  * again within the window WITH THAT SAME COOKIE is handed the same session — nothing is minted twice, and a session ended
  * since (sign-out, a revoked token) is handed to nobody.
  *
  * Why only then: the cookie is the proof that the second request comes from the browser that made the first, so it must be
- * a value nobody else can know. A live session of this account is one — the server wrote it HttpOnly, host-only and
+ * a value nobody else can know. A live session of this reader is one — the server wrote it HttpOnly, host-only and
  * partitioned, and stores only its hash. Any other cookie is not: a document's own script may PLANT a cookie under the
  * pages name while the browser holds none (a signed-out view), and read the ticket from its location; recording that value
  * would hand the next reader's session to the document's author. So a browser that held nothing, a dead cookie, another
@@ -211,9 +210,8 @@ export async function exchangePagesTicket(ticket: string, exchange: PagesExchang
   const session = await ticketReader(payload, binding);
   const before = session ? await pagesSessionOf(held, now, binding.artifactId) : null;
   const repeat = !!before && !!session && sameReader(before, session);
-  // Only a live session of the same ACCOUNT proves the browser (see above), at whatever access it held: two guests' sessions
-  // are "the same account" too.
-  const recorded = !!before && !!session && sameAccount(before, session) && session.actor.credential !== 'none';
+  // Only a live session of the same ACCOUNT proves the browser (see above): two guests' sessions are "the same reader" too.
+  const recorded = repeat && session!.actor.credential !== 'none';
   const cookie = randomSecret(32);
   const spent = await db.transaction(async (tx) => {
     const codesTx = createCodeStore(tx);

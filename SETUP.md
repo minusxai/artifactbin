@@ -301,8 +301,9 @@ that subgroup's shares. It applies to the API and to a page's `/a/<id>/export`, 
 A document's frame (`GET /api/page/frame/<id>`, which `/af/host.js` `mountDocument` asks with its `acting` option) carries
 it too: an account session's frame ticket records the group and role, and the pages session it buys on the document's
 own origin decides every read there as a request carrying the header, checked again on each request; once the person no
-longer holds that reach it reads as no one, never as them in full. A browser holds one pages session per document, so
-the same document framed at another access replaces it.
+longer holds that reach it reads as no one, never as them in full. Each access is served at its own origin
+(`<hex id>-<key>.<pages host>`, the key a hash of the group and role), with its own pages cookie: two mounts of one
+document at different access in one browser never share a session, and a session is no one's at another access's origin.
 
 The header is refused with 400 `acting_invalid` on a group's sign-in, a live browser session's scripted browser, a
 pages-host cookie or no sign-in; on a malformed value or another role; on a group the person neither belongs to nor

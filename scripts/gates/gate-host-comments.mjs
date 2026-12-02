@@ -10,8 +10,8 @@
  *   3. Alice resolves it from her rail; Bob's count goes back to 0, live;
  *   4. Carol, signed in on a document whose link grants viewing only, selects and right-clicks: no actions are offered;
  *   5. the rail wears the shell's theme tokens, light and dark;
- *   6. Alice views a page of her group as one of its Members and back, over and again in one browser: each mount's frame
- *      shows the page at exactly the mount's access, never blank and never another mount's.
+ *   6. Alice views a page of her group as one of its Members and back, over and again in one browser, and in two tabs at
+ *      once: each mount's frame shows the page at exactly the mount's access, on that access's own origin, never blank.
  *
  * Boots its own production server (dist/server.mjs, `npm run build` first) with the fixture shell, unless the base it is
  * handed already serves pages and that shell.
@@ -157,6 +157,19 @@ try {
     check(shown, `${step}: the frame shows the page`);
     check(JSON.stringify(mounted) === JSON.stringify(asMember ? { group, role: 'member' } : null), `${step}: the mount is at that access (${JSON.stringify(mounted)})`);
   }
+  // Two tabs of the same page in that browser, her own and a Member's, each mounting again in turn: each frame is on its
+  // own access's origin and keeps showing the page.
+  const ownTab = await views.newPage(), memberTab = await views.newPage();
+  const show = async (on, asMember) => {
+    await on.goto('about:blank');
+    await on.goto(`${BASE}/a/${plan}${asMember ? `#acting=${encodeURIComponent(group)}:member` : ''}`);
+    return on.frameLocator('#doc iframe').locator('[data-af-id="p1"]').waitFor({ timeout: 15_000 }).then(() => true, () => false);
+  };
+  const origin = (on) => on.evaluate(() => window.hostDocument && new URL(window.hostDocument.frame.src).origin);
+  check(await show(ownTab, false) && await show(memberTab, true), 'her own tab and a Member\'s tab of one page both show it');
+  check(await origin(ownTab) !== await origin(memberTab), `each access is its own origin (${await origin(ownTab)}, ${await origin(memberTab)})`);
+  check(await show(ownTab, false) && await memberTab.frameLocator('#doc iframe').locator('[data-af-id="p1"]').isVisible(), 'her own tab mounts again; the Member\'s still shows the page');
+  check(await show(memberTab, true) && await ownTab.frameLocator('#doc iframe').locator('[data-af-id="p1"]').isVisible(), 'the Member\'s tab mounts again; hers still shows the page');
   await views.close();
 } finally {
   await browser.close();

@@ -8,7 +8,9 @@
  *  1. HOST `<pages host>` (the apex): nothing. It is not a document and mints no session; every path is 404.
  *     Unless it is the app's own hostname (documents one label under the app's address, so one wildcard name and
  *     certificate serve both): then it is the app, answered as the app, and only the hex labels under it are documents.
- *  2. HOST `<hex(id)>.<pages host>`: that document and nothing else — its standalone page at `/` (the
+ *  2. HOST `<hex(id)>.<pages host>`, or `<hex(id)>-<key>.<pages host>` for the document at an acting access (lib/http
+ *     pages-origin: each access its own origin and so its own cookie; a session counts only at the origin of its own
+ *     access, and anywhere else reads as nobody): that document and nothing else — its standalone page at `/` (the
  *     `/raw` page under the document CSP, reader chrome off), its own doors (`/a/<id>/events`,
  *     `/events/frame`, …) and the public static runtime directories; and, anonymously, another artifact's
  *     `/a/<other>/raw` bytes the document embeds (an `/a/<id>/raw` image). Everything else is 404.
@@ -18,10 +20,9 @@
  *       `_pt=<ticket>`  a ticket minted for THIS document and origin: a new session replaces whatever the browser
  *                       held — and serves the document in the same response, unless the browser held a live session of the
  *                       SAME reader (a repeat view), when it is a 302 to the same URL without `_pt` so the clean address
- *                       revalidates (304). The SAME browser asking again for that URL within seconds (its first response
- *                       was lost: a retry, a prefetch) presents the live session it held then, and gets the same answer with
- *                       the same session, whenever that session was the same account's, at its own access or acting
- *                       (lib/accounts/pages-sessions). A replayed, expired or
+ *                       revalidates (304). The SAME browser asking again for that repeat view's URL within seconds (its
+ *                       first response was lost: a retry, a prefetch) presents the live session it held then, and gets the
+ *                       same answer with the same session (lib/accounts/pages-sessions). A replayed, expired or
  *                       foreign ticket mints nothing and renders as what the browser's own cookie says, or nobody (a back
  *                       navigation replaying the frame's first URL).
  *       `_pt=-`         the app page decided "nobody": the document renders as nobody even if a cookie is held,
@@ -52,8 +53,8 @@ import { ANONYMOUS } from '@artifactbin/contracts/actor';
 import { documentHostServes } from '@artifactbin/contracts/url-space';
 import { endPagesSession, exchangePagesTicket, pagesSessionOf, type PagesSession } from '@/lib/accounts';
 import { runWithRequest } from '@/lib/platform';
-import { addressedHost, draftOriginFor, GUEST_TICKET, markPagesRequest, PAGES_TICKET_PARAM, pagesCookieName, pagesOriginFor, withoutPagesTicket, type PagesSite } from '@/lib/http';
-import { draftFromPagesHost, draftFromPagesOrigin, idFromPagesHost, idFromPagesOrigin, isPagesApexHost } from '@/lib/http/pages-origin';
+import { addressedHost, draftOriginFor, GUEST_TICKET, markPagesRequest, PAGES_TICKET_PARAM, pagesCookieName, withoutPagesTicket, type PagesSite } from '@/lib/http';
+import { draftFromPagesHost, draftFromPagesOrigin, isPagesApexHost, pagesActingKey, pagesAddressOfHost, pagesAddressOfOrigin, pagesAddressOrigin, type PagesAddress } from '@/lib/http/pages-origin';
 import { GET as rawGet, HEAD as rawHead } from '@/app/a/[id]/raw/route';
 import { compressDynamic } from './content-encoding';
 import { nativeDraftPolicy } from '@/lib/document-serving';
@@ -104,16 +105,25 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
   const cookieName = pagesCookieName(site);
   const held = (request: Request): string | undefined => readCookie(request.headers.get('cookie'), cookieName);
 
-  /** Hand the request to the document's own handlers as `session`'s reader (nobody when there is none). */
-  const asSession = (request: Request, id: string, session: PagesSession | null): void => {
-    attachActor(request, session?.actor ?? ANONYMOUS);
-    markPagesRequest(request, { id, self: pagesOriginFor(id, site), site, carried: session?.carried ?? {}, acting: session?.acting ?? null });
+  /**
+   * The session a cookie names for the document at THIS origin's access: one bought at another access (another acting,
+   * or none) is no one's here, never read at its own access — each access has its own origin and cookie (lib/http
+   * pages-origin), so only a cookie carried where it does not belong gets this far.
+   */
+  const sessionAt = async (cookie: string | null | undefined, address: PagesAddress): Promise<PagesSession | null> => {
+    const session = await pagesSessionOf(cookie, Date.now(), address.id);
+    return session && pagesActingKey(session.acting) === address.key ? session : null;
   };
-  /** Hand the request to the document's own handlers as the reader the browser's own cookie names for THIS document. */
-  const asReader = async (request: Request, id: string): Promise<void> => asSession(request, id, await pagesSessionOf(held(request), Date.now(), id));
+  /** Hand the request to the document's own handlers as `session`'s reader (nobody when there is none). */
+  const asSession = (request: Request, address: PagesAddress, session: PagesSession | null): void => {
+    attachActor(request, session?.actor ?? ANONYMOUS);
+    markPagesRequest(request, { id: address.id, self: pagesAddressOrigin(address, site), site, carried: session?.carried ?? {}, acting: session?.acting ?? null });
+  };
+  /** Hand the request to the document's own handlers as the reader the browser's own cookie names for THIS document and access. */
+  const asReader = async (request: Request, address: PagesAddress): Promise<void> => asSession(request, address, await sessionAt(held(request), address));
 
   /** A door of `id`: the reader attached, and credentialed CORS for exactly the caller's pages origin. */
-  const door = async (c: Context, next: Next, id: string, origin: string | null): Promise<Response | void> => {
+  const door = async (c: Context, next: Next, address: PagesAddress, origin: string | null): Promise<Response | void> => {
     const cors: Record<string, string> = origin ? { 'access-control-allow-origin': origin, 'access-control-allow-credentials': 'true' } : {};
     if (c.req.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: {
@@ -121,7 +131,7 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
         'access-control-allow-headers': 'content-type, idempotency-key, last-event-id, x-edit-id, x-filename', 'access-control-max-age': '600',
       } });
     }
-    await asReader(c.req.raw, id);
+    await asReader(c.req.raw, address);
     await next();
     // The handler's own `*` (an anonymous answer) never stands beside credentials: the caller's origin replaces it.
     const headers = c.res.headers;
@@ -134,7 +144,7 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
    * The standalone page, at the document origin's root — and where the app page's ticket is spent (see the header).
    * The reader is decided BEFORE the document is produced, and the Set-Cookie rides the document's own response.
    */
-  const page = async (request: Request, id: string): Promise<Response> => {
+  const page = async (request: Request, address: PagesAddress): Promise<Response> => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return notFound();
     const url = new URL(request.url);
     const marker = url.searchParams.get(PAGES_TICKET_PARAM);
@@ -142,7 +152,7 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
     let session: PagesSession | null;
     let setCookie: string | null = null;
     if (marker === null) {
-      session = await pagesSessionOf(held(request), Date.now(), id);
+      session = await sessionAt(held(request), address);
     } else {
       // The handlers never see the parameter: neither the ticket nor the marker is part of the document's address.
       url.search = withoutPagesTicket(url.search);
@@ -155,7 +165,9 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
       } else if (request.method === 'GET') {
         // The new session replaces whatever the browser held (ended in the same step), and carries the app page's current
         // decisions. A repeat view asked again (its first response was lost) is handed the same session.
-        const minted = await exchangePagesTicket(marker, { artifactId: id, origin: pagesOriginFor(id, site), held: cookie });
+        // The ticket names the exact origin it was minted for, so its access: it is spent nowhere else.
+        let minted = await exchangePagesTicket(marker, { artifactId: address.id, origin: pagesAddressOrigin(address, site), held: cookie });
+        if (minted && pagesActingKey(minted.acting) !== address.key) { await endPagesSession(minted.cookie); minted = null; }
         if (minted) {
           const line = cookieLine(site, minted.cookie);
           // A repeat view of the SAME reader: the browser very likely holds this document under its clean address, which
@@ -168,15 +180,15 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
           setCookie = line;
         } else {
           // Spent, expired or foreign (a back navigation replaying the frame's first URL): what the browser's own cookie says, or nobody.
-          session = await pagesSessionOf(cookie, Date.now(), id);
+          session = await sessionAt(cookie, address);
         }
       } else {
         // A HEAD never spends a ticket.
-        session = await pagesSessionOf(cookie, Date.now(), id);
+        session = await sessionAt(cookie, address);
       }
     }
-    asSession(forwarded, id, session);
-    const ctx = { params: Promise.resolve({ id }) };
+    asSession(forwarded, address, session);
+    const ctx = { params: Promise.resolve({ id: address.id }) };
     const response = await runWithRequest(forwarded, () => (forwarded.method === 'HEAD' ? rawHead(forwarded, ctx) : rawGet(forwarded, ctx)));
     // Brotli for a client that takes it, like the app page (server/content-encoding); identity otherwise. The reader was decided
     // above, BEFORE the document's own handler could answer a 304 for it: the validator names who is asking (document-revalidation).
@@ -221,14 +233,16 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
       return draft(request, draftLabel, pathname);
     }
     if (draftFromPagesOrigin(origin, site)) return isStatic(pathname) ? next() : forbidden(origin, 'is a draft: it may load only the public files');
-    const hostId = idFromPagesHost(host, site);
-    const originId = idFromPagesOrigin(origin, site);
-    if (hostId) {
+    const hostAddress = pagesAddressOfHost(host, site);
+    const originAddress = pagesAddressOfOrigin(origin, site);
+    const hostId = hostAddress?.id ?? null, originId = originAddress?.id ?? null;
+    if (hostAddress && hostId) {
       if (isStatic(pathname)) return next();
-      // Its own origin, or none (a same-origin GET): any other caller is refused before a cookie is read.
-      if (origin !== null && originId !== hostId) return forbidden(origin, `may not call the document at ${pagesOriginFor(hostId, site)}`);
-      if (pathname === '/') return page(request, hostId);
-      if (doorOf(pathname, hostId)) return door(c, next, hostId, origin);
+      // Its own origin (the same document at the same access), or none (a same-origin GET): any other caller is refused
+      // before a cookie is read.
+      if (origin !== null && (originId !== hostId || originAddress?.key !== hostAddress.key)) return forbidden(origin, `may not call the document at ${pagesAddressOrigin(hostAddress, site)}`);
+      if (pathname === '/') return page(request, hostAddress);
+      if (doorOf(pathname, hostId)) return door(c, next, hostAddress, origin);
       // The one exception: ANOTHER artifact's bytes a document embeds (`/a/<id>/raw` images and PDF cards,
       // lib/dataflow/ref-data `/a/<id>/raw?v=`), answered to nobody — what anyone with the link may fetch,
       // never with this document's reader.
@@ -239,11 +253,11 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
       }
       return notFound();
     }
-    if (originId) {
+    if (originAddress && originId) {
       if (isStatic(pathname)) return next();
       const target = /^\/a\/([^/]+)\//.exec(pathname)?.[1];
       if (target && target !== originId) return forbidden(origin, `may not call the document ${target}`);
-      if (doorOf(pathname, originId)) return door(c, next, originId, origin);
+      if (doorOf(pathname, originId)) return door(c, next, originAddress, origin);
       return forbidden(origin, 'may call only its own document\'s doors');
     }
     return next();

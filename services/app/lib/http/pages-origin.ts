@@ -6,12 +6,18 @@
  * hostname, so the id cannot ride as itself. The apex (`<pages host>` alone) is not a document: it
  * answers nothing (server/pages-host).
  *
+ * A document shown at an acting access (contracts acting: a frame asked for while acting as a role of one group) is served
+ * at an origin of its own for that access, `<hex(id)>-<key>.<pages host>`, where the key is a hash of the group and role
+ * (`pagesActingKey`). Every origin holds its own host-only pages cookie, so two mounts of one document at different access
+ * in one browser never share, replace or read through each other's session (server/pages-host checks the key too).
+ *
  * The scheme and port are the public URL's, so development (`http://app.lvh.me:11001`) gets
  * `http://<hex>.lvh.me:11001` and production gets `https://<hex>.pages.example.com`. Hosts are matched
  * by hostname alone: behind a proxy the port the process sees is not the one the browser addressed.
  *
  * Pure: the site is an argument (tests build their own); `pagesSite()` is this deployment's.
  */
+import { createHash } from 'node:crypto';
 import type { ActingRole } from '@artifactbin/contracts/acting';
 import { idFromPagesLabel } from '@artifactbin/contracts/owner-host';
 import { PUBLIC_BASE_URL, requirePagesHost } from '@/lib/platform';
@@ -46,9 +52,22 @@ export { idFromPagesLabel };
 
 const suffix = (site: PagesSite): string => (site.port ? `:${site.port}` : '');
 
-/** `https://<hex(id)>.<pages host>` (with the public URL's port when it names one). */
-export function pagesOriginFor(id: string, site: PagesSite): string {
-  return `${site.scheme}//${pagesLabel(id)}.${site.host}${suffix(site)}`;
+/** The key an acting access's origin carries: its group and role, hashed (a hostname is no place for a group's id); null for none. */
+export function pagesActingKey(acting: { groupId: string; role: string } | null | undefined): string | null {
+  return acting ? createHash('sha256').update(`${acting.groupId} ${acting.role}`).digest('hex').slice(0, 16) : null;
+}
+
+/** What a document origin names: the document, and the access it is shown at (`key`, null for the reader's own). */
+export interface PagesAddress { id: string; key: string | null }
+
+/** The origin of a document at an access (`pagesAddressOf…` reads it back). */
+export function pagesAddressOrigin(address: PagesAddress, site: PagesSite): string {
+  return `${site.scheme}//${pagesLabel(address.id)}${address.key ? `-${address.key}` : ''}.${site.host}${suffix(site)}`;
+}
+
+/** `https://<hex(id)>.<pages host>` (with the public URL's port when it names one), or the acting access's own origin. */
+export function pagesOriginFor(id: string, site: PagesSite, acting: { groupId: string; role: string } | null = null): string {
+  return pagesAddressOrigin({ id, key: pagesActingKey(acting) }, site);
 }
 
 /** A `Host` header's hostname: lowercase, without its port or a trailing dot. */
@@ -58,14 +77,20 @@ function hostnameOf(host: string): string {
   return bare.replace(/\.$/, '');
 }
 
-/** The document id a `Host` (`<hex>.<pages host>[:port]`) names, or null for any other host. */
-export function idFromPagesHost(host: string | null | undefined, site: PagesSite | null): string | null {
+/** The document and access a `Host` (`<hex>[-<key>].<pages host>[:port]`) names, or null for any other host. */
+export function pagesAddressOfHost(host: string | null | undefined, site: PagesSite | null): PagesAddress | null {
   if (!host || !site) return null;
   const name = hostnameOf(host);
   const tail = `.${site.host}`;
   if (!name.endsWith(tail)) return null;
-  const label = name.slice(0, -tail.length);
-  return label.includes('.') ? null : idFromPagesLabel(label);
+  const label = /^([0-9a-f]+)(?:-([0-9a-f]{16}))?$/.exec(name.slice(0, -tail.length));
+  const id = label ? idFromPagesLabel(label[1]!) : null;
+  return id ? { id, key: label![2] ?? null } : null;
+}
+
+/** The document id a `Host` names, at whatever access, or null for any other host. */
+export function idFromPagesHost(host: string | null | undefined, site: PagesSite | null): string | null {
+  return pagesAddressOfHost(host, site)?.id ?? null;
 }
 
 /** Whether a `Host` is the pages apex itself. */
@@ -73,13 +98,18 @@ export function isPagesApexHost(host: string | null | undefined, site: PagesSite
   return !!host && !!site && hostnameOf(host) === site.host;
 }
 
-/** The document id an `Origin` header names, or null for any other origin (the app's, a stranger's, `null`). */
-export function idFromPagesOrigin(origin: string | null | undefined, site: PagesSite | null): string | null {
+/** The document and access an `Origin` header names, or null for any other origin (the app's, a stranger's, `null`). */
+export function pagesAddressOfOrigin(origin: string | null | undefined, site: PagesSite | null): PagesAddress | null {
   if (!origin || !site) return null;
   let url: URL;
   try { url = new URL(origin); } catch { return null; }
   if (url.protocol !== site.scheme) return null;
-  return idFromPagesHost(url.host, site);
+  return pagesAddressOfHost(url.host, site);
+}
+
+/** The document id an `Origin` header names, at whatever access, or null for any other origin. */
+export function idFromPagesOrigin(origin: string | null | undefined, site: PagesSite | null): string | null {
+  return pagesAddressOfOrigin(origin, site)?.id ?? null;
 }
 
 /**

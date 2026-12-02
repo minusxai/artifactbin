@@ -109,7 +109,8 @@ export async function framedDocumentSrc(request: Request, id: string, site: Page
 /** The frame's first URL for a reader this request already admitted to `artifact` (one admission per view). */
 /** `mode` is the reader's pick the document is served in (its first URL says so), or null for its author's own. */
 async function admittedFrameSrc(request: Request, artifact: Pick<ArtifactRow, 'id'>, actor: Awaited<ReturnType<typeof sessionActor>>, site: PagesSite, search: string, mode: 'light' | 'dark' | null): Promise<{ src: string; origin: string }> {
-  const origin = pagesOriginFor(artifact.id, site);
+  // Acting (contracts acting), the document is served at that access's own origin: its pages cookie is that access's alone.
+  const origin = pagesOriginFor(artifact.id, site, actor.acting ?? null);
   // The reader's "Allow once" grants live in an app-origin cookie the document's origin never sees: they ride the
   // ticket, and the document's origin reads them back as `pagesRequestOf(request).carried` (app/a/[id]/raw, /fetch).
   const carried = carriedTrust(request, actor);
