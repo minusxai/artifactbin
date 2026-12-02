@@ -43,7 +43,8 @@ export function keepFrameSession(options: FrameSessionOptions): () => void {
   const readable = options.readable ?? sameOriginAsPage;
   let spoke = false;
   let lastHello = -Infinity;
-  let lastMessage = -Infinity;
+  /** The last time the door of whatever document the frame holds said it opened (`hello`, or `ready` to an attach). */
+  let lastDoor = -Infinity;
   /** The frame's last load event: a hello after it belongs to the document that loaded next. */
   let previousLoad = -Infinity;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -65,7 +66,7 @@ export function keepFrameSession(options: FrameSessionOptions): () => void {
   const onMessage = (event: MessageEvent) => {
     if (event.source !== frame.contentWindow || event.origin !== origin) return;
     spoke = true;
-    lastMessage = Date.now();
+    const at = Date.now();
     const data = event.data as { type?: unknown; payload?: { kind?: unknown } } | null;
     // `ready` answers an attach to this document's door, so it proves the door opened just as `hello` does — and it
     // still arrives when this watchdog started (lazily) after the door's hello, which would otherwise make the served
@@ -73,7 +74,8 @@ export function keepFrameSession(options: FrameSessionOptions): () => void {
     // before the first load, though: a document's ready usually lands after its own load event, and counted then it
     // would vouch for whatever the frame loads next (its own script navigating it somewhere silent).
     const kind = data && typeof data === 'object' && data.type === STORY_FRAME_BRIDGE_MESSAGE ? data.payload?.kind : undefined;
-    if (kind === 'hello' || (kind === 'ready' && previousLoad === -Infinity)) lastHello = lastMessage;
+    if (kind === 'hello' || (kind === 'ready' && previousLoad === -Infinity)) lastHello = at;
+    if (kind === 'hello' || kind === 'ready') lastDoor = at;
   };
   const onLoad = () => {
     clearTimeout(timer);
@@ -83,9 +85,10 @@ export function keepFrameSession(options: FrameSessionOptions): () => void {
     previousLoad = loadedAt;
     if (!spoke) return;
     // The new document's door says hello as it opens — before its load event, which waits for every image — or, at
-    // the latest, it speaks within the grace period after it.
+    // the latest, within the grace period after it. Only its door counts after the load: anything else may be the last
+    // words of the document the frame left, delivered late.
     timer = setTimeout(() => {
-      if (lastHello > before || lastMessage > loadedAt) return;
+      if (lastHello > before || lastDoor > loadedAt) return;
       void recover();
     }, FRAME_HELLO_MS);
   };
