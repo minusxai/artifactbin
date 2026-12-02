@@ -1,6 +1,8 @@
 /**
  * The trusted sign-in form (POST /api/auth/trusted-sign-in) carries one Ed25519 JWT. The deployment selects the
- * verification key by issuer and allowed Origin. Each issuer has one audience and one live parent ceiling. Each group's
+ * verification key by issuer and allowed Origin. An issuer that opts in (`"tokens": true`) may also send the same JWT
+ * from its backend to POST /api/auth/trusted-token, with no Origin: any of its keys verifies it there, and the one
+ * verifier below spends its jti for both doors. Each issuer has one audience and one live parent ceiling. Each group's
  * parent_handles runs outermost first and must resolve inside that ceiling. The receiver checks audience and time,
  * spends the jti once, then writes identities and membership changes in ../identity-store/trusted-sign-in.
  *
@@ -15,6 +17,8 @@ import {displayName} from '@artifactbin/contracts/account-resource';
 import {readEnv} from '../env';
 
 export const TRUSTED_SIGNIN_PATH = '/api/auth/trusted-sign-in';
+/** The backend door: the same JWT for a configured service's token rather than a browser session (../parts). */
+export const TRUSTED_TOKEN_PATH = '/api/auth/trusted-token';
 /**
  * Generous on purpose: a token refused for time leaves a person on an error inside the issuer's page (a page left open
  * before a click, a slow network, a clock off by minutes), while what keeps a token from being used twice is its `jti`,
@@ -30,6 +34,8 @@ export interface TrustedIssuer {
   audience: string;
   keysByOrigin: ReadonlyMap<string, readonly KeyObject[]>;
   parentGroup: string;
+  /** May its backend use TRUSTED_TOKEN_PATH (`"tokens": true`)? Off unless set. */
+  tokens: boolean;
 }
 
 const fail = (message: string): never => { throw new Error(`TRUSTED_SIGNIN__ISSUERS: ${message}`); };
@@ -52,21 +58,22 @@ export function trustedIssuersOf(env: Record<string, string | undefined>): Reado
   for (const entry of parsed as unknown[]) {
     const e = entry as Record<string, unknown> | null;
     if (!e || typeof e !== 'object') fail('every entry must be an object');
-    const {issuer, audience, origins, publicJwk, parentGroup} = e!;
+    const {issuer, audience, origins, publicJwk, parentGroup, tokens = false} = e!;
     if (typeof issuer !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(issuer)) fail('issuer must be 1-40 lowercase letters, digits or hyphens');
     if (typeof audience !== 'string' || !audience.trim()) fail(`issuer ${issuer}: audience must be a nonempty string`);
     if (!Array.isArray(origins) || !origins.length || origins.some(o => typeof o !== 'string' || !isOrigin(o))) fail(`issuer ${issuer}: origins must be a nonempty list of origins (scheme://host[:port])`);
     if (typeof parentGroup !== 'string' || !parentGroup.trim()) fail(`issuer ${issuer}: parentGroup must be a nonempty string`);
+    if (typeof tokens !== 'boolean') fail(`issuer ${issuer}: tokens must be true or false`);
     const jwk = publicJwk as Record<string, unknown> | null;
     if (!jwk || jwk.kty !== 'OKP' || jwk.crv !== 'Ed25519' || typeof jwk.x !== 'string' || 'd' in jwk) fail(`issuer ${issuer}: publicJwk must be a public Ed25519 OKP key`);
     let key: KeyObject;
     try { key = createPublicKey({key: {kty: 'OKP', crv: 'Ed25519', x: jwk!.x as string}, format: 'jwk'}); } catch { return fail(`issuer ${issuer}: publicJwk is not a valid key`); }
     const previous = issuers.get(issuer as string);
-    if (previous && (previous.audience !== audience || previous.parentGroup !== parentGroup))
-      fail(`issuer ${issuer}: entries must agree on audience and parentGroup`);
+    if (previous && (previous.audience !== audience || previous.parentGroup !== parentGroup || previous.tokens !== tokens))
+      fail(`issuer ${issuer}: entries must agree on audience, parentGroup and tokens`);
     const keysByOrigin = new Map(previous?.keysByOrigin);
     for (const origin of new Set(origins as string[])) keysByOrigin.set(origin, [...(keysByOrigin.get(origin) ?? []), key]);
-    issuers.set(issuer as string, {issuer: issuer as string, audience: audience as string, keysByOrigin, parentGroup: parentGroup as string});
+    issuers.set(issuer as string, {issuer: issuer as string, audience: audience as string, keysByOrigin, parentGroup: parentGroup as string, tokens: tokens as boolean});
   }
   return issuers;
 }
@@ -86,7 +93,9 @@ export interface TrustedClaims {
   /** Until when this token can be accepted (its `exp` plus the grace): how long its spent `jti` must be remembered. */
   exp: number;
 }
-type TrustedTokenRefusal = 'invalid_token' | 'unknown_issuer' | 'forbidden_origin' | 'replayed_token';
+type TrustedTokenRefusal = 'invalid_token' | 'unknown_issuer' | 'forbidden_origin' | 'tokens_not_enabled' | 'replayed_token';
+/** Which door presented the token: a browser's form, with its Origin (TRUSTED_SIGNIN_PATH), or the issuer's backend (TRUSTED_TOKEN_PATH). */
+export type TrustedDoor = {kind: 'browser'; origin: string | undefined} | {kind: 'backend'};
 /** A refused token: the refusal the caller is told, and for the operator's log which check refused it, the issuer once
  * known and, once the signature holds, how far its times sit from this server's clock. Never a value from the token. */
 export interface TrustedTokenFailure { ok: false; refusal: TrustedTokenRefusal; reason: string; issuer?: string; expiresIn?: number; issuedAgo?: number }
@@ -132,16 +141,18 @@ function membershipClaims(payload: Record<string, unknown>): Pick<TrustedClaims,
 }
 
 /**
- * One verifier per mount: the issuers and the record of used `jti`s. Checks run in this order so that nothing a
- * forger controls costs anything: the issuer named, the request's Origin, the signature and claims, and only then the
- * `jti` is spent.
+ * One verifier per mount, shared by both doors: the issuers and the record of used `jti`s. Checks run in this order so
+ * that nothing a forger controls costs anything: the issuer named, the door (the request's Origin, or the issuer's
+ * opt-in for its backend), the signature and claims, and only then the `jti` is spent.
  */
 export function createTrustedTokenVerifier(issuers: ReadonlyMap<string, TrustedIssuer>, now: () => number = () => Date.now()) {
   const used = new Map<string, number>();
   const prune = (at: number) => { for (const [id, exp] of used) if (exp * 1000 <= at) used.delete(id); };
   return {
     enabled: issuers.size > 0,
-    verify(token: string, origin: string | undefined): {ok: true; claims: TrustedClaims} | TrustedTokenFailure {
+    /** Does any issuer's backend take tokens (TRUSTED_TOKEN_PATH answers 404 otherwise)? */
+    tokens: [...issuers.values()].some(issuer => issuer.tokens),
+    verify(token: string, door: TrustedDoor): {ok: true; claims: TrustedClaims} | TrustedTokenFailure {
       const parts = token.split('.');
       if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) return {ok: false, refusal: 'invalid_token', reason: 'malformed'};
       const [head, body, signature] = parts as [string, string, string];
@@ -149,7 +160,8 @@ export function createTrustedTokenVerifier(issuers: ReadonlyMap<string, TrustedI
       if (!header || !payload || header.alg !== 'EdDSA' || 'crit' in header) return {ok: false, refusal: 'invalid_token', reason: 'header'};
       const issuer = typeof payload.iss === 'string' ? issuers.get(payload.iss) : undefined;
       if (!issuer) return {ok: false, refusal: 'unknown_issuer', reason: 'issuer'};
-      const keys = origin && issuer.keysByOrigin.get(origin);
+      if (door.kind === 'backend' && !issuer.tokens) return {ok: false, refusal: 'tokens_not_enabled', reason: 'tokens', issuer: issuer.issuer};
+      const keys = door.kind === 'backend' ? [...issuer.keysByOrigin.values()].flat() : door.origin && issuer.keysByOrigin.get(door.origin);
       if (!keys) return {ok: false, refusal: 'forbidden_origin', reason: 'origin', issuer: issuer.issuer};
       const message = Buffer.from(`${head}.${body}`), bytes = Buffer.from(signature, 'base64url');
       const issuerName = issuer.issuer;

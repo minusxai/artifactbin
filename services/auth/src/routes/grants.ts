@@ -38,7 +38,8 @@ export interface OAuthRoutesOptions {
 
 /** What the routes need for a group's sign-in: the guarded mint (throws `IdentityError`), and the consent page's facts. */
 export interface GroupSignIns {
-  mint(input: {issuedBy: string; groupId: string; role: GroupPrincipalRole; audience: string; scope: string}): Promise<{id: string; token: string}>;
+  /** `expiresInMs`: the sign-in's life when shorter than an access token's (at least an hour, the store's floor). */
+  mint(input: {issuedBy: string; groupId: string; role: GroupPrincipalRole; audience: string; scope: string; expiresInMs?: number}): Promise<{id: string; token: string}>;
   /** The live group's name when `userId` holds at least `role` on it (`groupLevelHeldSql`), else null. */
   heldName(userId: string, groupId: string, role: GroupPrincipalRole): Promise<string | null>;
   /** The group sign-in `tokenId`, live now by the bearer read's rule (../identity/bearer `readLiveGroupSignIn`), else null. */
@@ -90,6 +91,12 @@ export const acceptsResource = (o: OAuthRoutesOptions, request: Request, request
 export const scopeFor = (o: OAuthRoutesOptions, requested: string, scope: string): string | null =>
   serviceAt(o, requested) ? (scope === '' ? '' : null) : ((scope || ARTIFACT_SCOPE) === ARTIFACT_SCOPE ? ARTIFACT_SCOPE : null);
 
+/**
+ * Is this request a page's? A browser marks every request a page makes with `Sec-Fetch-Site` and `Sec-Fetch-Dest`,
+ * which page code cannot remove. `Sec-Fetch-Mode` alone is NOT a page: Node's own fetch (the skill's sign-in) sends it.
+ */
+export const isPageRequest = (request: Request) => ['sec-fetch-site', 'sec-fetch-dest'].some(name => request.headers.has(name));
+
 /** Every auth body is a handful of short fields: sign-in, OTP, client metadata, token and consent forms. */
 export const AUTH_BODY_LIMIT = 16 * 1024;
 export const payloadTooLarge = () => new Response(JSON.stringify({ error: 'payload_too_large' }), { status: 413, headers: { 'Content-Type': 'application/json', ...NO_STORE, ...CORS } });
@@ -112,13 +119,14 @@ export async function readAuthJson(request: Request, blank?: object): Promise<un
 type Minted = { id: string; token: string; expiresIn: number; has_created_document: boolean };
 
 /** The access token a grant stands for: a group's sign-in through the guarded mint, else the person's own through the app. */
-export async function mintFor(o: OAuthRoutesOptions, request: Request, grant: { userId: string | null; resource: string; scope: string; terminal?: boolean; group?: (GrantGroup & { issuedBy: string }) | null }): Promise<Minted> {
+export async function mintFor(o: OAuthRoutesOptions, request: Request, grant: { userId: string | null; resource: string; scope: string; terminal?: boolean; group?: (GrantGroup & { issuedBy: string; expiresInMs?: number }) | null }): Promise<Minted> {
   if (grant.group) {
     // A group's sign-in: the identity store's guarded mint, for the person who authorised it, re-checked every time.
     if (!o.groupSignIns) throw new Error('group sign-ins unavailable');
+    const expiresInMs = grant.group.expiresInMs;
     try {
-      const minted = await o.groupSignIns.mint({ issuedBy: grant.group.issuedBy, groupId: grant.group.id, role: grant.group.role, audience: grant.resource, scope: grant.scope });
-      return { id: minted.id, token: minted.token, expiresIn: ACCESS_TOKEN_TTL_SECONDS, has_created_document: false };
+      const minted = await o.groupSignIns.mint({ issuedBy: grant.group.issuedBy, groupId: grant.group.id, role: grant.group.role, audience: grant.resource, scope: grant.scope, ...(expiresInMs ? { expiresInMs } : {}) });
+      return { id: minted.id, token: minted.token, expiresIn: expiresInMs ? Math.round(expiresInMs / 1000) : ACCESS_TOKEN_TTL_SECONDS, has_created_document: false };
     } catch (error) { throw error instanceof IdentityError && error.status < 500 ? new GroupSignInRefused(error.code) : error; }
   }
   if (!grant.userId) throw new Error('Email account required');
@@ -143,7 +151,7 @@ export async function mintFor(o: OAuthRoutesOptions, request: Request, grant: { 
 }
 
 /** A new grant: its access token (`mintFor`, a group's sign-in issued by `userId`) and a new refresh family for `clientId`. */
-export async function issueGrant(o: OAuthRoutesOptions, request: Request, grant: { clientId: string; userId: string; resource: string; scope: string; sessionId?: string | null; terminal?: boolean; group: GrantGroup | null }): Promise<{ minted: Minted; refreshToken: string }> {
+export async function issueGrant(o: OAuthRoutesOptions, request: Request, grant: { clientId: string; userId: string; resource: string; scope: string; sessionId?: string | null; terminal?: boolean; group: (GrantGroup & { expiresInMs?: number }) | null }): Promise<{ minted: Minted; refreshToken: string }> {
   const { clientId, userId, resource, scope, sessionId, terminal, group } = grant;
   const minted = await mintFor(o, request, { userId, resource, scope, terminal, group: group && { ...group, issuedBy: userId } });
   const refreshToken = await o.oauth.issueRefresh({ clientId, userId, resource, scope, accessTokenId: minted.id, sessionId: sessionId ?? null, terminal });

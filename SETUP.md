@@ -145,6 +145,34 @@ Configure every signing key's `parentGroup` before starting the new version. Ver
 hosts with the same test identity before enabling entry points. A rollback requires restoring
 both receiver and signing hosts together.
 
+**A service token for a person, from the issuer's backend.** An issuer whose entry sets `"tokens": true`
+(off by default; every entry for that issuer must agree) may send the same signed token from its server,
+with no Origin and no cookie, for a configured service's token (`IDENTITY__SERVICE_AUDIENCES`, which must
+set `group_principals`) for the person in the token's `active_group`:
+
+```http
+POST /api/auth/trusted-token
+Content-Type: application/json
+
+{"token": "<signed token>", "audience": "<service id>", "role": "member"}
+```
+
+```json
+{"access_token": "vgt_…", "token_type": "Bearer", "expires_in": 300, "expires_at": "<ISO time>",
+ "audience": "<service id>", "resource": "<service origin>", "group_id": "grp_…", "group_role": "member"}
+```
+
+The token is verified, spent and applied exactly as at sign-in (person, groups, seats), and the
+answer is sent with `Cache-Control: no-store`. `role` is `member` (the default) or `editor`, which only
+an Admin of the group (directly or through an ancestor) may ask for; `admin` is refused. The service introspects it as the person
+acting in that one group at that role, as for an agent signed in as a group. It lives five minutes,
+has no refresh, and is never a bearer at this API: sign a new token to ask again. The person's group
+sign-in behind it lasts an hour and is reused for the same person, group and role while live. Refusals: 400
+`invalid_request`, `invalid_audience` or `invalid_role`; 403 `tokens_not_enabled`,
+`group_principals_not_accepted`, `active_group_required`, `group_level_not_held` or
+`page_context_refused` (a browser page may not call it); otherwise the sign-in's own codes. The audience,
+role and issuer's opt-in are checked before the token is spent.
+
 **Binding a person to a tenant on PostgreSQL.** Use the identity operator command once every
 consumer that enforces warehouse tenancy understands `identity.users.tenancy_id`. Supply the
 reviewed database through the protected `AUTH__MIGRATION_DATABASE_URL` environment variable and set
