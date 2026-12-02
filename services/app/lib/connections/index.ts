@@ -268,9 +268,11 @@ function checkedCall(raw: { sql?: unknown; params?: unknown }): { sql: string; p
 
 /**
  * A page statement that names one of the page's default-connection links, answered here; null when it names none
- * (the stored-dataset door answers it). `actor` is the reader the page door already admitted to the page.
+ * (the stored-dataset door answers it). `actor` is the reader the page door already admitted to the page. `choice` is
+ * the page door's (the page's group and the reader's selection); a draft has neither and passes none, so a link
+ * naming a group reads as that group when the reader holds it, and one naming none as the reader's default group.
  */
-export async function pageConnectionSql(actor: AccessActor, links: readonly HtmlPageLink[], raw: { sql?: unknown; params?: unknown }, signal: AbortSignal, admission?:{step<T>(pending:Promise<T>):Promise<T>;dispatch(read:boolean):AbortSignal}, choice: ScopeChoice = {}): Promise<ConnectionSqlReply | null> {
+export async function pageConnectionSql(actor: AccessActor, links: readonly HtmlPageLink[], raw: { sql?: unknown; params?: unknown }, signal: AbortSignal, admission?:{step<T>(pending:Promise<T>):Promise<T>;dispatch(read:boolean):AbortSignal}, choice?: ScopeChoice): Promise<ConnectionSqlReply | null> {
   const defaults = links.filter((l): l is Extract<HtmlPageLink, { kind: 'default-connection' }> => l.kind === 'default-connection');
   if (!defaults.length || typeof raw.sql !== 'string') return null;
   let dialect: ConnectorDialect = configured()?.fallback.dialect ?? 'postgres';
