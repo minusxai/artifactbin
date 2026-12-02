@@ -3,8 +3,9 @@
  * links, run on the install's default connection as the signed-in reader: `{draft, sql, params?}` in, the page SQL
  * door's answer out (`{columns, rows}` or `{error, message}`). Only when the embedding app allowed live reads for that
  * draft (`liveSql`); read-only (lib/connections pageConnectionSql, the code a published page's door runs); the same
- * time and output limits. Same-origin only: it is the parent's relay, never the draft's own origin, which is refused
- * before it gets here (server/pages-host). Never cached.
+ * time and output limits. A draft has no page group and no reader's selection: a link naming a group reads as that
+ * group when the reader holds it (lib/connections, no `choice`). Same-origin only: it is the parent's relay, never the
+ * draft's own origin, which is refused before it gets here (server/pages-host). Never cached.
  */
 import { SQL_READ_LIMITS } from '@artifactbin/contracts/sql';
 import { sqlReadFailure } from '@artifactbin/contracts/sql-failures';

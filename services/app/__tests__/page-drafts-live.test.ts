@@ -10,6 +10,7 @@ import type { Actor } from '@artifactbin/contracts/actor';
 import { pagesSite } from '@/lib/http';
 import { overrideConfig } from '@/lib/platform/config';
 import { closeDefaultConnection } from '@/lib/connections';
+import { createGroup, setAccountPreferences } from '@/lib/groups';
 import { resetDrafts } from '@/lib/page-drafts';
 import { createAppServer } from '@/server/app';
 import { request, useAppHarness } from './harness';
@@ -79,4 +80,28 @@ it('reads as the signed-in reader who is shown the draft, read-only, and only th
   expect(await live(alice, mine.label, "insert into wh.sales.orders values (9,'x','y')")).toMatchObject({ status: 403, body: { error: 'permission_denied' } });
   expect(await live(alice, mine.label, 'select * from orders')).toMatchObject({ status: 400, body: { error: 'validation_failed' } });
   expect(Number((await wire.db.query<{ n: number }>('select count(*)::int n from sales.orders')).rows[0]!.n)).toBe(3);
+});
+
+it('reads a link that names a group as that group when the reader holds it, whatever their default group', async () => {
+  const { alice } = await readers();
+  const first = await createGroup(alice.userId!, { handle: 'first_team', name: 'First' });
+  const second = await createGroup(alice.userId!, { handle: 'second_team', name: 'Second' });
+  const outside = await createGroup((await person('carol')).userId!, { handle: 'outside_team', name: 'Outside' });
+  await setAccountPreferences(alice.userId!, { type: 'group', id: first.id });
+  overrideConfig({}, { DATASETS__DEFAULT_CONNECTION: setting, DATASETS__ALLOW_PRIVATE_NETWORK: '1', DATASETS__GROUP_SCOPED_CONNECTIONS: '@default' });
+  const read = async (database: string) => {
+    const response = await call(alice, '/api/page/drafts', { html: PAGE.replace('default:warehouse/finance', `default:${database}`), files: FILES, liveSql: true });
+    const shown = await response.json() as { origin: string };
+    expect(response.status, JSON.stringify(shown)).toBe(200);
+    const before = wire.databases.length;
+    const answer = await live(alice, new URL(shown.origin).hostname.split('.')[0]!, 'select count(*)::int as n from wh.sales.orders');
+    return { ...answer, opened: wire.databases.slice(before) };
+  };
+  // A draft has no page and no reader's choice: the group its link names is the group it reads as, by id or handle.
+  expect(await read(`warehouse/${second.id}`)).toMatchObject({ status: 200, body: { rows: [{ n: 3 }] }, opened: [`warehouse/${second.id}`] });
+  // By handle: the session already open for that group, no new one (the default group's is not open yet).
+  expect(await read('warehouse/second_team')).toMatchObject({ status: 200, body: { rows: [{ n: 3 }] }, opened: [] });
+  // A link naming no group reads as the reader's default group; one naming a group they do not hold reaches nothing.
+  expect(await read('warehouse')).toMatchObject({ status: 200, opened: [`warehouse/${first.id}`] });
+  expect(await read(`warehouse/${outside.id}`)).toMatchObject({ status: 403, body: { error: 'permission_denied' }, opened: [] });
 });
