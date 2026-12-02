@@ -11,7 +11,7 @@ jobs:
   timing:
     if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 6
     steps:
       # workflow_run runs trusted default-branch code. Never checkout the PR head or consume its artifacts.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

@@ -1,0 +1,259 @@
+{
+ "id": 143723158935,
+ "name": "fast (api-32)",
+ "status": "completed",
+ "conclusion": "success",
+ "created_at": "2026-12-02T19:37:28Z",
+ "started_at": "2026-12-02T19:37:32Z",
+ "completed_at": "2026-12-02T19:38:03Z",
+ "steps": [
+  {
+   "completed_at": "2026-12-02T19:37:34Z",
+   "conclusion": "success",
+   "name": "Set up job",
+   "number": 1,
+   "started_at": "2026-12-02T19:37:32Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:34Z",
+   "conclusion": "success",
+   "name": "Node 22 on PATH, and this attempt fetched for the clock",
+   "number": 2,
+   "started_at": "2026-12-02T19:37:34Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:35Z",
+   "conclusion": "success",
+   "name": "Check out this revision, hedging a stalled fetch",
+   "number": 3,
+   "started_at": "2026-12-02T19:37:34Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:35Z",
+   "conclusion": "skipped",
+   "name": "Fetch main's measured node times in the background",
+   "number": 4,
+   "started_at": "2026-12-02T19:37:35Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:35Z",
+   "conclusion": "skipped",
+   "name": "Run actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020",
+   "number": 5,
+   "started_at": "2026-12-02T19:37:35Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:36Z",
+   "conclusion": "success",
+   "name": "Run node scripts/ci/ci.mjs lock-fingerprint",
+   "number": 6,
+   "started_at": "2026-12-02T19:37:35Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:36Z",
+   "conclusion": "skipped",
+   "name": "Run actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 7,
+   "started_at": "2026-12-02T19:37:36Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:36Z",
+   "conclusion": "skipped",
+   "name": "Run npm ci --no-audit --no-fund",
+   "number": 8,
+   "started_at": "2026-12-02T19:37:36Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:36Z",
+   "conclusion": "skipped",
+   "name": "Run actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 9,
+   "started_at": "2026-12-02T19:37:36Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:37Z",
+   "conclusion": "success",
+   "name": "Run node scripts/ci/ci.mjs test-builds-key",
+   "number": 10,
+   "started_at": "2026-12-02T19:37:36Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "success",
+   "name": "Run actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 11,
+   "started_at": "2026-12-02T19:37:37Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 12,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 13,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 14,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Reconcile the nearest install to this lock",
+   "number": 15,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run npm ci --no-audit --no-fund",
+   "number": 16,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 17,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 18,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Choose the change's node files beyond the batch, in the background",
+   "number": 19,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run node scripts/ci/ci.mjs type-info",
+   "number": 20,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run node scripts/ci/check-local.mjs validate --part=types",
+   "number": 21,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02",
+   "number": 22,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:37:41Z",
+   "conclusion": "skipped",
+   "name": "Lint the workflows and validate the rest",
+   "number": 23,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": null,
+   "conclusion": null,
+   "name": "Run node scripts/ci/fast-check.mjs",
+   "number": 24,
+   "started_at": null,
+   "status": "pending"
+  },
+  {
+   "completed_at": null,
+   "conclusion": null,
+   "name": "Run node node_modules/vitest/vitest.mjs run --config vitest.guard.config.ts --shard=",
+   "number": 25,
+   "started_at": null,
+   "status": "pending"
+  },
+  {
+   "completed_at": "2026-12-02T19:38:00Z",
+   "conclusion": "success",
+   "name": "Run node node_modules/vitest/vitest.mjs run --project=api --project=api-isolated --shard=32/32",
+   "number": 26,
+   "started_at": "2026-12-02T19:37:41Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:38:00Z",
+   "conclusion": "skipped",
+   "name": "Wait for main's measured node times and the change's node files",
+   "number": 27,
+   "started_at": "2026-12-02T19:38:00Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:38:00Z",
+   "conclusion": "skipped",
+   "name": "Run node node_modules/vitest/vitest.mjs run --config vitest.node-batch.config.ts --shard=",
+   "number": 28,
+   "started_at": "2026-12-02T19:38:00Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:38:00Z",
+   "conclusion": "skipped",
+   "name": "Run actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830",
+   "number": 29,
+   "started_at": "2026-12-02T19:38:00Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:38:00Z",
+   "conclusion": "success",
+   "name": "PR CI clock (warns at 40s; fails over 60s)",
+   "number": 30,
+   "started_at": "2026-12-02T19:38:00Z",
+   "status": "completed"
+  },
+  {
+   "completed_at": "2026-12-02T19:38:00Z",
+   "conclusion": "success",
+   "name": "Complete job",
+   "number": 31,
+   "started_at": "2026-12-02T19:38:00Z",
+   "status": "completed"
+  }
+ ]
+}
