@@ -6,7 +6,7 @@
  * parent_handles runs outermost first and must resolve inside that ceiling. The receiver checks audience and time,
  * spends the jti once, then writes identities and membership changes in ../identity-store/trusted-sign-in.
  *
- * Handles an issuer signs (handle subjects, previous_handle, group and parent handles, active_group) have each run of
+ * Handles an issuer signs (handle subjects, username, previous_handle, group and parent handles, active_group) have each run of
  * underscores collapsed to one before they are checked: issuers that hashed ids into `prefix__<hash>` keep working
  * under the handle rule that forbids `__`. Two signed handles that differ only in underscores name the same person or
  * group; a collapsed group handle that already carries another tenancy is refused (../identity-store/trusted-sign-in).
@@ -89,7 +89,7 @@ export interface TrustedGroup { handle: string; name?: string; tenancyId: string
 const collapseSignedHandle = <T>(value: T): T => (typeof value === 'string' ? value.replace(/_{2,}/g, '_') : value) as T;
 export interface TrustedClaims {
   issuer: TrustedIssuer; subject: string; groups: TrustedGroup[]; activeGroup?: string;
-  name?: string; previousHandle?: string; jti: string;
+  name?: string; previousHandle?: string; username?: string; jti: string;
   /** Until when this token can be accepted (its `exp` plus the grace): how long its spent `jti` must be remembered. */
   exp: number;
 }
@@ -181,13 +181,16 @@ export function createTrustedTokenVerifier(issuers: ReadonlyMap<string, TrustedI
       const previousHandle = collapseSignedHandle(payload.previous_handle);
       if (previousHandle !== undefined && (typeof previousHandle !== 'string' || !isValidHandle(previousHandle) || !subject.includes('@')))
         return {ok:false, refusal:'invalid_token', reason:'previous_handle', issuer: issuerName};
+      const username = subject.includes('@') ? collapseSignedHandle(payload.username) : undefined;
+      if (username !== undefined && (typeof username !== 'string' || !isValidHandle(username)))
+        return {ok:false, refusal:'invalid_token', reason:'username', issuer: issuerName};
       const membership = membershipClaims(payload);
       if (typeof membership === 'string') return {ok:false, refusal:'invalid_token', reason:membership, issuer: issuerName, ...times};
       prune(at);
       const key = `${issuer.issuer}\u0000${jti}`;
       if (used.has(key)) return {ok: false, refusal: 'replayed_token', reason: 'replayed', issuer: issuerName, ...times};
       used.set(key, expires + EXPIRY_GRACE_S);
-      return {ok: true, claims: {issuer, subject, ...membership, previousHandle, jti: jti as string, exp: expires + EXPIRY_GRACE_S, name:displayName(payload.name)}};
+      return {ok: true, claims: {issuer, subject, ...membership, previousHandle, username, jti: jti as string, exp: expires + EXPIRY_GRACE_S, name:displayName(payload.name)}};
     },
   };
 }

@@ -2,17 +2,10 @@
  * TRUSTED-ISSUER SIGN-IN, THE IDENTITY WRITES (the token is verified first, ../identity/trusted-issuers): in ONE
  * transaction, the person the subject names, the group bound to (issuer, group handle) and the membership.
  *
- *  - An email subject names the person with that address (trimmed, lowercased), whoever made them: the same account
- *    an email sign-in reaches, from this issuer, another issuer or a sign-in of their own. A new one gets what an email
- *    sign-in gives it: Better Auth's verified `user` row and the identity `users` row under one id, and a handle from
- *    the address (`ensureUsername`, after the transaction). The welcome page stays done for a new person only; an
- *    existing person keeps their handle, welcome state and chosen name. A supplied name fills an empty email profile. A reserved `.invalid` address is refused (the synthetic addresses below).
- *  - Any other subject is a handle the issuer owns. The person is found by handle, authenticated by its Better Auth `account` row (`providerId`
- *    = `trusted:<issuer>`, `accountId` = subject). A new one gets Better Auth's `user`
- *    row (the synthetic, non-deliverable address the caller names, verified, since a session authenticates only a
- *    verified address), that account row, the identity `users` row (handle = subject, welcome already done: the person
- *    never sees `/welcome`) and the handle's reservation. A subject whose handle or address someone else already holds
- *    is refused. A signed previous_handle explicitly links the bound synthetic address to one email subject.
+ *  - A signed email selects the account by address. A requested handle is only a username suggestion for
+ *    a new account. Conflicting projections must be repaired without transferring either account's data.
+ *  - A handle-only subject uses the issuer's existing provider binding or legacy alias. A new handle-only
+ *    account gets a synthetic address and an issuer binding only when the handle is free.
  *  - The group is found by handle. A new one records the issuer and the tenancy (`groups.trusted_issuer`,
  *    `groups.tenancy_id`, exposed by the identity view) and refreshes its tenancy at each admitted sign-in. An existing group
  *    created manually or by another issuer is refused. The verified path is resolved under the configured ceiling.
@@ -25,9 +18,9 @@ import {hashToken} from '@artifactbin/utils';
 import {isValidHandle} from '@artifactbin/contracts/handles';
 import type {Queryable} from '@artifactbin/contracts/db';
 import type {TransactionalQueryable} from '@artifactbin/contracts/identity-module';
-import {trustedEmailOf,type TrustedClaims,type TrustedGroup} from '../identity/trusted-issuers';
+import {type TrustedClaims,type TrustedGroup} from '../identity/trusted-issuers';
 import {companySignInRoot} from './company-group';
-import {accountMethods,reserveHandle,writeDisplayName} from './accounts';
+import {assignAvailableUsername,reserveHandle,writeDisplayName} from './accounts';
 import {identityTables,internalId,isUniqueViolation} from './tables';
 
 interface TrustedPerson {
@@ -38,11 +31,12 @@ interface TrustedPerson {
   email: string;
   name?: string;
   previousHandle?: string;
+  username?: string;
   joinCompanyRoot?: boolean;
   parentGroup: string;
 }
 type TrustedSignInInput = TrustedPerson & Pick<TrustedClaims,'groups'|'activeGroup'>;
-type TrustedSignInRefusal = 'replayed_token' | 'subject_conflict' | 'group_conflict' | 'deployment_admission_required' | 'parent_group_missing' | 'invalid_claims';
+type TrustedSignInRefusal = 'replayed_token' | 'handle_unavailable' | 'identity_projection_conflict' | 'group_conflict' | 'deployment_admission_required' | 'parent_group_missing' | 'invalid_claims';
 export type TrustedSignInResult =
   | {ok: true; userId: string; email: string; groupId: string | null; created: {user: boolean; group: boolean}}
   | {ok: false; refusal: TrustedSignInRefusal};
@@ -65,8 +59,8 @@ export async function trustedSignIn(db: TransactionalQueryable, input: TrustedSi
   const isEmail = input.subject.includes('@'), address = isEmail ? trustedSubjectEmail(input.subject) : null;
   const {groups,activeGroup} = input;
   const subjectOk = isEmail ? address !== null : isValidHandle(input.subject);
-  if (!subjectOk || groups.some(g => !isValidHandle(g.handle) || g.handle === input.subject || g.handle === input.previousHandle) ||
-    (input.previousHandle !== undefined && (!address || !isValidHandle(input.previousHandle)))) return {ok:false, refusal:'invalid_claims'};
+  if (!subjectOk || groups.some(g => !isValidHandle(g.handle) || g.handle === input.subject) ||
+    [input.username,input.previousHandle].some(handle => handle !== undefined && (!address || !isValidHandle(handle)))) return {ok:false, refusal:'invalid_claims'};
   const t = identityTables(authSchema), better = (table: string) => `${authSchema}."${table}"`;
   try {
     const result = await db.transaction(async tx => {
@@ -78,11 +72,7 @@ export async function trustedSignIn(db: TransactionalQueryable, input: TrustedSi
         SELECT 'trusted_sign_in',$1,to_timestamp($2) WHERE to_timestamp($2)>clock_timestamp()
         ON CONFLICT DO NOTHING RETURNING 1`, [receipt,input.exp]);
       if (!spent.rows.length) throw new Refused('replayed_token');
-      const createdByHandle = address && input.previousHandle
-        ? await transitionHandle(tx, t, better, input, input.previousHandle, address)
-        : false;
       const emailPerson = address ? await ensureEmailPerson(tx, address, t, better) : null;
-      if (emailPerson && createdByHandle) { emailPerson.created = true; emailPerson.canFillName = true; }
       const person = emailPerson ?? await ensurePerson(tx, input, t, better);
       const company = await companySignInRoot(tx, t.groups, appSchema);
       if (company && (await tx.query(`SELECT 1 FROM ${t.users} WHERE id=$1 AND deployment_admission_revoked`, [person.userId])).rows.length)
@@ -104,10 +94,15 @@ export async function trustedSignIn(db: TransactionalQueryable, input: TrustedSi
       await tx.query(`UPDATE ${t.users} SET trusted_sign_in_group=COALESCE($2,trusted_sign_in_group),trusted_sign_in_at=now(),
         trusted_root_granted=COALESCE($3,trusted_root_granted) WHERE id=$1`, [person.userId, active?.groupId ?? null, rootId]);
       if (input.name !== undefined && (emailPerson ? emailPerson.canFillName : person.email === input.email)) await writeDisplayName(tx, t, authSchema, person.userId, input.name);
+      if (address && emailPerson && !emailPerson.username) {
+        const requested = person.created ? input.username ?? input.previousHandle : undefined;
+        const occupied = requested && (await tx.query(`
+          SELECT 1 FROM ${t.groups} WHERE handle=$1
+          UNION ALL SELECT 1 FROM ${better('account')} WHERE "accountId"=$1 AND "providerId" LIKE 'trusted:%'`, [requested])).rows.length;
+        await assignAvailableUsername(t, tx, person.userId, address, occupied ? undefined : requested);
+      }
       return {ok: true as const, userId: person.userId, email: person.email, groupId: active?.groupId ?? null, created: {user: person.created, group: active?.created ?? false}};
     });
-    // An email person gets their handle the way an email sign-in's does (its own transaction, so after this one).
-    if (address) await accountMethods(db, t).ensureUsername({userId: result.userId});
     return result;
   } catch (error) {
     if (error instanceof Refused) return {ok: false, refusal: error.refusal};
@@ -118,9 +113,15 @@ export async function trustedSignIn(db: TransactionalQueryable, input: TrustedSi
 type Tables = ReturnType<typeof identityTables>;
 
 async function ensurePerson(tx: Queryable, input: TrustedPerson, t: Tables, better: (table: string) => string) {
-  try { return await findOrCreateHandlePerson(tx, input, t, better); }
+  try {
+    const person = await findOrCreateHandlePerson(tx, input, t, better);
+    const matches = await tx.query(`SELECT 1 FROM ${t.users} u JOIN ${better('user')} a USING (id)
+      WHERE u.id=$1 AND u.kind='account' AND u.email=a.email AND a."emailVerified" FOR UPDATE OF u,a`, [person.userId]);
+    if (!matches.rows.length) throw new Refused('identity_projection_conflict');
+    return person;
+  }
   catch (error) {
-    if (isUniqueViolation(error)) throw new Refused('subject_conflict');
+    if (isUniqueViolation(error)) throw new Refused('handle_unavailable');
     throw error;
   }
 }
@@ -132,7 +133,7 @@ async function findOrCreateHandlePerson(tx: Queryable, input: TrustedPerson, t: 
       WHERE a."userId"=u.id AND a."providerId"=$2 AND a."accountId"=$1) AS bound
     FROM ${t.users} u WHERE u.username=$1 FOR UPDATE`, [input.subject,provider])).rows[0];
   if (owner) {
-    if (!owner.bound) throw new Refused('subject_conflict');
+    if (!owner.bound) throw new Refused('handle_unavailable');
     return {userId:owner.id,email:owner.email,created:false};
   }
   // A person who first authenticated by email keeps their own public username. This issuer's reserved alias
@@ -148,14 +149,14 @@ async function findOrCreateHandlePerson(tx: Queryable, input: TrustedPerson, t: 
     WHERE a."accountId"=$1 AND a."providerId" LIKE 'trusted:%' FOR UPDATE OF u`, [input.subject])).rows;
   if (legacy.length) {
     const person = legacy[0]!;
-    if (legacy.length !== 1 || person.provider !== provider) throw new Refused('subject_conflict');
+    if (legacy.length !== 1 || person.provider !== provider) throw new Refused('handle_unavailable');
     await reserveHandle(t,tx,input.subject,'user',person.id);
     await tx.query(`UPDATE ${t.users} SET username=$2 WHERE id=$1`,[person.id,input.subject]);
     return {userId:person.id,email:person.email,created:false};
   }
   // Nobody else may hold the handle or the address: the subject names this issuer's person, never an existing one.
   const heldAddress = (await tx.query(`SELECT 1 FROM ${better('user')} WHERE email=$1 UNION ALL SELECT 1 FROM ${t.users} WHERE email=$1`, [input.email])).rows.length > 0;
-  if (heldAddress) throw new Refused('subject_conflict');
+  if (heldAddress) throw new Refused('handle_unavailable');
   const userId = 'usr_' + internalId(), name = input.subject;
   await reserveHandle(t, tx, input.subject, 'user', userId);
   await tx.query(`INSERT INTO ${better('user')}(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$2,$3,true,now(),now())`, [userId, name, input.email]);
@@ -164,69 +165,32 @@ async function findOrCreateHandlePerson(tx: Queryable, input: TrustedPerson, t: 
   return {userId, email: input.email, created: true};
 }
 
-/** When OTP came first, reserve the free external handle as an alias without changing the person's public handle.
- * The handle PK and unique (kind,subject_id) index allow exactly one person per handle and one alias per issuer/person.
- * Existing handle identities always follow the original migration path, including its collision checks.
- */
-async function bindVerifiedEmailAlias(tx: Queryable, t: Tables, better: (table:string)=>string, issuer:string, handle:string, address:string) {
-  const provider = trustedProviderId(issuer);
-  const bound = await tx.query(`SELECT 1 FROM ${better('account')} WHERE "accountId"=$1 AND "providerId" LIKE 'trusted:%'`,[handle]);
-  if (bound.rows.length) return false;
-  // Lock projections in the same order as a profile edit. A new email, or one never verified, cannot bind an alias.
-  await tx.query(`SELECT id FROM ${t.users} WHERE email=$1 FOR UPDATE`,[address]);
-  const auth = (await tx.query<{id:string}>(`SELECT id FROM ${better('user')} WHERE email=$1 AND "emailVerified" FOR UPDATE`,[address])).rows[0];
-  if (!auth) return false;
-  const synthetic = trustedEmailOf(issuer,handle);
-  const occupied = await tx.query(`SELECT 1 FROM ${t.users} WHERE username=$1 OR email=$4
-    UNION ALL SELECT 1 FROM ${t.groups} WHERE handle=$1
-    UNION ALL SELECT 1 FROM ${better('user')} WHERE email=$4
-    UNION ALL SELECT 1 FROM ${better('account')} WHERE "userId"=$2 AND "providerId"=$3`,[handle,auth.id,provider,synthetic]);
-  if (occupied.rows.length) throw new Refused('subject_conflict');
-  await tx.query(`INSERT INTO ${t.handle_reservations}(handle,kind,subject_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[handle,provider,auth.id]);
-  const same = await tx.query(`SELECT 1 FROM ${t.handle_reservations} WHERE handle=$1 AND kind=$2 AND subject_id=$3`,[handle,provider,auth.id]);
-  if (!same.rows.length) throw new Refused('subject_conflict');
-  return true;
-}
-
-/** Resolve the issuer's stable handle, creating it on first use. Email conflicts roll back that creation too. */
-async function transitionHandle(tx: Queryable, t: Tables, better: (table:string)=>string, input: TrustedPerson, handle:string, address:string) {
-  if (await bindVerifiedEmailAlias(tx,t,better,input.issuer,handle,address)) return false;
-  const synthetic = trustedEmailOf(input.issuer,handle);
-  const person = await ensurePerson(tx,{...input,subject:handle,email:synthetic},t,better);
-  if (person.email !== synthetic && person.email !== address) throw new Refused('subject_conflict');
-  const auth = (await tx.query<{email:string}>(`SELECT auth.email FROM ${better('user')} auth
-    JOIN ${better('account')} binding ON binding."userId"=auth.id
-    WHERE auth.id=$1 AND binding."providerId"=$2 AND binding."accountId"=$3 FOR UPDATE OF auth,binding`,
-    [person.userId,trustedProviderId(input.issuer),handle])).rows[0];
-  if (auth?.email !== person.email) throw new Refused('subject_conflict');
-  const occupied = await tx.query(`SELECT 1 FROM ${t.users} WHERE lower(email)=$1 AND id<>$2
-    UNION ALL SELECT 1 FROM ${better('user')} WHERE lower(email)=$1 AND id<>$2`,[address,person.userId]);
-  if (occupied.rows.length) throw new Refused('subject_conflict');
-  if (person.email === address) return false;
-  try {
-    await tx.query(`UPDATE ${t.users} SET email=$2 WHERE id=$1`,[person.userId,address]);
-    await tx.query(`UPDATE ${better('user')} SET email=$2,"emailVerified"=true,"updatedAt"=now() WHERE id=$1`,[person.userId,address]);
-  } catch (error) {
-    if (isUniqueViolation(error)) throw new Refused('subject_conflict');
-    throw error;
-  }
-  return person.created;
-}
-
-/**
- * The person with this address: Better Auth's `user` row and the identity `users` row share one id, so whichever
- * exists names the person and the missing one is written with that id. Rows naming two different people, or an
- * address held by something other than an account, are refused.
- */
+/** Repair a missing projection under the same account ID. Stop if either ID or address points to another row. */
 async function ensureEmailPerson(tx: Queryable, address: string, t: Tables, better: (table: string) => string) {
-  // Take the same row locks, in the same order, as a personal profile edit. Either projection can predate the other.
-  const app = (await tx.query<{id: string; kind: string; name: string | null}>(`SELECT id,kind,name FROM ${t.users} WHERE email=$1 FOR UPDATE`, [address])).rows[0];
-  const auth = (await tx.query<{id: string; name: string}>(`SELECT id,name FROM ${better('user')} WHERE email=$1 FOR UPDATE`, [address])).rows[0];
-  if ((auth && app && auth.id !== app.id) || (app && app.kind !== 'account')) throw new Refused('subject_conflict');
-  const userId = auth?.id ?? app?.id ?? 'usr_' + internalId();
-  if (!auth) await tx.query(`INSERT INTO ${better('user')}(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$3,$2,true,now(),now())`, [userId, address, app?.name ?? '']);
-  if (!app) await tx.query(`INSERT INTO ${t.users}(id,email,name,welcome_pending) VALUES($1,$2,$3,false)`, [userId, address, auth?.name || null]);
-  return {userId, email: address, created: !auth && !app, canFillName: !app?.name?.trim() && !auth?.name.trim()};
+  type AppPerson = {id:string; kind:string; name:string|null; email:string|null; username:string|null};
+  type AuthPerson = {id:string; name:string; email:string};
+  // Profile edits also lock the app row before the Better Auth row.
+  const profiles = (await tx.query<AppPerson>(`SELECT id,kind,name,email,username FROM ${t.users}
+    WHERE lower(email)=$1 OR id IN (SELECT id FROM ${better('user')} WHERE lower(email)=$1)
+    FOR UPDATE`, [address])).rows;
+  const profile = profiles[0];
+  const authMatches = (await tx.query<AuthPerson>(`SELECT id,name,email FROM ${better('user')}
+    WHERE lower(email)=$1 OR id=$2 FOR UPDATE`, [address,profile?.id ?? null])).rows;
+  const auth = authMatches[0];
+  if (profiles.length > 1 || authMatches.length > 1 || (auth && auth.email.toLowerCase() !== address) ||
+    (profile && (profile.kind !== 'account' || (profile.email && profile.email.toLowerCase() !== address) ||
+      (auth && profile.id !== auth.id)))) throw new Refused('identity_projection_conflict');
+
+  const userId = auth?.id ?? profile?.id ?? 'usr_' + internalId();
+  const email = auth?.email ?? profile?.email ?? address;
+  if (!auth) await tx.query(`INSERT INTO ${better('user')}(id,name,email,"emailVerified","createdAt","updatedAt")
+    VALUES($1,$2,$3,true,now(),now())`, [userId,profile?.name ?? '',email]);
+  else await tx.query(`UPDATE ${better('user')} SET "emailVerified"=true,"updatedAt"=now()
+    WHERE id=$1 AND NOT "emailVerified"`, [userId]);
+  if (!profile) await tx.query(`INSERT INTO ${t.users}(id,email,name,welcome_pending)
+    VALUES($1,$2,$3,false)`, [userId,email,auth?.name || null]);
+  else if (profile.email !== email) await tx.query(`UPDATE ${t.users} SET email=$2 WHERE id=$1`, [userId,email]);
+  return {userId, email, username:profile?.username, created:!auth && !profile, canFillName:!profile?.name?.trim() && !auth?.name.trim()};
 }
 
 /** Read the live ancestry under the same hierarchy lock that serializes group moves. */
