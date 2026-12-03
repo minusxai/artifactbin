@@ -34,6 +34,7 @@ import { Kysely, PostgresDialect, type KyselyPlugin } from 'kysely';
 import { createHmac, randomBytes } from 'node:crypto';
 import type { Pool } from 'pg';
 import { say } from '../events';
+import { bindEmailVerificationLink, EMAIL_LINK_TTL_SECONDS, emailVerificationOwner } from './email-verification-owner';
 import { pgliteDialect } from './pglite';
 import { assertHumanAccountSchema } from './account-migration';
 
@@ -266,13 +267,16 @@ export function humanAuthOptions(opts: HumanAuthOptions, db: Kysely<Record<strin
       changeEmail: {
         enabled: true,
         // The CURRENT address confirms the change; only then does Better Auth mail the new address its verification link.
-        sendChangeEmailConfirmation: async ({ user, newEmail, url }: { user: { email: string }; newEmail: string; url: string }) => {
+        sendChangeEmailConfirmation: async ({ user, newEmail, url }: { user: { id: string; email: string }; newEmail: string; url: string }) => {
+          url = await bindEmailVerificationLink(url, user.id, opts.secret);
           await mail.send({ to: user.email, kind: 'change-email', subject: 'Confirm your email change', text: `Confirm changing your email to ${newEmail}: ${url}`, url });
         },
       },
     },
     emailVerification: {
-      sendVerificationEmail: async ({ user, url }: { user: { email: string }; url: string }) => {
+      expiresIn: EMAIL_LINK_TTL_SECONDS,
+      sendVerificationEmail: async ({ user, url }: { user: { id: string; email: string }; url: string }) => {
+        url = await bindEmailVerificationLink(url, user.id, opts.secret);
         await mail.send({ to: user.email, kind: 'verify-email', subject: 'Verify your email', text: url, url });
       },
     },
@@ -338,11 +342,18 @@ export async function createHumanAuth(opts: HumanAuthOptions): Promise<HumanAuth
    */
   const options = humanAuthOptions(opts, db);
   dateColumns(getSchema(options));
-  const auth = betterAuth(options);
-  await ensureTables(auth.options);
+  await ensureTables(options);
+  const verification = emailVerificationOwner(queryable, schema, opts.secret);
+  const database = await verification.database(options);
+  const auth = betterAuth({...options,database: () => database,hooks:{
+    ...options.hooks,
+    before:createAuthMiddleware(async ctx => {
+      if (ctx.path === '/verify-email') await verification.bind(ctx.query?.token);
+    }),
+  }});
 
   return {
-    handler: (request) => auth.handler(request),
+    handler: (request) => verification.handle(() => auth.handler(request)),
     api: auth.api,
     sessions: {
       async live(sessionId,userId){

@@ -18,7 +18,8 @@ import {hashToken} from '@artifactbin/utils';
 import {isValidHandle} from '@artifactbin/contracts/handles';
 import type {Queryable} from '@artifactbin/contracts/db';
 import type {TransactionalQueryable} from '@artifactbin/contracts/identity-module';
-import {type TrustedClaims,type TrustedGroup} from '../identity/trusted-issuers';
+import {trustedEmailOf,type TrustedClaims,type TrustedGroup} from '../identity/trusted-issuers';
+import {EMAIL_LINK_TTL_SECONDS} from '../auth/email-verification-owner';
 import {companySignInRoot} from './company-group';
 import {assignAvailableUsername,reserveHandle,writeDisplayName} from './accounts';
 import {identityTables,internalId,isUniqueViolation} from './tables';
@@ -165,32 +166,72 @@ async function findOrCreateHandlePerson(tx: Queryable, input: TrustedPerson, t: 
   return {userId, email: input.email, created: true};
 }
 
-/** Repair a missing projection under the same account ID. Stop if either ID or address points to another row. */
+async function hasStandingHumanCredentials(tx: Queryable, better: (table: string) => string, userId: string): Promise<boolean> {
+  return (await tx.query(`SELECT 1 FROM ${better('account')} WHERE "userId"=$1
+    UNION ALL SELECT 1 FROM ${better('session')} WHERE "userId"=$1 AND "expiresAt">now() LIMIT 1`, [userId])).rows.length > 0;
+}
+
+/** Keep each account ID and its relationships. A verified email may select only its app owner. */
 async function ensureEmailPerson(tx: Queryable, address: string, t: Tables, better: (table: string) => string) {
   type AppPerson = {id:string; kind:string; name:string|null; email:string|null; username:string|null};
-  type AuthPerson = {id:string; name:string; email:string};
+  type AuthPerson = {id:string; name:string; email:string; emailVerified:boolean};
   // Profile edits also lock the app row before the Better Auth row.
   const profiles = (await tx.query<AppPerson>(`SELECT id,kind,name,email,username FROM ${t.users}
     WHERE lower(email)=$1 OR id IN (SELECT id FROM ${better('user')} WHERE lower(email)=$1)
-    FOR UPDATE`, [address])).rows;
-  const profile = profiles[0];
-  const authMatches = (await tx.query<AuthPerson>(`SELECT id,name,email FROM ${better('user')}
-    WHERE lower(email)=$1 OR id=$2 FOR UPDATE`, [address,profile?.id ?? null])).rows;
-  const auth = authMatches[0];
-  if (profiles.length > 1 || authMatches.length > 1 || (auth && auth.email.toLowerCase() !== address) ||
-    (profile && (profile.kind !== 'account' || (profile.email && profile.email.toLowerCase() !== address) ||
-      (auth && profile.id !== auth.id)))) throw new Refused('identity_projection_conflict');
+    ORDER BY id FOR UPDATE`, [address])).rows;
+  const appMatches = profiles.filter(row => row.email?.toLowerCase() === address);
+  const appOwner = appMatches[0];
+  const authRows = (await tx.query<AuthPerson>(`SELECT id,name,email,"emailVerified" FROM ${better('user')}
+    WHERE lower(email)=$1 OR id=$2 ORDER BY id FOR UPDATE`, [address,appOwner?.id ?? null])).rows;
+  const authMatches = authRows.filter(row => row.email.toLowerCase() === address);
+  const authOwner = authMatches[0];
+  const canonicalAuth = appOwner ? authRows.find(row => row.id === appOwner.id) : authOwner;
+  const profile = appOwner ?? profiles.find(row => row.id === authOwner?.id);
+  if (appMatches.length > 1 || authMatches.length > 1 ||
+    (profile && (profile.kind !== 'account' || (profile.email !== null && profile.email.toLowerCase() !== address))) ||
+    (canonicalAuth && canonicalAuth.email.toLowerCase() !== address)) throw new Refused('identity_projection_conflict');
 
-  const userId = auth?.id ?? profile?.id ?? 'usr_' + internalId();
-  const email = auth?.email ?? profile?.email ?? address;
-  if (!auth) await tx.query(`INSERT INTO ${better('user')}(id,name,email,"emailVerified","createdAt","updatedAt")
-    VALUES($1,$2,$3,true,now(),now())`, [userId,profile?.name ?? '',email]);
-  else await tx.query(`UPDATE ${better('user')} SET "emailVerified"=true,"updatedAt"=now()
-    WHERE id=$1 AND NOT "emailVerified"`, [userId]);
+  const userId = profile?.id ?? canonicalAuth?.id ?? 'usr_' + internalId();
+  if (authOwner && authOwner.id !== userId) {
+    const displaced = profiles.find(row => row.id === authOwner.id);
+    if (displaced && displaced.kind !== 'account') throw new Refused('identity_projection_conflict');
+    let replacement = internalId() + '@detached.trusted-issuer.invalid';
+    let verified = false;
+    if (displaced?.email) {
+      // An issuer binding proves its own synthetic address. A second real address on the other profile
+      // gives no evidence that the other account's existing credentials control that mailbox.
+      const bindings = (await tx.query<{issuer:string; subject:string}>(`SELECT substring("providerId" FROM 9) AS issuer, "accountId" AS subject
+        FROM ${better('account')} WHERE "userId"=$1 AND "providerId" LIKE 'trusted:%'`, [authOwner.id])).rows;
+      const issuerAddress = bindings.some(binding => isValidHandle(binding.subject) && trustedEmailOf(binding.issuer,binding.subject) === displaced.email);
+      const alternateAddress = issuerAddress ? displaced.email : trustedSubjectEmail(displaced.email);
+      if (!alternateAddress || (!issuerAddress && await hasStandingHumanCredentials(tx, better, authOwner.id)) ||
+        (await tx.query(`SELECT 1 FROM ${better('user')} WHERE lower(email)=$1
+          UNION ALL SELECT 1 FROM ${t.users} WHERE lower(email)=$1 AND id<>$2 LIMIT 1`, [alternateAddress,authOwner.id])).rows.length)
+        throw new Refused('identity_projection_conflict');
+      replacement = alternateAddress;
+      verified = issuerAddress && authOwner.emailVerified;
+    }
+    await tx.query(`UPDATE ${better('user')} SET email=$2,"emailVerified"=$3,"updatedAt"=now() WHERE id=$1`,
+      [authOwner.id,replacement,verified]);
+    // Better Auth's mailed change links identify their source by email. A link issued for the former
+    // holder must expire without ever operating on the new holder of that address.
+    await tx.query(`INSERT INTO ${better('credentials')}(kind,credential_hash,created_at,expires_at)
+      VALUES('trusted_email_rebound',$1,clock_timestamp(),clock_timestamp()+$2*interval '1 second')
+      ON CONFLICT(kind,credential_hash) DO UPDATE SET created_at=EXCLUDED.created_at,expires_at=EXCLUDED.expires_at`, [hashToken(address),EMAIL_LINK_TTL_SECONDS+1]);
+  }
+  if (!canonicalAuth) await tx.query(`INSERT INTO ${better('user')}(id,name,email,"emailVerified","createdAt","updatedAt")
+    VALUES($1,$2,$3,true,now(),now())`, [userId,profile?.name ?? '',address]);
+  else {
+    // A signed mailbox proof cannot vouch for provider links or sessions created before it was verified.
+    if (!canonicalAuth.emailVerified && await hasStandingHumanCredentials(tx, better, userId))
+      throw new Refused('identity_projection_conflict');
+    if (!canonicalAuth.emailVerified || canonicalAuth.email !== address) await tx.query(
+      `UPDATE ${better('user')} SET email=$2,"emailVerified"=true,"updatedAt"=now() WHERE id=$1`, [userId,address]);
+  }
   if (!profile) await tx.query(`INSERT INTO ${t.users}(id,email,name,welcome_pending)
-    VALUES($1,$2,$3,false)`, [userId,email,auth?.name || null]);
-  else if (profile.email !== email) await tx.query(`UPDATE ${t.users} SET email=$2 WHERE id=$1`, [userId,email]);
-  return {userId, email, username:profile?.username, created:!auth && !profile, canFillName:!profile?.name?.trim() && !auth?.name.trim()};
+    VALUES($1,$2,$3,false)`, [userId,address,canonicalAuth?.name || null]);
+  else if (profile.email !== address) await tx.query(`UPDATE ${t.users} SET email=$2 WHERE id=$1`, [userId,address]);
+  return {userId, email:address, username:profile?.username, created:!canonicalAuth && !profile, canFillName:!profile?.name?.trim() && !canonicalAuth?.name.trim()};
 }
 
 /** Read the live ancestry under the same hierarchy lock that serializes group moves. */
