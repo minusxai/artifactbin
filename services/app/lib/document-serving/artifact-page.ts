@@ -342,6 +342,9 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
     description: row.description,
     ...(cspRequest ? { cspRequest } : {}),
     role,
+    // The access this answer was decided at (contracts acting), only when acting: a host reading at a role checks it
+    // was applied (solid/document/browser-host-comments), never trusting a role a dropped header would have raised.
+    ...(actor.acting ? { acting: { group: actor.acting.groupId, role: actor.acting.role } } : {}),
     // Edit access is not sharing authority: an editor by link alone sees no Sharing action (lib/artifact-access `managesSharing`).
     canManageSharing: role === 'owner' || (role === 'editor' && await managesSharing(artifact, actor, facts)),
     // The page's owner and editors may drop its live datasets' kept reads (lib/page-doors `refreshPageData`).

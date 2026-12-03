@@ -310,6 +310,80 @@ describe('a file\'s own bytes',()=>{
  });
 });
 
+describe('the token that created a group\'s row',()=>{
+ it('holds nothing extra while acting: its holder reads the row at the acting role, as its direct Member does',async()=>{
+  const s=await setting();
+  // Ada's token published the Squad dataset, whose rules show its rows to no reader (owners and editors see it whole).
+  await sql('UPDATE artifacts SET dataset_policy=$2 WHERE id=$1',[s.data,JSON.stringify({version:3,tables:[]})]);
+  const read=async(who:Caller,path:string,acting?:string)=>{
+   const response=await s.host.fetch(request(path,{token:who.token,headers:acting===undefined?{}:{[ACTING_HEADER]:acting}}));
+   return {status:response.status,text:await response.text()};
+  };
+  for(const path of [`/a/${s.data}/raw`]){
+   // Her own access, with her creating token, reads it whole; a direct Member of Squad does not.
+   expect((await read(s.ada,path)).status,path).toBe(200);
+   const twin=await read(s.sam,path),acting=await read(s.ada,path,member(s.squad));
+   expect(twin.status,path).toBe(404);
+   expect(acting,path).toEqual(twin);
+  }
+  // The API answers her as it answers the Member, never with the rows her token's own access sees.
+  await sameAsTwinAs(s,s.ada,'GET',`/api/artifacts/${s.data}`);
+  await sameAsTwinAs(s,s.ada,'POST',`/api/artifacts/${s.data}/fork`,{});
+ });
+});
+
+/** `sameAsTwin` for another acting person than Eve. */
+async function sameAsTwinAs(s:Awaited<ReturnType<typeof setting>>,who:Caller,method:string,path:string,body?:unknown){
+ const twin=await send(s.host,s.sam,method,path,body);
+ const acting=await send(s.host,who,method,path,body,{acting:member(s.squad)});
+ const label=`${method} ${path}: ${JSON.stringify(acting.body)}`;
+ if(twin.status<400)expect(acting.status,label).toBe(twin.status);
+ else{expect(acting.status,label).toBeGreaterThanOrEqual(400);expect(acting.body?.error,label).toBe(twin.body?.error);}
+ if(twin.status<400&&method==='GET')expect(acting.body,label).toEqual(twin.body);
+}
+
+/** What a host's discussion reads and writes from the browser at the acting role (lib/artifact-backend acting-transport). */
+describe('the browser discussion at the acting access',()=>{
+ it('lists, posts and reacts through the browser doors as the direct Member does, says the access it answered at, and streams its frame',async()=>{
+  const s=await setting();
+  const anchor=async(id:string)=>{const row=(await sql<{source:string;version:number}>('SELECT source,version FROM artifacts WHERE id=$1',[id]))[0]!;return {kind:'html-node',v:1,revision:String(row.version),nodeId:row.source.match(/<p data-af-id="([^"]+)"/)![1]};};
+  const browser=async(who:Caller,method:string,path:string,body?:unknown,acting?:string)=>send(s.host,who,method,path,body,{session:true,...(acting===undefined?{}:{acting})});
+  for(const [name,id] of Object.entries(s.pages)){
+   if(['personal','emailed','sharedSquad'].includes(name))continue;
+   for(const [method,path,body] of [['GET',`/api/my/artifacts/${id}/annotations`],['POST',`/api/my/artifacts/${id}/annotations`,{body:`At the role on ${name}`,anchor:await anchor(id)}]] as const){
+    const twin=await browser(s.sam,method,path,body),acting=await browser(s.eve,method,path,body,member(s.squad));
+    const label=`${method} ${name}: ${JSON.stringify(acting.body)}`;
+    if(twin.status<400){
+     expect(acting.status,label).toBe(twin.status);
+     // Posted as the person, never as the role or the group.
+     if(method==='POST')expect((acting.body as {thread?:Array<{author?:{user_id?:unknown}}>}).thread?.[0]?.author?.user_id,label).toBe(s.eve.userId);
+    }else expect(acting.body?.error,label).toBe(twin.body?.error);
+   }
+  }
+  // The admission answers at the role and says so; without the header it says nothing of it.
+  const admitted=await browser(s.eve,'GET',`/api/page/artifact/${s.pages.squad}`,undefined,member(s.squad));
+  expect(admitted.body).toMatchObject({role:'viewer',acting:{group:s.squad.id,role:'member'}});
+  expect((await browser(s.eve,'GET',`/api/page/artifact/${s.pages.squad}`)).body).not.toHaveProperty('acting');
+  // The frame a stream's ping is read from takes the header, as the stream does.
+  const frame=await s.host.fetch(new Request(origin+`/a/${s.pages.squad}/events/frame`,{headers:{cookie:s.eve.cookie,[ACTING_HEADER]:member(s.squad)}}));
+  expect(frame.status).toBe(200);
+  await frame.body?.cancel();
+  const beside=await createGroup(s.ada.userId,{handle:'ga_frame_beside',name:'Beside',parent_id:s.team.id});
+  const besidePage=String((await s.host.call('POST','/api/artifacts',s.ada.token,{title:'Beside page',html:page('Beside'),destination:{type:'group',id:beside.id},visibility:'private'})).body!.id);
+  const refused=await s.host.fetch(new Request(origin+`/a/${besidePage}/events/frame`,{headers:{cookie:s.eve.cookie,[ACTING_HEADER]:member(s.squad)}}));
+  expect(refused.status).toBe(403);
+  expect(await refused.json()).toMatchObject({acting_role:'member'});
+  // The first-view asset door takes it too: past admission at the role (here a private address it refuses to fetch),
+  // and refused, saying so, where only her own access reaches.
+  const asset=(id:string)=>s.host.fetch(new Request(origin+`/a/${id}/assets?u=${encodeURIComponent('http://127.0.0.1/x.png')}`,{headers:{cookie:s.eve.cookie,accept:'application/json',[ACTING_HEADER]:member(s.squad)}}));
+  const admittedAsset=await asset(s.pages.squad);
+  expect(await admittedAsset.json()).toMatchObject({error:'asset_fetch_failed'});
+  const refusedAsset=await asset(besidePage);
+  expect(refusedAsset.status).toBe(403);
+  expect(await refusedAsset.json()).toMatchObject({acting_role:'member'});
+ });
+});
+
 describe('what outlives the request carries acting, or is not handed out',()=>{
  it('an export\'s capture reads as the acting reader; an app page refuses the header',async()=>{
   const s=await setting();

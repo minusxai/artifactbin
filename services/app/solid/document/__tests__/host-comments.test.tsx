@@ -6,7 +6,7 @@
  * panel, in a trusted root wearing the shell's theme tokens and its light or dark. The frame is a fake bridge, every
  * request the real backends over a stubbed `fetch` (./annotation-rig).
  */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, waitFor, within } from '@testing-library/dom';
 import type { ArtifactRole } from '@artifactbin/contracts/sharing';
 import { OPTIONAL_THEME_TOKENS, THEME_TOKENS } from '@/lib/html-systems';
@@ -26,17 +26,19 @@ afterEach(() => {
   cleanup(); sessionStorage.clear(); document.documentElement.removeAttribute('style'); document.body.replaceChildren(); vi.unstubAllGlobals();
 });
 
+type Acting = { group: string; role: 'member' | 'admin' };
 /** The admission door's answer for this reader, and the session's, in front of the rig's annotation doors. */
-function serve(page: { role: ArtifactRole; kind: 'account' | 'none'; openAnnotations?: number }) {
+function serve(page: { role: ArtifactRole; kind: 'account' | 'none'; openAnnotations?: number; acting?: Acting | null }, routes: Parameters<typeof stubFetch>[0] = {}, onCall?: (url: string, init?: RequestInit) => void) {
   const annotations = globalThis.fetch;
   stubFetch({
-    '/api/page/artifact/*': { role: page.role, kind: page.kind, archived: null, surface: { openAnnotations: page.openAnnotations ?? 0 } },
+    '/api/page/artifact/*': { role: page.role, kind: page.kind, archived: null, ...(page.acting ? { acting: page.acting } : {}), surface: { openAnnotations: page.openAnnotations ?? 0 } },
     '/api/page/session': { kind: page.kind, user: page.kind === 'account' ? { id: 'usr_me' } : null },
-  }, { fallback: (url, init) => annotations(url, init) });
+    ...routes,
+  }, { fallback: (url, init) => annotations(url, init), ...(onCall ? { onCall } : {}) });
 }
 
-function mount(page: Parameters<typeof serve>[0], { signIn = true } = {}) {
-  serve(page);
+function mount(page: Parameters<typeof serve>[0], { signIn = true, presence = false, acting = null as Acting | null, routes = {} as Parameters<typeof stubFetch>[0], onCall = undefined as ((url: string, init?: RequestInit) => void) | undefined } = {}) {
+  serve(page, routes, onCall);
   const sent: Array<Record<string, unknown>> = [];
   const listeners = new Set<(event: unknown) => void>();
   const bridge = {
@@ -49,7 +51,7 @@ function mount(page: Parameters<typeof serve>[0], { signIn = true } = {}) {
   const container = document.createElement('div');
   if (!signIn) container.addEventListener('af-document-sign-in', (event) => event.preventDefault());
   const comments = mountHostComments({
-    win: window, id: 'doc1', stylesheet: '', bridge, frame: document.createElement('iframe'), version: 3, editId: 'e3', mode: null, presence: false,
+    win: window, id: 'doc1', stylesheet: '', bridge, frame: document.createElement('iframe'), version: 3, editId: 'e3', mode: null, presence, acting,
     emit: (name, detail, cancelable) => {
       const event = new CustomEvent(name, { detail, cancelable });
       const allowed = container.dispatchEvent(event);
@@ -185,4 +187,73 @@ it('lets the host cancel sign-in after an expired composer save and preserves th
   await waitFor(() => expect(signInEvents.map((event) => [event.cancelable, event.defaultPrevented])).toEqual([[true, true]]));
   expect(field).toHaveTextContent('Keep this after sign-in');
   expect(sessionStorage.getItem('artifactbin:draft:doc1:comment')).toBe('Keep this after sign-in');
+});
+
+describe('a discussion shown at an acting role (contracts acting)', () => {
+  const ACTING: Acting = { group: 'grp_squad', role: 'member' };
+  const HEADER = 'grp_squad; role=member';
+  const screenshot = { id: 'cim_1', method: 'region' as const, width: 100, height: 50, capturedEditId: 'e3', capturedAt: '2026-10-10T00:00:00.000Z',
+    originalUrl: '/api/my/artifacts/doc1/comment-images/cim_1?variant=original', previewUrl: '/api/my/artifacts/doc1/comment-images/cim_1?variant=preview', thumbnailUrl: '/api/my/artifacts/doc1/comment-images/cim_1?variant=thumbnail' };
+  /** Every request with the acting header it carried; the stream answers one annotations event and stays open. */
+  function actingWorld() {
+    const calls: Array<{ url: string; acting: string | null; method: string }> = [];
+    const sources: string[] = [];
+    vi.stubGlobal('EventSource', class { constructor(url: string) { sources.push(url); } });
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:read-at-role');
+    const stream = () => new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode(': hello\n\nevent: annotations\ndata: {}\n\n')); } }), { headers: { 'content-type': 'text/event-stream' } });
+    const routes = {
+      '/a/doc1/events*': stream,
+      '*comment-images/cim_1*': () => new Response(new Uint8Array([1]), { headers: { 'content-type': 'image/webp' } }),
+      '/a/doc1/assets*': (_url: string, init?: RequestInit) => new Headers(init?.headers).get('accept') === 'application/json' ? Response.json({ url: '/assets/0123abcd.png' }) : new Response(null, { status: 302, headers: { location: '/assets/0123abcd.png' } }),
+    };
+    const onCall = (url: string, init?: RequestInit) => { calls.push({ url, acting: new Headers(init?.headers).get('x-artifactbin-acting'), method: init?.method ?? 'GET' }); };
+    return { calls, sources, routes, onCall };
+  }
+
+  it('reads, posts, streams and shows images at the role, as the person, and never at their own access', async () => {
+    knobs.open = [{ ...ANN, thread: [{ ...ANN.thread[0]!, body: 'see ![chart](https://img.example/c.png)', image: screenshot }, ANN.thread[1]!] }];
+    const world = actingWorld();
+    const { comments, events, fromFrame, grants } = mount({ role: 'commenter', kind: 'account', openAnnotations: 1, acting: ACTING }, { presence: true, acting: ACTING, routes: world.routes, onCall: world.onCall });
+    await waitFor(() => expect(grants().at(-1)?.annotate).toBe(true));
+    const panel = document.body.appendChild(document.createElement('aside'));
+    comments.open(panel);
+    const shadow = panel.querySelector('[data-trusted-ui]')!.shadowRoot as unknown as HTMLElement;
+    await within(shadow).findByRole('region', { name: 'Annotation sidebar' });
+    // The live stream is read through the transport, never an EventSource (which could not carry the role).
+    await waitFor(() => expect(world.calls.some(({ url }) => url.startsWith('/a/doc1/events'))).toBe(true));
+    expect(world.sources).toEqual([]);
+    // Images: the screenshot from its bytes read at the role (a Markdown image: comment-display.test.tsx).
+    const card = await within(shadow).findByRole('img', { name: 'Screenshot attached to comment' });
+    await waitFor(() => expect(card.getAttribute('src')).toBe('blob:read-at-role'));
+    // A comment posted from the frame's selection is the person's, sent at the role.
+    fromFrame({ type: 'mx:selection-action', nonce: NONCE, action: 'annotate', selection });
+    const root = document.querySelector('[data-trusted-ui]')!.shadowRoot as unknown as HTMLElement;
+    const field = await within(root).findByRole('textbox', { name: 'Annotation comment' });
+    // A mention searches the people at the role too.
+    replaceComment(field, 'At the role @ad');
+    await waitFor(() => expect(world.calls.some(({ url }) => url.includes('/members?query='))).toBe(true));
+    fireEvent.click(within(root).getByRole('button', { name: 'Save annotation' }));
+    await waitFor(() => expect(world.calls.some(({ url, method }) => method === 'POST' && url.endsWith('/annotations'))).toBe(true));
+    // Every request but the session's (who is signed in) carried the role; no image names an address read at own access.
+    const own = world.calls.filter(({ url, acting }) => url !== '/api/page/session' && acting !== HEADER);
+    expect(own, JSON.stringify(own)).toEqual([]);
+    expect(world.calls.some(({ url }) => url.includes('/api/page/artifact/doc1'))).toBe(true);
+    expect(world.calls.some(({ url }) => url.endsWith('/presence'))).toBe(true);
+    for (const img of [...document.querySelectorAll('[data-trusted-ui]')].flatMap((host) => [...host.shadowRoot!.querySelectorAll('img')])) {
+      const src = img.getAttribute('src') ?? '';
+      expect(src, img.outerHTML).not.toMatch(/^\/(?:api\/(?!users\/[^/]+\/avatar)|a\/)/);
+    }
+    expect(events.some(({ name }) => name === 'af-document-comments-unavailable')).toBe(false);
+    knobs.open = [];
+  });
+
+  it('shows no discussion when the app did not answer at exactly that role', async () => {
+    const world = actingWorld();
+    // A front door that dropped the header: the admission is the person's own, and says no role.
+    const { events, grants } = mount({ role: 'owner', kind: 'account', openAnnotations: 1 }, { acting: ACTING, routes: world.routes, onCall: world.onCall });
+    await waitFor(() => expect(events.some(({ name }) => name === 'af-document-comments-unavailable')).toBe(true));
+    await flush();
+    expect(grants()).toEqual([]);
+    expect(world.calls.filter(({ url }) => url !== '/api/page/session' && !url.startsWith('/api/page/artifact/'))).toEqual([]);
+  });
 });

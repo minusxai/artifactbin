@@ -12,6 +12,8 @@
  *   5. the rail wears the shell's theme tokens, light and dark;
  *   6. Alice views a page of her group as one of its Members and back, over and again in one browser, and in two tabs at
  *      once: each mount's frame shows the page at exactly the mount's access, on that access's own origin, never blank.
+ *      With comments at that role: every request for the page carries it, her comment is hers, and a reply made
+ *      elsewhere arrives live through the stream read at the role.
  *
  * Boots its own production server (dist/server.mjs, `npm run build` first) with the fixture shell, unless the base it is
  * handed already serves pages and that shell.
@@ -189,6 +191,47 @@ try {
   if (!back) check.note(`not back: tickets ${memberTickets.length}, frames ${JSON.stringify(memberTab.frames().map((f) => f.url().slice(0, 90)))}, notice ${JSON.stringify(await memberTab.evaluate(() => document.querySelector('[data-af-frame-stopped]')?.textContent ?? null))}`);
   check(back, 'the Member\'s frame navigated onto her own origin is taken back to the Member\'s by its mount');
   await views.close();
+
+  // 6b. The discussion at the acting role: the page shared with its group to comment on, Alice viewing it as a Member with
+  // comments. Every request the module makes for the page carries the role, her comment is hers, and one made
+  // elsewhere arrives live through the stream read at the role (no EventSource can carry it).
+  await send(alice.cookie, 'PUT', `/api/artifacts/${plan}/group-shares/${group}`, { role: 'commenter' });
+  const actingViews = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  await actingViews.addCookies(alice.cookie.split('; ').map((pair) => { const at = pair.indexOf('='); return { name: pair.slice(0, at), value: pair.slice(at + 1), url: BASE }; }));
+  const M = await actingViews.newPage();
+  M.on('pageerror', (error) => check.note(`page error: ${error.message}`));
+  const actingRequests = [];
+  M.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.origin === BASE && (url.pathname.startsWith(`/api/my/artifacts/${plan}`) || url.pathname.startsWith(`/a/${plan}/events`) || url.pathname.startsWith(`/api/page/artifact/${plan}`)))
+      actingRequests.push({ path: url.pathname, acting: request.headers()['x-artifactbin-acting'] ?? null });
+  });
+  await M.goto(`${BASE}/a/${plan}#acting=${encodeURIComponent(group)}:member&comments=1`);
+  const MF = M.frameLocator('#doc iframe');
+  await MF.locator('[data-af-id="p1"]').waitFor({ timeout: 30_000 });
+  await M.waitForFunction(() => window.hostEvents?.some((event) => event.name === 'af-document-comments'), null, { timeout: 30_000 });
+  check(!await M.evaluate(() => window.hostEvents.some((event) => event.name === 'af-document-comments-unavailable')), 'the discussion is shown at the Member role');
+  await selectWords(M, MF);
+  check(await MF.locator('[data-mx-selection-action="annotate"]').waitFor({ state: 'visible', timeout: 5000 }).then(() => true, () => false), 'as a Member (a commenter through the group\'s share) the toolbar offers Comment');
+  await MF.locator('[data-mx-selection-action="annotate"]').click();
+  await M.getByRole('textbox', { name: /comment/i }).first().waitFor({ timeout: 10_000 });
+  await M.keyboard.type('Said as a Member.');
+  await M.keyboard.press('ControlOrMeta+Enter');
+  check((await until(() => counts(M), (c) => c?.open === 1))?.open === 1, 'her comment at the role is saved and counted');
+  const listed = (await send(alice.cookie, 'GET', `/api/my/artifacts/${plan}/annotations`)).annotations ?? [];
+  const mine = listed.find((row) => row.thread?.[0]?.body === 'Said as a Member.');
+  const me = (await (await fetch(`${BASE}/api/page/session`, { headers: { cookie: alice.cookie } })).json()).user?.id;
+  check(!!me && mine?.thread?.[0]?.author?.user_id === me, `it is posted as her, the person (${mine?.thread?.[0]?.author?.user_id}, ${me})`);
+  // A comment made elsewhere (her own access, another client) arrives live in the Member view.
+  if ((await counts(M))?.panel !== true) await M.click('#comments');
+  const memberRail = M.locator('#panel').getByLabel('Annotation sidebar', { exact: true });
+  check(await memberRail.getByText('Said as a Member.').waitFor({ timeout: 10_000 }).then(() => true, () => false), 'her thread is in the Member view\'s rail');
+  await send(alice.cookie, 'POST', `/api/my/artifacts/${plan}/annotations/${mine?.id}`, { reply: 'Answered elsewhere.' }).catch((error) => check.note(`reply: ${error.message}`));
+  await memberRail.getByLabel('Open annotation thread').first().click().catch(() => {});
+  check(await memberRail.getByText('Answered elsewhere.').waitFor({ timeout: 15_000 }).then(() => true, () => false), 'a reply made elsewhere arrives in the Member view, live');
+  const bare = actingRequests.filter(({ acting }) => acting !== `${group}; role=member`);
+  check(actingRequests.some(({ path }) => path.startsWith(`/a/${plan}/events`)) && bare.length === 0, `every request for the page carries the role, its stream too (${actingRequests.length} requests, ${JSON.stringify(bare.slice(0, 3))})`);
+  await actingViews.close();
 
   // 7. A lowered mount never shows the app at her own access: its document navigating its own frame onto the app's origin
   // (a page of hers the Member cannot read, its raw bytes, an API answer) is refused by the app (server/framed-navigation),

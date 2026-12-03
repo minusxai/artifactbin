@@ -40,15 +40,24 @@
  * WITH `acting: {group, role}` (contracts acting), the document as the signed-in person acting at that lower role in that
  * one group: the frame's ticket and every request this module makes for it (the frame, its reloads, the page's relayed
  * `sql`) carry `X-Artifactbin-Acting`, and the pages session the ticket buys acts the same way for every read on the
- * document's origin. The mount says so (`acting`, null without it). Not with `comments`. Refusals: `acting_invalid` (a
- * value or group the person cannot act with), `acting_refused` (they may read the document, but not at that access).
+ * document's origin. The mount says so (`acting`, null without it). Refusals: `acting_invalid` (a value or group the
+ * person cannot act with), `acting_refused` (they may read the document, but not at that access). With `comments` too,
+ * the discussion is the role's: its comments module reads, posts (as the person, where the role may), streams and shows
+ * images at that role (lib/artifact-backend acting-transport), and shows nothing (`af-document-comments-unavailable`)
+ * when the app does not answer it at exactly that role. An acting mount is CONTAINED by default: `popups` and
+ * `topNavigation` are false unless the host passes `true`, and a reader's link to an address that reads at a role
+ * (contracts `actingApplies`: the API, `/a/<id>/download`, `/export`, `/raw`, `/assets`, the stream) is never followed
+ * at the person's own access: the host still hears it (`af-document-open`, `af-document-navigate`) and may take it.
+ * Any other link to the app the reader follows in this tab is told to the host first as a cancelable
+ * `af-document-navigate`. Not covered: the browser's own menu on a link (Open in new tab), which `linkSearch` guards.
  * `mountDraft` takes `acting` too: the draft is asked for, reloaded and its live statements relayed at that access,
  * which the server holds it to (lib/page-drafts); comments go with it there, a draft's being the host's own.
  *
- * WITH `popups: false` (either mount), the frame's sandbox has no popup permissions: the page cannot open a window or
+ * WITH `popups: false` (either mount; an acting mount's default), the frame's sandbox has no popup permissions: the page cannot open a window or
  * tab by itself (a script's `window.open`, a form's or a link's own `target`); the browser refuses it. A reader's link
  * still reaches the host as `af-document-open` (a new tab) or `af-document-navigate`, so the host decides where
- * every one goes. The mount says so (`popups`, true without it). WITH `topNavigation: false`, no top navigation either:
+ * every one goes. The mount says so (`popups`, true without it unless acting). WITH `topNavigation: false` (an acting
+ * mount's default), no top navigation either:
  * the page cannot load another document in the whole tab (a script's `top.location`, a `target="_top"` form). Either way
  * the frame is told it is contained when the bridge attaches, so a reader's link to another site reaches the host too, as
  * a cancellable `af-document-outside` (`{href, newTab}`; left alone, the page opens it as asked). WITH `linkSearch` (a
@@ -65,7 +74,7 @@
  * trusts exactly one parent origin, baked in when it is served; the module refuses to mount anywhere else, and the
  * document's door (lib/html-runtime/frame-door) drops every message from another origin regardless.
  */
-import { ACTING_HEADER, ACTING_INVALID, ACTING_REFUSAL_FIELD, parseActing, type ActingRole } from '@artifactbin/contracts/acting';
+import { ACTING_HEADER, ACTING_INVALID, ACTING_REFUSAL_FIELD, actingApplies, parseActing, type ActingRole } from '@artifactbin/contracts/acting';
 import { createFrameBridgeParent, urlValuesOf, type FrameBridgeParent } from './frame-bridge/parent';
 import { STORY_FRAME_HASH_MESSAGE, STORY_READER_MODE_MESSAGE, STORY_URL_VALUES_MESSAGE, type FrameLinks } from './contract';
 import { FRAME_ALLOW, frameSandbox } from './frame-markup';
@@ -89,11 +98,11 @@ export interface MountDocumentOptions {
   comments?: boolean;
   /** With `comments`: publish this reader's presence and report the others (`af-document-presence`). */
   presence?: boolean;
-  /** Show it acting at this lower role in this one group (see the header). Not with `comments`. */
+  /** Show it acting at this lower role in this one group (see the header); with `comments`, the discussion at it too. */
   acting?: MountActing;
-  /** false: the frame may not open a window or tab by itself (see the header). Default true. */
+  /** false: the frame may not open a window or tab by itself (see the header). Default true; false when acting. */
   popups?: boolean;
-  /** false: the frame may not load another document in the whole tab (see the header). Default true. */
+  /** false: the frame may not load another document in the whole tab (see the header). Default true; false when acting. */
   topNavigation?: boolean;
   /** The query a reader's link to one of the app's documents carries from the browser's own menu (see the header). */
   linkSearch?: string;
@@ -174,15 +183,12 @@ function parsedActing(acting: MountActing | undefined): MountActing | null {
   if (!parsed || parsed.groupId !== group) throw new HostShellError('acting_invalid', 'acting needs a group id and a role of member or admin.');
   return { group: parsed.groupId, role: parsed.role };
 }
-function mountActing(options: MountDocumentOptions): MountActing | null {
-  const acting = parsedActing(options.acting);
-  if (acting && options.comments) throw new HostShellError('acting_invalid', 'The discussion is not shown while acting.');
-  return acting;
-}
 const actingHeadersOf = (acting: MountActing | null): Record<string, string> => acting ? { [ACTING_HEADER]: `${acting.group}; role=${acting.role}` } : {};
-/** What a mount keeps from its frame, and tells it of its links (contract FrameLinks): see the header. */
-function containment(options: { popups?: boolean; topNavigation?: boolean; linkSearch?: string }) {
-  const popups = options.popups !== false, topNavigation = options.topNavigation !== false;
+/** What a mount keeps from its frame, and tells it of its links (contract FrameLinks): see the header. Acting, the frame
+ * may open nothing and leave nothing by itself unless the host says `true`. */
+function containment(options: { popups?: boolean; topNavigation?: boolean; linkSearch?: string }, acting: MountActing | null) {
+  const popups = options.popups === undefined ? !acting : options.popups !== false;
+  const topNavigation = options.topNavigation === undefined ? !acting : options.topNavigation !== false;
   const linkSearch = typeof options.linkSearch === 'string' && options.linkSearch.replace(/^\?/, '') ? options.linkSearch.replace(/^\?/, '') : null;
   const links: FrameLinks = { ...(!popups || !topNavigation ? { contained: true as const } : {}), ...(linkSearch ? { search: linkSearch } : {}) };
   return { popups, topNavigation, linkSearch, sandbox: frameSandbox({ popups, topNavigation }), links: Object.keys(links).length ? links : undefined };
@@ -204,11 +210,19 @@ function stoppedNotice(frame: HTMLIFrameElement, emit: (name: string, detail: un
   };
 }
 const lowered = (acting: MountActing | null, kept: ReturnType<typeof containment>): boolean => !!acting || !kept.popups || !kept.topNavigation || !!kept.linkSearch;
+/**
+ * May a reader's link to `path` (on the app) be followed in this browser, at the person's own access? Always, unless
+ * acting and it is an address the role is read at (contracts `actingApplies`): followed, it would be read as them in full.
+ */
+const followable = (acting: MountActing | null, path: string, win: Window): boolean => {
+  if (!acting) return true;
+  try { return !actingApplies(new URL(path, win.location.origin).pathname); } catch { return false; }
+};
 
 /** Mount document `id` into `container`. Rejects with a HostShellError when it cannot. */
 export async function mountDocument(container: HTMLElement, options: MountDocumentOptions, win: Window = window, hooks: MountDocumentHooks = {}): Promise<MountedDocument> {
   const search = options.search ?? '';
-  const acting = mountActing(options);
+  const acting = parsedActing(options.acting);
   const actingHeaders = actingHeadersOf(acting);
   // Asked for, the comments module loads beside the frame's ticket, never after it.
   const commentsModule = options.comments
@@ -224,7 +238,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   const nonceListeners = new Set<(nonce: string) => void>();
 
   const frame = doc.createElement('iframe');
-  const kept = containment(options);
+  const kept = containment(options, acting);
   frame.setAttribute('sandbox', kept.sandbox);
   frame.setAttribute('allow', FRAME_ALLOW);
   frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -285,11 +299,13 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   const stopSession = keepFrameSession({ win, frame, origin, id, remint, ...(lowered(acting, kept) ? { onStopped: stoppedNotice(frame, emit, () => { halted = true; }) } : {}) });
   // A link to an app path: the host may take it (preventDefault on the event), else the tab follows it. A new tab the
   // reader asked for, to any address: the host may take it (`af-document-open`), else it opens.
+  // Acting, every app link in this tab is the host's to take first, and one read at the role is never followed here.
   const stopNavigation = answerFrameNavigation({
     win, frame, frameOrigin: origin,
-    navigate: (path) => { if (emit('af-document-navigate', { path }, true)) win.location.assign(path); },
-    openTab: (path) => emit('af-document-open', { path }, true),
+    navigate: (path) => { if (emit('af-document-navigate', { path }, true) && followable(acting, path, win)) win.location.assign(path); },
+    openTab: (path) => emit('af-document-open', { path }, true) && followable(acting, path, win),
     openOutside: (href, newTab) => emit('af-document-outside', { href, newTab }, true),
+    ...(acting ? { leave: (path: string) => { if (emit('af-document-navigate', { path }, true) && followable(acting, path, win)) win.location.assign(path); } } : {}),
   });
   const reload = () => { if (!halted) void remint(id).then((src) => { if (src && !halted) frame.src = src; }); };
   const followVersion = (version: number, live = 0) => followHtmlVersion({
@@ -309,7 +325,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
   void commentsModule?.then(({ mountHostComments, stylesheet }) => {
     if (destroyed) return;
     comments = mountHostComments({
-      win, id, stylesheet, emit, bridge, frame, mode, presence: options.presence === true,
+      win, id, stylesheet, emit, bridge, frame, mode, presence: options.presence === true, acting,
       nonce: () => bridge.nonce, onNonce: (listener) => { nonceListeners.add(listener); return () => { nonceListeners.delete(listener); }; },
       version: Number(first.revision) || 0, editId: first.editId,
       followVersion: (version, live) => { void followVersion(version, live); },
@@ -366,9 +382,9 @@ export interface MountDraftOptions {
    * The mount says so (`acting`). Comments go with it: a draft's are the host's own. Refused: `acting_invalid`.
    */
   acting?: MountActing;
-  /** false: the frame may not open a window or tab by itself (see the header). Default true. */
+  /** false: the frame may not open a window or tab by itself (see the header). Default true; false when acting. */
   popups?: boolean;
-  /** false: the frame may not load another document in the whole tab (see the header). Default true. */
+  /** false: the frame may not load another document in the whole tab (see the header). Default true; false when acting. */
   topNavigation?: boolean;
   /** The query a reader's link to one of the app's documents carries from the browser's own menu (see the header). */
   linkSearch?: string;
@@ -434,7 +450,7 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
   const label = new URL(origin).hostname.split('.')[0]!;
   const emit = (name: string, detail: unknown, cancelable = false) => container.dispatchEvent(new (win as unknown as typeof globalThis).CustomEvent(name, { detail, cancelable }));
   const frame = container.ownerDocument.createElement('iframe');
-  const kept = containment(options);
+  const kept = containment(options, acting);
   frame.setAttribute('sandbox', kept.sandbox);
   frame.setAttribute('allow', FRAME_ALLOW);
   frame.setAttribute('referrerpolicy', 'no-referrer');
@@ -478,7 +494,8 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
   };
   let halted = false;
   const stopSession = keepFrameSession({ win, frame, origin, id, remint, ...(lowered(acting, kept) ? { onStopped: stoppedNotice(frame, emit, () => { halted = true; }) } : {}) });
-  const stopNavigation = answerFrameNavigation({ win, frame, frameOrigin: origin, navigate: (path) => emit('af-document-navigate', { path }), openTab: (path) => emit('af-document-open', { path }, true), openOutside: (href, newTab) => emit('af-document-outside', { href, newTab }, true) });
+  const stopNavigation = answerFrameNavigation({ win, frame, frameOrigin: origin, navigate: (path) => emit('af-document-navigate', { path }), openTab: (path) => emit('af-document-open', { path }, true) && followable(acting, path, win), openOutside: (href, newTab) => emit('af-document-outside', { href, newTab }, true),
+    ...(acting ? { leave: (path: string) => { if (emit('af-document-navigate', { path }, true) && followable(acting, path, win)) win.location.assign(path); } } : {}) });
   return {
     frame, origin, bridge, connections: first.connections, liveSql: first.liveSql, acting: acting ? { ...acting } : null, popups: kept.popups, topNavigation: kept.topNavigation, linkSearch: kept.linkSearch,
     setMode: (mode) => bridge.send({ type: STORY_READER_MODE_MESSAGE, mode }),

@@ -153,7 +153,7 @@ const BUNDLED_LEAVES = {
   'lib/ui-runtime': ['dialog-shell', 'dialog-tab', 'file-display', 'person-face', 'popper', 'popup-dismiss', 'tooltip-core', 'trusted-overlay-host', 'trusted-portal', 'trusted-ui-styles'],
   'lib/html-reader': ['ast-path', 'contract', 'document-endpoint', 'document-sources', 'edit-bar', 'follow-version', 'frame-bridge/parent', 'frame-markup', 'frame-navigation', 'frame-session', 'frame-src', 'host-comments-contract', 'reader-mode'],
   'lib/annotations': ['comment-folds', 'pages', 'region-comment', 'remote-reply', 'session-mentions'],
-  'lib/artifact-backend': ['reader-http', 'region-http'],
+  'lib/artifact-backend': ['acting-transport', 'reader-http', 'region-http'],
   'lib/capture': [],
   'lib/chart': ['chart-theme'],
   'lib/data-ingest': ['types'],

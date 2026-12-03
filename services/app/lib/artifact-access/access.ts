@@ -19,9 +19,11 @@ export function ownsArtifact(row: Pick<ArtifactRow, 'user_id' | 'token_id'> & Pa
 }
 
 /** Does this actor hold the token that created the row? A null token never matches: anonymous and browser
- * actors carry `tokenId: null`, and so can rows (imported or account-anchored), so a bare equality admits them. */
-export function holdsCreatingToken(row: Pick<ArtifactRow, 'token_id'>, actor: Pick<AccessActor, 'tokenId' | 'principalGroup'>): boolean {
-  return !actor.principalGroup && !!actor.tokenId && row.token_id === actor.tokenId;
+ * actors carry `tokenId: null`, and so can rows (imported or account-anchored), so a bare equality admits them. Never
+ * while acting (contracts acting): a group-owned row keeps its creator's token, and a request at a lower role is
+ * decided by that role's access rule alone, as ./scopes `ownerPredicate` decides it (no token-owned row while acting). */
+export function holdsCreatingToken(row: Pick<ArtifactRow, 'token_id'>, actor: Pick<AccessActor, 'tokenId' | 'principalGroup' | 'acting'>): boolean {
+  return !actor.principalGroup && !actor.acting && !!actor.tokenId && row.token_id === actor.tokenId;
 }
 
 

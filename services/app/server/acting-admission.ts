@@ -8,7 +8,8 @@
  *    which hand out something that outlives the request (a credential, a browser browsing as the person) and could not
  *    carry it. A document's frame (`/api/page/frame/<id>`) does carry it: its ticket and the pages session it buys act
  *    the same way (lib/accounts pages-sessions). It applies to the API and the reader's adapters beside it
- *    (`/a/<id>/export`, `/a/<id>/download`, a file's own bytes `/a/<id>/raw`, the live stream `/a/<id>/events`) only: every other address (the app's pages, a document's own
+ *    (contracts `actingApplies`: `/a/<id>/export`, `/a/<id>/download`, a file's own bytes `/a/<id>/raw`, the live stream
+ *    `/a/<id>/events` and the frame it pings for, `/events/frame`, the first-view asset door `/a/<id>/assets`) only: every other address (the app's pages, a document's own
  *    origin, a publishing host) refuses it. Every door also resolves such a request to no one, so nothing reached otherwise runs with the header unread.
  *  - TOLD when acting refused it: an access refusal (a 403 or 404 with one of `ACCESS_REFUSALS`, never a cross-site
  *    cookie's) answered while acting is compared with the same decisions taken by the person not acting, on what the
@@ -18,7 +19,7 @@
  *    when the person holds more there. Then: 403 `{"error": <its code>, "acting_role": <role>}`; otherwise it stands as it was. A
  *    route that already says so (lib/groups `actingGroupWriteRefusal`) is left alone.
  */
-import { ACTING_HEADER, ACTING_REFUSAL_FIELD } from '@artifactbin/contracts/acting';
+import { ACTING_HEADER, ACTING_REFUSAL_FIELD, actingApplies } from '@artifactbin/contracts/acting';
 import { canRead, rankOf } from '@artifactbin/contracts/sharing';
 import { actingDecisionsOf, withoutActing, type RequestIdentity } from '@/lib/accounts';
 import { effectiveRole, type ArtifactRow } from '@/lib/artifact-access';
@@ -26,8 +27,6 @@ import { actingRoleOn, getGroupRole } from '@/lib/groups';
 import { getDb, runWithRequest } from '@/lib/platform';
 import { actingInvalid, refusesCrossSite, resolveRequestIdentity } from '@/lib/authentication';
 
-/** Where the header applies: the API, and the reader's read adapters beside it (an export, a download, a file's bytes, the live stream). */
-const ACTING_APPLIES = /^\/(?:api\/|a\/[A-Za-z0-9]+\/(?:export|download|raw|events)\/?$)/;
 /** Routes whose result outlives the request (method, path pattern): a header there is refused, never dropped. */
 const ACTING_REFUSED_ROUTES: readonly (readonly [method: string, pattern: RegExp])[] = [
   // A browser session browses as the person, with their own token, long after this request.
@@ -99,7 +98,7 @@ export async function actingAdmission(c: EdgeContext, next: () => Promise<void>)
   const request = c.req.raw;
   if (!request.headers.has(ACTING_HEADER)) return next();
   const pathname = new URL(c.req.url).pathname;
-  if (!ACTING_APPLIES.test(pathname) || ACTING_REFUSED_ROUTES.some(([method, pattern]) => (method === '*' || method === c.req.method) && pattern.test(pathname))) return actingInvalid();
+  if (!actingApplies(pathname) || ACTING_REFUSED_ROUTES.some(([method, pattern]) => (method === '*' || method === c.req.method) && pattern.test(pathname))) return actingInvalid();
   return runWithRequest(request, async () => {
     // A re-check's resolution: no memo and no side effects, so the door the route uses still runs its own once.
     const resolved = await resolveRequestIdentity(request, 'request', { revalidate: true });

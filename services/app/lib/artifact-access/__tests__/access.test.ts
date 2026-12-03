@@ -26,6 +26,10 @@ describe('ownership and the creating token', () => {
     expect(holdsCreatingToken({ token_id: null }, anon)).toBe(false);
     expect(holdsCreatingToken({ token_id: loose.id }, identityForUser(null, loose.id))).toBe(true);
     expect(holdsCreatingToken({ token_id: loose.id }, anon)).toBe(false);
+    // Acting at a lower role, the creating token is no shortcut: the role's access rule decides (contracts acting).
+    const acting = { ...identityForUser(owner.userId, loose.id), acting: { groupId: 'grp', role: 'member' as const } };
+    expect(holdsCreatingToken({ token_id: loose.id }, acting)).toBe(false);
+    expect(ownsArtifact({ user_id: null, token_id: loose.id }, acting)).toBe(false);
     expect(ownsArtifact({ user_id: null, token_id: null }, anon)).toBe(false);
     expect(ownsArtifact({ user_id: owner.userId, token_id: loose.id }, identityForUser(null, loose.id))).toBe(false);
     expect(ownsArtifact({ user_id: owner.userId, token_id: null }, owner)).toBe(true);

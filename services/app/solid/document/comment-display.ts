@@ -19,6 +19,11 @@ type DisplayModule = typeof Display;
 
 /** The document whose comments these are: where their images are fetched through. */
 export const CommentDocument = createContext<string | undefined>(undefined);
+/**
+ * How these comments read an image's app address when they read at another access than the browser's own (an acting
+ * view: lib/artifact-backend acting-transport `image`): the address to show, or null. Absent, an address is loaded as it is.
+ */
+export const CommentImageSource = createContext<((url: string) => Promise<string | null>) | undefined>(undefined);
 
 const [display, setDisplay] = createSignal<DisplayModule>();
 let loading: Promise<DisplayModule> | undefined;
@@ -52,12 +57,22 @@ export const uploadAddress = (src: string): string | null => {
 export const commentImageAddress = (artifactId: string) => (src: string): string =>
   uploadAddress(src) ?? `/a/${encodeURIComponent(artifactId)}/assets?u=${encodeURIComponent(src)}`;
 
-/** A body as the shared markup, or null while the display chunk loads. */
-export function commentHtml(body: string, artifactId: string | undefined): string | null {
+/**
+ * A body as the shared markup, or null while the display chunk loads. With `source` (./CommentImageSource), its images
+ * are drawn without an address here (each shows its alt) and `commentHtmlThrough` draws them once read.
+ */
+export function commentHtml(body: string, artifactId: string | undefined, source?: (url: string) => Promise<string | null>): string | null {
   const module = commentDisplay();
   if (!module) return null;
   const doc = module.parse(body, { images: artifactId !== undefined });
-  return module.renderHtml(doc, { classifyLink: classifyCommentLink, imageAddress: artifactId === undefined ? undefined : commentImageAddress(artifactId) });
+  return module.renderHtml(doc, { classifyLink: classifyCommentLink, imageAddress: artifactId === undefined ? undefined : source ? () => null : commentImageAddress(artifactId) });
+}
+
+/** A body as the shared markup with each image's address read through `source` (one it refuses draws no image). */
+export async function commentHtmlThrough(body: string, artifactId: string, source: (url: string) => Promise<string | null>): Promise<string> {
+  const module = await loadCommentDisplay();
+  const address = commentImageAddress(artifactId);
+  return module.renderHtmlAsync(module.parse(body, { images: true }), { classifyLink: classifyCommentLink, imageAddress: (src) => source(address(src)) });
 }
 
 /** A body with its markup taken off, for the compact surfaces; '' while the display chunk loads. */

@@ -4,19 +4,22 @@
  * This boundary has no Yjs or editor dependency, so ordinary readers stay lightweight.
  */
 import { REGION_STREAM_EVENT, isCellKey } from '@artifactbin/contracts/region-sessions';
-import { openLiveStream, type LiveStream, type LiveStreamOptions } from '@/lib/http/live-stream';
+import { openLiveStream, type LiveSourceFactory, type LiveStream, type LiveStreamOptions } from '@/lib/http/live-stream';
+/** A stream read at another access than the reader's own (lib/artifact-backend acting-transport): its own hub and source. */
+export interface StreamAccess { key: string; source: LiveSourceFactory }
 interface Consumer { options:LiveStreamOptions; regions:boolean }
 interface Hub { consumers:Set<Consumer>; stream:LiveStream|null; cursor:string; restart():void }
 const hubs=new Map<string,Hub>();
-function subscribe(id:string,options:LiveStreamOptions,regions:boolean,anonymous=false):LiveStream {
- const key=`${anonymous?'anonymous':'session'}:${id}`;
+function subscribe(id:string,options:LiveStreamOptions,regions:boolean,anonymous=false,access?:StreamAccess):LiveStream {
+ // A stream at another access never shares a connection with the reader's own.
+ const key=`${anonymous?'anonymous':'session'}${access?` ${access.key}`:''}:${id}`;
  let hub=hubs.get(key);
  if(!hub){
   const own:Hub={consumers:new Set(),stream:null,cursor:'',restart(){
    own.stream?.close();own.stream=null;
    if(!own.consumers.size){hubs.delete(key);return;}
    const notify=(run:(c:Consumer)=>void)=>{for(const c of [...own.consumers])if(own.consumers.has(c))run(c);};
-   own.stream=openLiveStream({url:()=>{
+   own.stream=openLiveStream({...(access?{source:access.source}:{}),url:()=>{
     const params=new URLSearchParams();if(anonymous)params.set('anonymous','1');
     if(own.cursor)params.set('since',own.cursor);
     const cursors=new Map<string,number>();
@@ -44,7 +47,7 @@ function subscribe(id:string,options:LiveStreamOptions,regions:boolean,anonymous
  let closed=false;
  return {close(){if(closed)return;closed=true;current.consumers.delete(consumer);current.restart();}};
 }
-export function openDocumentStream(id:string,options:LiveStreamOptions,anonymous=false):LiveStream{return subscribe(id,options,false,anonymous);}
+export function openDocumentStream(id:string,options:LiveStreamOptions,anonymous=false,access?:StreamAccess):LiveStream{return subscribe(id,options,false,anonymous,access);}
 export function openDocumentRegionStream(id:string,options:LiveStreamOptions):LiveStream {
  const url=typeof options.url==='function'?options.url():options.url;
  const after=new URL(url,'http://local.invalid').searchParams.get('after')??'';

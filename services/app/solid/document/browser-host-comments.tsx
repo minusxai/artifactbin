@@ -14,6 +14,12 @@
  * count come from the app page's own admission door (`GET /api/page/artifact/<id>`), the comments and their writes,
  * mentions, presence and the stream from the same doors the app's document page calls, as this origin's session.
  *
+ * ACTING (`acting`, contracts acting): one backend over lib/artifact-backend acting-transport makes every one of those
+ * requests, the stream and every image at that role, as the person: they read what the role reads, and post as
+ * themselves where the role may. The admission must say it was decided at exactly that role (its `acting`); any other
+ * answer (a front door that dropped the header, a refusal of the role) shows no discussion at all
+ * (`af-document-comments-unavailable`), never one at the person's own access.
+ *
  * Look: the shell's theme tokens (the documented contract, `/af/manifest.json` `theme`) when it sets them on its page
  * (`--background` and the rest): they are read at each root's host and mapped onto the app's own tokens; without them
  * the app's own look. Light or dark is the shell's `setMode`, else the page's `data-theme`.
@@ -26,7 +32,8 @@
 import { createEffect, createSignal, on, untrack } from 'solid-js';
 import { render } from 'solid-js/web';
 import type { ArtifactRole } from '@artifactbin/contracts/sharing';
-import { createReaderHttpBackend } from '@/lib/artifact-backend/reader-http';
+import { createHttpBackend } from '@/lib/artifact-backend';
+import { actingTransport } from '@/lib/artifact-backend/acting-transport';
 import { loginHref } from '@/lib/http/login-href';
 import { SessionProvider, useSession } from '@/solid/lib/session';
 import type { DocumentRuntimeRef } from '@/lib/html-reader/document-endpoint';
@@ -41,7 +48,7 @@ import { HOST_THEME_ATTR, HOST_THEME_CSS, hostSetsTheme } from './host-theme';
 import { ReaderDiscussion } from './ReaderDiscussion';
 
 /** What the admission door answers that the discussion reads (lib/document-serving/artifact-page). */
-interface PageAnswer { role?: ArtifactRole; kind?: string; archived?: unknown; surface?: { openAnnotations?: number; version?: number; editId?: string } }
+interface PageAnswer { role?: ArtifactRole; kind?: string; archived?: unknown; acting?: { group?: unknown; role?: unknown } | null; surface?: { openAnnotations?: number; version?: number; editId?: string } }
 
 type TrustedRoot = ReturnType<typeof createTrustedOverlayHost>;
 
@@ -69,13 +76,28 @@ export function mountHostComments(options: HostCommentsOptions): HostComments {
   const [nonce, setNonce] = createSignal(options.nonce() || null);
   const stopNonce = options.onNonce((next) => setNonce(next || null));
   const runtimeRef: DocumentRuntimeRef = { current: bridge };
+  const acting = options.acting ?? null;
+  const transport = acting ? actingTransport(acting, win) : null;
+  /** An admission decided at another access than the one asked for is no admission here. */
+  const asAsked = (answer: PageAnswer | null): PageAnswer | null => {
+    if (!answer) return null;
+    const applied = answer.acting ?? null;
+    return (acting ? applied?.group === acting.group && applied?.role === acting.role : applied === null) ? answer : null;
+  };
+  let unavailable = false;
 
   // The app's session context, as its own pages have it: the discussion reads who is signed in from it (reacting,
   // a reader's own comments), and without it every reader would look signed out.
   const unmount = render(() => <SessionProvider>{(() => {
-    const backend = createReaderHttpBackend(id);
+    // Every request the discussion makes, its stream and its images: one backend, at the mount's access.
+    const backend = createHttpBackend(id, transport ? { transport } : {});
     const [page, setPage] = createSignal<PageAnswer | null>(null);
-    const refreshAdmission = documentAdmissionReader<PageAnswer>(win, id, next => setPage(next));
+    const refreshAdmission = documentAdmissionReader<PageAnswer>(win, id, next => {
+      const admitted = asAsked(next);
+      // Acting, a refusal of the role or an answer at another access: no discussion, and the host is told once.
+      if ((next || acting) && !admitted && !unavailable) { unavailable = true; options.emit('af-document-comments-unavailable', {}); }
+      setPage(admitted);
+    }, transport ? { send: transport.fetch, acting: true } : {});
     void refreshAdmission();
     const [head, setHead] = createSignal({ version: options.version, editId: options.editId });
     const discussion = createReaderDiscussion({
@@ -90,7 +112,8 @@ export function mountHostComments(options: HostCommentsOptions): HostComments {
       : null;
     createLiveArtifact({
       backend, id, initialEditId: options.editId, initialVersion: options.version,
-      get enabled() { return !!page() && typeof EventSource === 'function'; },
+      // Acting, the stream is the transport's own (an EventSource could not carry the role).
+      get enabled() { return !!page() && (transport ? typeof ReadableStream === 'function' : typeof EventSource === 'function'); },
       // The frame draws a new version itself (the host module's followVersion); this page keeps the head comments are made on.
       onPublication: (version, editId, _title, liveRevision) => {
         if (editId && version >= untrack(head).version) setHead({ version, editId });
@@ -125,7 +148,7 @@ export function mountHostComments(options: HostCommentsOptions): HostComments {
     createEffect(() => options.emit('af-document-comments', { open: discussion.openCount(), unread: unread().size, panel: discussion.railOpen() }));
     if (presence) createEffect(() => options.emit('af-document-presence', { viewers: presence.viewers().map(({ id: viewer, label, colorId }) => ({ id: viewer, label, colorId })), total: presence.total() }));
     const signIn = () => { if (options.emit('af-document-sign-in', {}, true)) win.location.assign(loginHref(win.location, 'comment')); };
-    return <>{page() && <ReaderDiscussion id={id} discussion={discussion}
+    return <>{page() && <ReaderDiscussion id={id} backend={backend} discussion={discussion}
       runtimeRef={runtimeRef} ready={ready()} nonce={nonce()} editId={head().editId} canDeleteAny={page()!.role === 'owner'}
       onOpenThreadChange={(thread) => options.emit('af-document-thread', { id: thread })} onSignIn={signIn}
       membershipRevision={membershipRevision()} topOffset={Math.max(0, Math.round(bridge.getViewportRect().top))}
@@ -152,7 +175,7 @@ export function mountHostComments(options: HostCommentsOptions): HostComments {
         inner.toggleAttribute(HOST_THEME_ATTR, hostSetsTheme(win, root.host.parentElement ?? doc.documentElement));
       }
     },
-    destroy() { stopNonce(); unmount(); dropPanel(); overlay.dispose(); roots.clear(); },
+    destroy() { stopNonce(); unmount(); dropPanel(); overlay.dispose(); roots.clear(); transport?.dispose(); },
   };
   return hostComments;
 }

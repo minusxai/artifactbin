@@ -4,6 +4,7 @@ import type { DocumentGraph, GraphPatch } from '@artifactbin/contracts/document-
 import type { MembershipStatus } from '@artifactbin/contracts/membership';
 import type { AnnotationWire } from '@/lib/annotations';
 import type { ArtifactDataEvent, ArtifactLiveEvent, ArtifactVersionPing } from '@/lib/html-reader/contract';
+import type { LiveSourceFactory } from '@/lib/http/live-stream';
 
 /** Features a backend may not offer. Online, every one is available. */
 export type BackendFeature =
@@ -199,6 +200,26 @@ export interface ArtifactBackend {
   uploadCommentImage(form: FormData): Promise<{ id: string }>;
   /** `query` omitted reads the saved mentions' statuses; a string (even '') searches people. Null when refused. */
   members(query?: string, options?: RequestOptions): Promise<MembersAnswer | null>;
+  /**
+   * An address the browser may load by itself for an image the app serves at `url` (a comment's screenshot, a Markdown
+   * image's door), read through this backend's transport; null when refused. Absent, `url` is loaded as it is.
+   */
+  imageSource?(url: string): Promise<string | null>;
+}
+
+/**
+ * HOW A BACKEND REACHES THE APP: every request it makes, its live stream, and its images. Absent, the browser's own
+ * (`fetch` looked up at call time, `EventSource`, an `<img>` at the address). One carrying an acting role (contracts
+ * acting) is ./acting-transport: every one of the three then carries the role, and none falls back to the browser's.
+ */
+export interface BackendTransport {
+  fetch(path: string, init?: RequestInit): Promise<Response>;
+  /** The live stream's source for a door's address (lib/http/live-stream). */
+  source?: LiveSourceFactory;
+  /** See ArtifactBackend `imageSource`. */
+  image?(url: string): Promise<string | null>;
+  /** The access this transport reads at, in a shared stream's key ('' for the reader's own). */
+  key: string;
 }
 
 /** Initial reader transport; authoring and comment operations load with their own surfaces. */

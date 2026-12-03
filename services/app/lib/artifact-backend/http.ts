@@ -14,7 +14,7 @@ import {createReaderHttpBackend} from './reader-http';
 import type { AnnotationWire } from '@/lib/annotations';
 import { SIGN_IN_REQUIRED } from '@artifactbin/contracts/sign-in-required';
 import { BackendRequestError } from './errors';
-import type { ArtifactBackend, ArtifactVersionSnapshot, ArtifactVersionSummary, ChosenImage, EditAnswer, FlushResponse, ImageChoice, MembersAnswer } from './types';
+import type { ArtifactBackend, ArtifactVersionSnapshot, BackendTransport, ArtifactVersionSummary, ChosenImage, EditAnswer, FlushResponse, ImageChoice, MembersAnswer } from './types';
 
 import { newIdempotencyKey, retried, watchRetrying } from './retrying';
 
@@ -55,10 +55,13 @@ function annotationFailure(status: number, body: unknown): string {
 const answer = async (res: Response): Promise<EditAnswer> =>
   ({ ok: res.ok, status: res.status, body: (await res.json().catch(() => ({}))) as FlushResponse });
 
-export function createHttpBackend(id: string): ArtifactBackend {
+export function createHttpBackend(id: string, options: { transport?: BackendTransport } = {}): ArtifactBackend {
   const mine = `/api/my/artifacts/${id}`;
+  const { transport } = options;
+  // Every request this backend makes goes through its transport when it has one (./types BackendTransport).
+  const send = (path: string, init?: RequestInit) => transport ? transport.fetch(path, init) : init ? fetch(path, init) : fetch(path);
   const importImage = async (init: RequestInit, refusal: (res: Response) => Promise<string>, unreachable: string): Promise<ImageChoice> => {
-    const res = await fetch('/api/my/artifacts?visibility=unlisted', { method: 'POST', ...init }).catch(() => null);
+    const res = await send('/api/my/artifacts?visibility=unlisted', { method: 'POST', ...init }).catch(() => null);
     if (!res) return { ok: false, error: unreachable };
     if (!res.ok) return { ok: false, error: await refusal(res) };
     return { ok: true, image: (await res.json()) as ChosenImage };
@@ -66,12 +69,13 @@ export function createHttpBackend(id: string): ArtifactBackend {
 
   return {
     mode: 'online',
-    ...createReaderHttpBackend(id),
+    ...createReaderHttpBackend(id, transport ? { transport } : {}),
+    ...(transport?.image ? { imageSource: (url: string) => transport.image!(url) } : {}),
 
     // ── the document ────────────────────────────────────────────────────────
     async documentFrame(ref) {
       try {
-        const res = await retried(() => fetch(`/api/page/frame/${encodeURIComponent(ref)}`, { credentials: 'same-origin', cache: 'no-store' }));
+        const res = await retried(() => send(`/api/page/frame/${encodeURIComponent(ref)}`, { credentials: 'same-origin', cache: 'no-store' }));
         if (!res.ok) return null;
         const body = await res.json() as { src?: unknown };
         return typeof body.src === 'string' ? body.src : null;
@@ -111,21 +115,21 @@ export function createHttpBackend(id: string): ArtifactBackend {
       );
     },
     async versions() {
-      const res = await retried(() => fetch(`${mine}/versions`));
+      const res = await retried(() => send(`${mine}/versions`));
       return res.ok ? ((await res.json()) as { versions: ArtifactVersionSummary[] }).versions : null;
     },
     async version(n) {
-      const res = await retried(() => fetch(`${mine}/versions/${n}`));
+      const res = await retried(() => send(`${mine}/versions/${n}`));
       return res.ok ? ((await res.json()) as ArtifactVersionSnapshot) : null;
     },
     async revert(input) {
-      return answer(await artifactRequests(id).revert(input));
+      return answer(transport ? await send(`/api/my/artifacts/${encodeURIComponent(id)}/revert`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify(input) }) : await artifactRequests(id).revert(input));
     },
 
     // ── comments ────────────────────────────────────────────────────────────
     watchRetrying,
     async createAnnotation(body, idempotencyKey) {
-      const res = await retried((key) => fetch(`${mine}/annotations`, {
+      const res = await retried((key) => send(`${mine}/annotations`, {
         method: 'POST', headers: { ...JSON_HEADERS, 'Idempotency-Key': key! }, body: JSON.stringify(body),
       }), { method: 'POST', idempotencyKey });
       if (res.ok) return (await res.json()) as AnnotationWire;
@@ -140,7 +144,7 @@ export function createHttpBackend(id: string): ArtifactBackend {
       );
     },
     async actOnAnnotation(annotationId, body) {
-      const res = await retried((key) => fetch(`${mine}/annotations/${annotationId}`, { method: 'POST', headers: { ...JSON_HEADERS, 'Idempotency-Key': key! }, body: JSON.stringify(body) }), { method: 'POST', idempotencyKey: newIdempotencyKey() });
+      const res = await retried((key) => send(`${mine}/annotations/${annotationId}`, { method: 'POST', headers: { ...JSON_HEADERS, 'Idempotency-Key': key! }, body: JSON.stringify(body) }), { method: 'POST', idempotencyKey: newIdempotencyKey() });
       if (!res.ok) {
         const refusal = await res.json().catch(() => null) as { error?: unknown; message?: unknown; edit_id?: unknown } | null;
         const code = typeof refusal?.error === 'string' ? refusal.error : undefined;
@@ -151,12 +155,12 @@ export function createHttpBackend(id: string): ArtifactBackend {
       return (await res.json()) as AnnotationWire;
     },
     async setCommentReaction(commentId, body) {
-      const res=await retried(()=>fetch(`${mine}/annotations/${encodeURIComponent(commentId)}/reactions`,{method:'PUT',headers:JSON_HEADERS,body:JSON.stringify(body)}),{method:'PUT',safeToRepeat:true});
+      const res=await retried(()=>send(`${mine}/annotations/${encodeURIComponent(commentId)}/reactions`,{method:'PUT',headers:JSON_HEADERS,body:JSON.stringify(body)}),{method:'PUT',safeToRepeat:true});
       if(!res.ok)throw new BackendRequestError('Could not update your reaction. Try again.',res.status,res.status===401);
       return await res.json() as AnnotationWire;
     },
     async editAnnotation(commentId, body) {
-      const res = await retried((key) => fetch(`${mine}/annotations/${encodeURIComponent(commentId)}`, { method: 'PATCH', headers: { ...JSON_HEADERS, 'Idempotency-Key': key! }, body: JSON.stringify(body) }), { method: 'PATCH', idempotencyKey: newIdempotencyKey() });
+      const res = await retried((key) => send(`${mine}/annotations/${encodeURIComponent(commentId)}`, { method: 'PATCH', headers: { ...JSON_HEADERS, 'Idempotency-Key': key! }, body: JSON.stringify(body) }), { method: 'PATCH', idempotencyKey: newIdempotencyKey() });
       if (!res.ok) {
         const refusal = await res.json().catch(() => null) as { error?: unknown; code?: unknown } | null;
         const code = typeof refusal?.error === 'string' ? refusal.error : undefined;
@@ -167,11 +171,11 @@ export function createHttpBackend(id: string): ArtifactBackend {
       return (await res.json()) as AnnotationWire;
     },
     async deleteAnnotation(annotationId) {
-      const res = await fetch(`${mine}/annotations/${annotationId}`, { method: 'DELETE' });
+      const res = await send(`${mine}/annotations/${annotationId}`, { method: 'DELETE' });
       if (!res.ok) throw new Error('Could not delete this comment. Try again.');
     },
     async uploadCommentImage(form) {
-      const response = await fetch(`${mine}/comment-images`, { method: 'POST', body: form });
+      const response = await send(`${mine}/comment-images`, { method: 'POST', body: form });
       if (!response.ok) {
         const result = await response.json().catch(() => ({})) as { error?: unknown; edit_id?: unknown };
         // `stale` is said for a captured screenshot; CommentCapture restages an attached image against `edit_id` instead.
@@ -181,7 +185,7 @@ export function createHttpBackend(id: string): ArtifactBackend {
       return (await response.json()) as { id: string };
     },
     async members(query, options = {}) {
-      const r = await retried(() => fetch(`/api/my/artifacts/${encodeURIComponent(id)}/members${query === undefined ? '' : `?query=${encodeURIComponent(query)}`}`, { signal: options.signal }), { signal: options.signal });
+      const r = await retried(() => send(`/api/my/artifacts/${encodeURIComponent(id)}/members${query === undefined ? '' : `?query=${encodeURIComponent(query)}`}`, { signal: options.signal }), { signal: options.signal });
       return r.ok ? ((await r.json()) as MembersAnswer) : null;
     },
   };

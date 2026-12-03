@@ -295,7 +295,9 @@ any group above, beside or elsewhere. Their own pages, the shares that name them
 the installation's document-editor grant does not apply. It only lowers access: `admin` needs the person's own Admin
 role on the group (directly or through an ancestor), and a group share reaches them while acting only if their own
 memberships reach it too, so an Admin through a parent group acting in a subgroup they are no member of does not gain
-that subgroup's shares. It applies to the API and to a page's `/a/<id>/export`, `/a/<id>/download` and `/a/<id>/events`.
+that subgroup's shares. It applies to the API and to a page's `/a/<id>/export`, `/a/<id>/download`, `/a/<id>/raw`,
+`/a/<id>/assets`, `/a/<id>/events` and `/a/<id>/events/frame`. The token that created a group's page or dataset holds
+nothing extra while acting: the role's access rule decides.
 A document's frame (`GET /api/page/frame/<id>`, which `/af/host.js` `mountDocument` asks with its `acting` option) carries
 it too: an account session's frame ticket records the group and role, and the pages session it buys on the document's
 own origin decides every read there as a request carrying the header, checked again on each request; once the person no
