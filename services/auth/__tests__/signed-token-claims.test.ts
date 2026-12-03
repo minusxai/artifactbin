@@ -55,8 +55,8 @@ describe.each(KINDS)('a $name',kind=>{
  it('accepts the well-formed claims and its own issue',()=>{
   expect(kind.verify(kind.key,[SERVICE],signed(kind,JSON.stringify(valid(kind.ttl))),NOW)).toEqual(valid(kind.ttl));
   const issued=kind.sign(kind.key,SERVICE,{userId:'usr_bob',parent:{kind:'token',id:'tok_1'}},NOW);
-  expect(issued).toEqual({token:expect.stringMatching(new RegExp(`^${kind.prefix}[\\w-]+\\.[\\w-]+$`)),audience:SERVICE.origin,expiresAt:new Date(NOW+kind.ttl*1000).toISOString()});
-  expect(kind.verify(kind.key,[SERVICE],issued.token,NOW)).toEqual({...valid(kind.ttl),jti:expect.stringMatching(/^vtk_/),par:{kind:'token',id:'tok_1'}});
+  expect(issued).toEqual({token:expect.stringMatching(new RegExp(`^${kind.prefix}[\\w-]+\\.[\\w-]+$`)),id:expect.stringMatching(/^vtk_/),audience:SERVICE.origin,expiresAt:new Date(NOW+kind.ttl*1000).toISOString()});
+  expect(kind.verify(kind.key,[SERVICE],issued.token,NOW)).toEqual({...valid(kind.ttl),jti:issued.id,par:{kind:'token',id:'tok_1'}});
  });
  it.each(MALFORMED)('refuses %s',(_,make)=>{
   expect(kind.verify(kind.key,[SERVICE],make(kind),NOW)).toBeNull();
