@@ -51,6 +51,26 @@ export async function reserveHandle(t: IdentityTables, tx: Queryable, handle: st
   if (!claimed.rows.length) throw Object.assign(new Error('Handle is taken'), {code: '23505'});
 }
 
+/** Assign a username to a locked account in the caller's transaction, retrying reservation collisions. */
+export async function assignAvailableUsername(t: IdentityTables, tx: Queryable, userId: string, email: string, preferred?: string) {
+  const base = usernameFromEmail(email);
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const handle = attempt === 0 && preferred ? preferred : `${base}_${randomSuffix()}`;
+    await tx.query('SAVEPOINT assign_username');
+    try {
+      await reserveHandle(t, tx, handle, 'user', userId);
+      const result = await tx.query<IdentityUserRow>(`UPDATE ${t.users} SET username=$2 WHERE id=$1 AND username IS NULL RETURNING ${USER_COLS}`, [userId, handle]);
+      await tx.query('RELEASE SAVEPOINT assign_username');
+      return result.rows[0];
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error;
+      await tx.query('ROLLBACK TO SAVEPOINT assign_username');
+      await tx.query('RELEASE SAVEPOINT assign_username');
+    }
+  }
+  throw new Error('could not assign a username');
+}
+
 async function insertToken(t: IdentityTables, q: Queryable, input: Parameters<IdentityService['mintToken']>[0]): Promise<MintedIdentityToken> {
   const ms = input.expiresInMs;
   if (ms !== null && (!Number.isFinite(ms) || ms < MIN_TOKEN_TTL_MS || ms > MAX_TOKEN_TTL_MS)) throw new IdentityError('invalid_expiry', 400);
@@ -194,22 +214,11 @@ export function accountMethods(db: TransactionalQueryable, t: IdentityTables, au
     (await q.query<IdentityUserRow>(`SELECT ${USER_COLS} FROM ${t.users} WHERE id = $1${lock ? ' FOR UPDATE' : ''}`, [id])).rows[0] ?? null;
 
   async function ensureUsername({userId}: {userId: string}): Promise<IdentityUserRow | null> {
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const suffix = randomSuffix();
-      try {
-        return await db.transaction(async tx => {
-          const user = await userById(tx, userId, true);
-          if (!user || user.username || user.kind !== 'account' || !user.email) return user;
-          const handle = `${usernameFromEmail(user.email)}_${suffix}`;
-          await reserveHandle(t, tx, handle, 'user', userId);
-          return (await tx.query<IdentityUserRow>(`UPDATE ${t.users} SET username=$2 WHERE id=$1 AND username IS NULL RETURNING ${USER_COLS}`, [userId, handle])).rows[0] ?? user;
-        });
-      } catch (error) {
-        if (isUniqueViolation(error)) continue;
-        throw error;
-      }
-    }
-    throw new Error('could not assign a username');
+    return db.transaction(async tx => {
+      const user = await userById(tx, userId, true);
+      if (!user || user.username || user.kind !== 'account' || !user.email) return user;
+      return await assignAvailableUsername(t, tx, userId, user.email) ?? user;
+    });
   }
 
   async function hasManagedUsername(q: Queryable, userId: string): Promise<boolean> {

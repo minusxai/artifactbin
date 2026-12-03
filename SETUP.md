@@ -103,15 +103,13 @@ ALTER TABLE auth.account_preferences OWNER TO artifactbin_auth;
 COMMIT;
 ```
 
-**Moving an issuer-owned handle to email.** Set `sub` to the verified email and include the original
-handle in the signed string claim `previous_handle`. Only the issuer that bound that handle can move
-its synthetic address to an unclaimed email. The account ID, handle and personal name are preserved,
-and listed groups receive their memberships. Use a fresh token and unique `jti` to retry
-the same address. On first use, a free handle and an unclaimed email create one person atomically.
-If the person signed in by email first, a free external handle is bound to that verified account
-as an issuer-specific alias. Their personal handle and display name are preserved. An unverified
-occupied address, a conflict between two existing identities, or a later reassignment refuses sign-in.
-After success, email sign-ins can omit `previous_handle`.
+**Signing in by email.** Set `sub` to the verified email. Both trusted endpoints select the
+account by that address. For a new account, sign an optional `username` (or the older
+`previous_handle` claim) to request a public handle. If the handle is occupied, the account gets
+an email-derived handle. Existing accounts keep their usernames. Existing issuer-bound handles
+and aliases still work in handle-only tokens. An email token cannot create or transfer a
+handle-only credential. If the auth and application records for the address disagree about the
+account ID, repair the records before retrying.
 
 **Signed group placement.** Set the issuer's `parentGroup` to an existing group handle or ID.
 The signing host sends a `groups` array. For example, the application fields for a verified person

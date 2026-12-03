@@ -9,21 +9,23 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { Pool } from 'pg';
+import { signJWT } from 'better-auth/crypto';
 import type { Queryable } from '@artifactbin/contracts/db';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { assemble, ensureTable } from '@artifactbin/utils';
 import type { TransactionalQueryable } from '@artifactbin/contracts/identity-module';
-import { createHumanAuth, ensureAuthSchema, sessionStoreOf, type HumanAuth } from '../src/index';
+import { createHumanAuth, ensureAuthSchema, sessionStoreOf, type HumanAuth, type OutgoingMail } from '../src/index';
 import { authParts } from '../src/parts';
 import { createIdentityStore, identityDbOf } from '../src/identity-store';
 import { identityViewStatements } from '../src/identity-store/views';
 import { IDENTITY_TABLES } from '../src/identity-store/schema';
-import { testAuthOptions } from './helpers';
+import { serviceAudiences, delegatedService, signInByOtp, testAuthOptions } from './helpers';
 
 const BASE = 'http://localhost:4795';
 const EMBEDDER = 'https://embedder.example';
 const AUDIENCE = 'app-a';
+const SECRET = 'trusted-sign-in-secret'.padEnd(32, '0');
 const keys = generateKeyPairSync('ed25519');
 const stranger = generateKeyPairSync('ed25519');
 const otherKeys = generateKeyPairSync('ed25519');
@@ -31,6 +33,7 @@ const otherKeys = generateKeyPairSync('ed25519');
 let pg: Queryable;
 let closeDatabase: () => Promise<void>;
 let auth: HumanAuth;
+const mail: OutgoingMail[] = [];
 let db: TransactionalQueryable;
 const rows = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await pg.query<T>(sql, params)).rows;
 
@@ -89,7 +92,7 @@ beforeAll(async () => {
     driver = {pglite:local};
     closeDatabase = () => local.close();
   }
-  auth = await createHumanAuth({ ...driver, schema: 'auth', secret: 'trusted-sign-in-secret'.padEnd(32, '0'), baseURL: BASE, mail: { send: async () => {} } });
+  auth = await createHumanAuth({ ...driver, schema: 'auth', secret: SECRET, baseURL: BASE, mail: { send: async message => { mail.push(message); } } });
   await ensureTable({ query: (sql: string, params?: unknown[]) => pg.query(sql, params) as never }, IDENTITY_TABLES, { schema: 'auth' });
   await ensureAuthSchema(pg, 'auth');
   await pg.query(`INSERT INTO auth.group_hierarchy(id,revision) VALUES('installation',0)`);
@@ -217,90 +220,65 @@ describe('trusted-issuer sign-in', () => {
     }
     expect(await rows("SELECT id FROM auth.groups WHERE handle='path_denied'")).toEqual([]);
   });
-  it('transitions only the bound handle to one email, with atomic conflicts and safe retries', async () => {
+  it('resolves signed email ahead of legacy handles and keeps account data separate during concurrent logins', async () => {
     const target = await app({TRUSTED_SIGNIN__ISSUERS:twoIssuers()});
     const group = 'convert_group', handle = 'convert_reader', email = 'converted@example.com';
-    const claims = {sub:email,group,previous_handle:handle,name:'Host suggestion'};
-    const send = (fields:Record<string,unknown>, key = keys.privateKey) => post(target,{token:token(fields,{key})});
+    const send = (fields:Record<string,unknown>, key = keys.privateKey) => post(target,{token:token({group,...fields},{key})});
     const session = async (r:Response) => {
       expect(r.status).toBe(303);
       return (await auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(r)}})))!;
     };
-    const original = await session(await send({sub:handle,group,name:'Personal name'}));
+    const originalResponse = await send({sub:handle,name:'Personal name'});
+    const original = await session(originalResponse.clone());
     await pg.query("INSERT INTO auth.group_members(group_id,user_id,role) VALUES('grp_plain',$1,'editor')",[original.userId]);
-    const memberships = () => rows('SELECT group_id,role FROM auth.group_members WHERE user_id=$1 ORDER BY group_id',[original.userId]);
-    const before = await memberships();
-    await refused(await send({...claims,iss:'issuer-b'},otherKeys.privateKey),403,'subject_conflict');
-    await refused(await send({...claims,sub:'taken@example.com'}),403,'subject_conflict');
-    await refused(await send({...claims,previous_handle:'new_handle',sub:'taken@example.com'}),403,'subject_conflict');
-    expect(await rows("SELECT id FROM auth.users WHERE username='new_handle'")).toEqual([]);
+    const claims = {sub:email,previous_handle:handle,name:'New person'};
+    const existing = await session(await send({sub:'existing-reader@example.com',username:'existing_reader'}));
+    expect(await session(await send({sub:existing.email,previous_handle:handle}))).toMatchObject({userId:existing.userId});
+    expect(await session(await send({sub:existing.email,previous_handle:handle,iss:'issuer-b',group:'other_team'},otherKeys.privateKey)))
+      .toMatchObject({userId:existing.userId});
     await refused(await send({...claims,group:'plain_team'}),403,'group_conflict');
-    expect(await rows('SELECT email FROM auth.users WHERE id=$1',[original.userId])).toEqual([{email:original.email}]);
-    const once = token(claims);
-    const migrated = await Promise.all([post(target,{token:once}),send(claims)]);
-    for (const r of migrated) expect(await session(r)).toMatchObject({userId:original.userId,email});
-    await refused(await post(await app(),{token:once}),401,'replayed_token');
-    await refused(await send({...claims,sub:'replacement@example.com'}),403,'subject_conflict');
-    expect(await session(await send({sub:handle,group,name:'Stale host name'}))).toMatchObject({userId:original.userId,email});
-    expect(await session(await send({sub:email,group}))).toMatchObject({userId:original.userId,email});
-    for (const table of ['auth.users','auth."user"']) {
-      expect(await rows(`SELECT id,name FROM ${table} WHERE email=$1`,[email])).toEqual([{id:original.userId,name:'Personal name'}]);
-    }
-    expect(await memberships()).toEqual(before);
+    expect(await rows('SELECT id FROM auth.users WHERE email=$1',[email])).toEqual([]);
+    const replica = await app();
+    const [first, again, different] = await Promise.all([
+      send(claims).then(session),
+      post(replica,{token:token({group,...claims,sub:email.toUpperCase()})}).then(session),
+      send({...claims,sub:'different@example.com'}).then(session),
+    ]);
+    expect(again.userId).toBe(first.userId);
+    expect(new Set([original.userId,first.userId,different.userId]).size).toBe(3);
+    expect(await rows('SELECT id FROM auth.users WHERE email=$1',[email])).toEqual([{id:first.userId}]);
+    expect(await rows('SELECT username,name FROM auth.users WHERE id=$1',[first.userId]))
+      .toEqual([{username:expect.stringMatching(/^converted_[a-z0-9]{4}$/),name:'New person'}]);
+    expect(await session(originalResponse)).toMatchObject(original);
+    expect(await session(await send({sub:handle}))).toMatchObject({userId:original.userId,email:original.email});
+    expect(await rows("SELECT user_id,role FROM auth.group_members WHERE group_id='grp_plain' AND user_id IN ($1,$2,$3)",
+      [original.userId,first.userId,different.userId])).toEqual([{user_id:original.userId,role:'editor'}]);
+
+    const contenders = await Promise.all(['first-claim@example.com','second-claim@example.com'].map(sub =>
+      send({sub,username:'free_reader'}).then(session)));
+    const assigned = await rows<{username:string}>('SELECT username FROM auth.users WHERE id IN ($1,$2)',contenders.map(person=>person.userId));
+    expect(assigned.map(person=>person.username)).toEqual(expect.arrayContaining(['free_reader']));
+    expect(new Set(assigned.map(person=>person.username)).size).toBe(2);
   });
-  it('binds a free issuer subject to the verified OTP person without taking their personal handle', async () => {
-    const sites=JSON.parse(twoIssuers());
-    const standalone='https://standalone.example';
-    sites.push({...sites[0],origins:[standalone],publicJwk:stranger.publicKey.export({format:'jwk'})});
-    const target=await app({TRUSTED_SIGNIN__ISSUERS:JSON.stringify(sites)});
-    const email='otp.first@example.com', userId='usr_otp_first', handle='external_reader';
-    await pg.query(`INSERT INTO auth."user"(id,email,name,"emailVerified","createdAt","updatedAt")
-      VALUES($1,$2,'Local name',true,now(),now())`,[userId,email]);
-    await pg.query(`INSERT INTO auth.users(id,email,name,username) VALUES($1,$2,'Local name','chosen_handle')`,[userId,email]);
-    const signIn=(fields:Record<string,unknown>,key=keys.privateKey,origin=EMBEDDER)=>post(target,{token:token(fields,{key})},{origin});
-    const claims={sub:email,previous_handle:handle,group:'alias_team'};
-    await refused(await signIn({...claims,group:'plain_team'}),403,'group_conflict');
-    expect(await rows("SELECT handle FROM auth.handle_reservations WHERE handle=$1",[handle])).toEqual([]);
-    for (const fields of [claims,{...claims,group:'second_alias_team'}, {sub:handle,group:'alias_team'}]) {
-      const response=await signIn(fields);
-      expect(response.status).toBe(303);
-      expect(await auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(response)}}))).toMatchObject({userId,email});
-    }
-    const otherSite=await signIn({...claims,group:'paired_group'},stranger.privateKey,standalone);
-    expect(await auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(otherSite)}}))).toMatchObject({userId,email});
-    await pg.query(`INSERT INTO auth."user"(id,email,name,"emailVerified","createdAt","updatedAt")
-      VALUES('verified_other','verified.other@example.com','',true,now(),now()),
-        ('unverified_existing','unverified@example.com','',false,now(),now())`);
-    await refused(await signIn({...claims,sub:'verified.other@example.com'}),403,'subject_conflict');
-    await refused(await signIn({...claims,previous_handle:'free_unverified',sub:'unverified@example.com'}),403,'subject_conflict');
-    await refused(await signIn({...claims,previous_handle:'other_external'}),403,'subject_conflict');
-    await refused(await signIn({...claims,sub:'different@example.com'}),403,'subject_conflict');
-    await refused(await signIn({...claims,iss:'issuer-b',group:'another_issuer_team'},otherKeys.privateKey),403,'subject_conflict');
-    await refused(await signIn({...claims,previous_handle:'taken_user'}),403,'subject_conflict');
-    expect(await rows('SELECT username,name FROM auth.users WHERE id=$1',[userId])).toEqual([{username:'chosen_handle',name:'Local name'}]);
-    const store=createIdentityStore({db,authSchema:'auth'});
-    expect(await store.hasManagedUsername({userId})).toBe(false);
-    expect(await store.setUsername({userId,username:'renamed_account'})).toEqual({ok:true,username:'renamed_account'});
-    expect((await signIn(claims)).status).toBe(303);
-    expect(await rows('SELECT username FROM auth.users WHERE id=$1',[userId])).toEqual([{username:'renamed_account'}]);
-  });
-  it('accepts first use of a free signed handle and email, and preserves their identity on later sign-ins', async () => {
+
+  it('preserves existing issuer aliases while treating the signed handle as a username suggestion', async () => {
     const target = await app();
-    const handle = 'first_reader', email = 'first.reader@example.com', group = 'first_team';
-    async function signIn(claims: Record<string,unknown>) {
-      const response = await post(target,{token:token({group,...claims})});
+    const handle = 'external_reader', email = 'otp.first@example.com', group = 'alias_team';
+    const send = async (fields:Record<string,unknown>) => {
+      const response = await post(target,{token:token({group,...fields})});
       expect(response.status).toBe(303);
       return (await auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(response)}})))!;
-    }
-    const first = await signIn({sub:email,previous_handle:handle,name:'First Reader'});
-    for (const claims of [{sub:email,previous_handle:handle,name:'Later Suggestion'}, {sub:handle}, {sub:email}]) {
-      expect(await signIn(claims)).toMatchObject({userId:first.userId,email});
-    }
-    expect(await rows('SELECT username,name FROM auth.users WHERE id=$1',[first.userId]))
-      .toEqual([{username:handle,name:'First Reader'}]);
-    await refused(await post(target,{token:token({group,sub:email,previous_handle:'different_reader'})}),403,'subject_conflict');
-    expect(await rows("SELECT id FROM auth.users WHERE username='different_reader'")).toEqual([]);
+    };
+    const original = await send({sub:email,username:'chosen_handle',previous_handle:'ignored_handle'});
+    await pg.query("INSERT INTO auth.handle_reservations(handle,kind,subject_id) VALUES($1,'trusted:issuer-a',$2)",[handle,original.userId]);
+    const next = await send({sub:'new.reader@example.com',previous_handle:handle});
+    expect(next.userId).not.toBe(original.userId);
+    expect(await send({sub:handle,username:'Display value from a legacy caller'})).toMatchObject({userId:original.userId,email});
+    expect(await send({sub:email,previous_handle:'other_handle'})).toMatchObject({userId:original.userId,email});
+    expect(await rows('SELECT username FROM auth.users WHERE id=$1',[original.userId])).toEqual([{username:'chosen_handle'}]);
+    await refused(await post(target,{token:token({group,sub:'chosen_handle'})}),403,'handle_unavailable');
   });
+
   it('shares a person, group and replay record across two issuer sites with their own keys', async () => {
     const second = 'https://second.example';
     const [first] = JSON.parse(issuers());
@@ -337,9 +315,9 @@ describe('trusted-issuer sign-in', () => {
     await pg.query("UPDATE auth.users SET username='past_rename' WHERE id=$1",[person.userId]);
     await pg.query("UPDATE auth.handle_reservations SET handle='past_rename' WHERE subject_id=$1",[person.userId]);
     await pg.query("INSERT INTO auth.users(id,username) VALUES('usr_holder','legacy_reader')");
-    await refused(await post(target,{token:token(claims)}),403,'subject_conflict');
+    await refused(await post(target,{token:token(claims)}),403,'handle_unavailable');
     await pg.query("DELETE FROM auth.users WHERE id='usr_holder'");
-    await refused(await post(target,{token:token({...claims,iss:'issuer-b'},{key:otherKeys.privateKey})}),403,'subject_conflict');
+    await refused(await post(target,{token:token({...claims,iss:'issuer-b'},{key:otherKeys.privateKey})}),403,'handle_unavailable');
     const returning = await post(target,{token:token(claims)});
     expect(returning.status).toBe(303);
     expect((await auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(returning)}})))?.userId).toBe(person.userId);
@@ -568,7 +546,7 @@ describe('trusted-issuer sign-in', () => {
     expect((await sign('second')).status).toBe(303);
     await refused(await post(target, { token: token({ ...claims, sub:'other_reader', iss:'issuer-b' }, { key:otherKeys.privateKey }) }), 403, 'group_conflict');
     await refused(await post(target, { token: token(claims, { key:stranger.privateKey }) }), 401, 'invalid_token');
-    await refused(await post(target, { token: token({ ...claims, sub:'taken_user' }) }), 403, 'subject_conflict');
+    await refused(await post(target, { token: token({ ...claims, sub:'taken_user' }) }), 403, 'handle_unavailable');
     const denied = assemble(authParts(await testAuthOptions({ env:{TRUSTED_SIGNIN__ISSUERS:issuers()},
       sessions:sessionStoreOf(auth), identityTransactions:db, admitIdentity:async()=>false })));
     await refused(await post(denied, { token:token(claims) }), 403, 'deployment_admission_required');
@@ -602,7 +580,8 @@ describe('trusted-issuer sign-in', () => {
     expect(group).toBeDefined();
     expect(await rows("SELECT 1 FROM auth.groups WHERE handle LIKE '%\\_\\_%'")).toEqual([]);
     const moved = await session(await post(target,{token:token({sub:'hashed@example.com',previous_handle:'user__h4sh',group:'group__t3nant',tenancy_id:'T1'})}));
-    expect(moved).toMatchObject({userId:handleOnly.userId,email:'hashed@example.com'});
+    expect(moved.email).toBe('hashed@example.com');
+    expect(moved.userId).not.toBe(handleOnly.userId);
     const sameGroup = await session(await post(target,{token:wireToken({sub:'user__h4sh',groups:[{handle:'group___t3nant',tenancy_id:'T1',
       parent_handles:['parent__team']}],active_group:'group__t3nant'})}));
     expect(sameGroup.userId).toBe(handleOnly.userId);
@@ -615,7 +594,7 @@ describe('trusted-issuer sign-in', () => {
     const target = await app();
     await refused(await post(target, { token: token({ sub: 'user_5', group: 'plain_team' }) }), 403, 'group_conflict');
     await refused(await post(target, { token: token({ sub: 'user_5', group: 'parent_team' }) }), 401, 'invalid_token');
-    await refused(await post(target, { token: token({ sub: 'taken_user', group: 'group_9' }) }), 403, 'subject_conflict');
+    await refused(await post(target, { token: token({ sub: 'taken_user', group: 'group_9' }) }), 403, 'handle_unavailable');
     // A group handle that is a person's handle is not a group to join.
     await refused(await post(target, { token: token({ sub: 'user_5', group: 'taken_user' }) }), 403, 'group_conflict');
     await refused(await post(target, { token: token({ sub: 'Not A Handle' }) }), 401, 'invalid_claims');
@@ -665,10 +644,150 @@ describe('trusted-issuer sign-in', () => {
     expect((await auth.sessions.resolve(new Request(BASE, { headers: { cookie: cookieOf(taken) } })))?.userId).toBe('usr_taken');
     expect(await rows(`SELECT u.username,u.name,a.name AS auth_name FROM auth.users u JOIN auth."user" a USING (id) WHERE id='usr_taken'`))
       .toEqual([{ username: 'taken_user', name: 'Existing name', auth_name: 'Existing name' }]);
-    // Rows naming two different people for one address are refused.
-    await pg.query(`INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES('usr_split_a','','split@example.com',true,now(),now())`);
-    await pg.query(`INSERT INTO auth.users(id,email) VALUES('usr_split_b','split@example.com')`);
-    await refused(await post(target, { token: token({ sub: 'split@example.com', group: 'group_e2', tenancy_id: 'tenant-e2' }) }), 403, 'subject_conflict');
+  });
+
+  it('reconciles a split across concurrent browser and backend requests without moving credentials or seats', async () => {
+    const address = 'split@example.com';
+    const env = {TRUSTED_SIGNIN__ISSUERS:issuers({tokens:true}),
+      IDENTITY__SERVICE_AUDIENCES:serviceAudiences({...delegatedService('fixture','http://fixture.localhost:7444','test-secret'),group_principals:true}),
+      APP__PUBLIC_BASE_URL:BASE, IDENTITY__SCHEMA:'split_identity'};
+    await pg.query('CREATE SCHEMA split_identity');
+    await pg.query('CREATE TABLE public.deployment_members (LIKE company_app.deployment_members)');
+    await pg.query("ALTER TABLE public.identity_settings ADD COLUMN api_audiences text[] DEFAULT '{}', ADD COLUMN service_audiences text[] DEFAULT '{}'");
+    await pg.query('UPDATE public.identity_settings SET api_audiences=ARRAY[$1], service_audiences=ARRAY[$2]', [BASE+'/api','http://fixture.localhost:7444']);
+    for (const statement of identityViewStatements({auth:'auth',app:'public',read:'split_identity'})) await pg.query(statement);
+    const options = await testAuthOptions({env, sessions:sessionStoreOf(auth), identityTransactions:db, identityDb:db});
+    const target = await assemble(authParts(options));
+    const replica = await assemble(authParts({...options}));
+    await pg.query(`INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt")
+      VALUES('usr_split_auth','Other name',$1,true,now(),now())`, [address]);
+    await pg.query(`INSERT INTO auth.users(id,email,name,username)
+      VALUES('usr_split_app',upper($1),'Canonical name','canonical_user'),('usr_split_auth',NULL,'Other name','other_user')`, [address]);
+    await pg.query(`INSERT INTO auth.account(id,"accountId","providerId","userId","createdAt","updatedAt")
+      VALUES('acc_split','fixture-subject','fixture-provider','usr_split_auth',now(),now())`);
+    await pg.query(`INSERT INTO auth.groups(id,handle,name,created_by,parent_id,trusted_issuer,tenancy_id)
+      VALUES('grp_split_team','split_team','Split team','usr_split_auth','grp_parent','issuer-a','split_team')`);
+    await pg.query(`INSERT INTO auth.group_members(group_id,user_id,role) VALUES
+      ('grp_plain','usr_split_auth','admin'),('grp_parent','usr_split_app','member'),('grp_split_team','usr_split_auth','admin')`);
+    await pg.query(`INSERT INTO auth.tokens(id,token_hash,user_id) VALUES('tok_split',$1,'usr_split_auth')`, ['a'.repeat(64)]);
+    const oldCookie = (await auth.sessions.start('usr_split_auth')).map(c => c.split(';')[0]).join('; ');
+    const oldSession = (await auth.sessions.resolve(new Request(BASE,{headers:{cookie:oldCookie}})))!;
+    const change = await auth.handler(new Request(BASE+'/api/auth/change-email',{
+      method:'POST', headers:{cookie:oldCookie,'content-type':'application/json',origin:BASE},
+      body:JSON.stringify({newEmail:'change-target@example.com',callbackURL:'/'}),
+    }));
+    expect(change.status).toBe(200);
+    const confirm = mail.find(m => m.kind==='change-email' && m.to===address)!;
+    expect((await auth.handler(new Request(confirm.url!,{headers:{cookie:oldCookie}}))).status).toBeLessThan(400);
+    const oldVerification = mail.find(m => m.kind==='verify-email' && m.to==='change-target@example.com')!;
+    const legacyLink = new URL(oldVerification.url!);
+    legacyLink.searchParams.set('token', await signJWT({
+      email:address, updateTo:'change-target@example.com', requestType:'change-email-verification',
+    }, SECRET));
+
+    await refused(await post(target,{token:token({sub:address,group:'plain_team'})}),403,'group_conflict');
+    expect(await auth.sessions.resolve(new Request(BASE,{headers:{cookie:oldCookie}}))).toMatchObject(oldSession);
+    expect(await rows(`SELECT id FROM auth."user" WHERE lower(email)=$1`, [address])).toEqual([{id:'usr_split_auth'}]);
+
+    const backend = (sub: string, role = 'member') => replica.request(BASE+'/api/auth/trusted-token',{
+      method:'POST',headers:{'content-type':'application/json'},
+      body:JSON.stringify({token:token({sub,group:'split_team'}),audience:'fixture',role}),
+    });
+    const [browser, issued] = await Promise.all([
+      post(target,{token:token({sub:address.toUpperCase(),group:'split_team'})}), backend(address),
+    ]);
+    expect(browser.status).toBe(303);
+    expect(issued.status, await issued.clone().text()).toBe(200);
+    expect(await auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(browser)}})))
+      .toMatchObject({userId:'usr_split_app',email:address,emailVerified:true});
+    expect(await rows(`SELECT id,email,name,username FROM auth.users WHERE id LIKE 'usr_split_%' ORDER BY id`))
+      .toEqual([{id:'usr_split_app',email:address,name:'Canonical name',username:'canonical_user'},
+        {id:'usr_split_auth',email:null,name:'Other name',username:'other_user'}]);
+    expect(await auth.sessions.resolve(new Request(BASE,{headers:{cookie:oldCookie}})))
+      .toMatchObject({userId:'usr_split_auth',sessionId:oldSession.sessionId,email:expect.stringMatching(/\.invalid$/),emailVerified:false});
+    expect(await rows(`SELECT "userId" FROM auth.account WHERE id='acc_split'`)).toEqual([{userId:'usr_split_auth'}]);
+    expect(await rows(`SELECT user_id FROM auth.tokens WHERE id='tok_split'`)).toEqual([{user_id:'usr_split_auth'}]);
+    expect(await rows(`SELECT g.handle,m.user_id,m.role FROM auth.group_members m JOIN auth.groups g ON g.id=m.group_id
+      WHERE m.user_id LIKE 'usr_split_%' ORDER BY g.handle,m.user_id`)).toEqual([
+      {handle:'parent_team',user_id:'usr_split_app',role:'member'}, {handle:'plain_team',user_id:'usr_split_auth',role:'admin'},
+      {handle:'split_team',user_id:'usr_split_app',role:'member'}, {handle:'split_team',user_id:'usr_split_auth',role:'admin'},
+    ]);
+    expect(await rows(`SELECT t.issued_by FROM auth.tokens t JOIN auth.groups g ON g.id=t.group_id WHERE g.handle='split_team'`))
+      .toEqual([{issued_by:'usr_split_app'}]);
+    for (const link of [oldVerification.url!,legacyLink]) {
+      expect((await auth.handler(new Request(link))).headers.getSetCookie()).toEqual([]);
+    }
+    expect(await rows(`SELECT email FROM auth."user" WHERE id='usr_split_app'`)).toEqual([{email:address}]);
+    const otpCookie = await signInByOtp(auth,BASE,address,() => mail.findLast(m => m.kind==='otp' && m.to===address)!.otp!);
+    expect(await auth.sessions.resolve(new Request(BASE,{headers:{cookie:otpCookie}})))
+      .toMatchObject({userId:'usr_split_app',email:address,emailVerified:true});
+    const editor = await backend(address,'editor');
+    expect(editor.status).toBe(403);
+    expect(await editor.json()).toMatchObject({error:'group_level_not_held'});
+    expect((await backend('bad@@example.com')).status).toBe(401);
+  });
+
+  it('restores a displaced handle account to its issuer-proven synthetic address', async () => {
+    const target = await app();
+    const group = 'restored_split_team', handle = 'restored_split_handle', address = 'restored-split@example.com';
+    const send = (sub:string) => post(target,{token:token({sub,group})});
+    const identity = (response:Response) => auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(response)}}));
+    const before = await identity(await send(handle));
+    expect(before).toMatchObject({email:handle+'@issuer-a.trusted-issuer.invalid'});
+    await pg.query(`UPDATE auth."user" SET email=$2 WHERE id=$1`, [before!.userId,address]);
+    await pg.query("INSERT INTO auth.users(id,email) VALUES('usr_restored_split',$1)", [address]);
+    expect(await identity(await send(address))).toMatchObject({userId:'usr_restored_split',email:address});
+    expect(await identity(await send(handle))).toMatchObject({userId:before!.userId,email:before!.email,emailVerified:true});
+    expect(await rows('SELECT "userId" FROM auth.account WHERE "accountId"=$1',[handle])).toEqual([{userId:before!.userId}]);
+  });
+
+  it('keeps ambiguous alternate addresses and unproven canonical credentials isolated', async () => {
+    const target = await app();
+    await pg.query(`INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES
+      ('usr_ambiguous_auth','','ambiguous@example.com',true,now(),now()),
+      ('usr_unproven','','unproven@example.com',false,now(),now()),
+      ('usr_alternate_auth','','alternate@example.com',true,now(),now())`);
+    await pg.query(`INSERT INTO auth.users(id,email) VALUES
+      ('usr_ambiguous_app','ambiguous@example.com'),('usr_ambiguous_auth','independent@example.com'),
+      ('usr_unproven','unproven@example.com'),('usr_ambiguous_case_a','case@example.com'),
+      ('usr_ambiguous_case_b','CASE@example.com'),('usr_alternate_app','alternate@example.com'),
+      ('usr_alternate_auth','unverified-alternate@example.com')`);
+    await pg.query(`INSERT INTO auth.account(id,"accountId","providerId","userId","createdAt","updatedAt")
+      VALUES('acc_unproven','fixture-unproven','fixture-provider','usr_unproven',now(),now()),
+            ('acc_ambiguous','fixture-ambiguous','fixture-provider','usr_ambiguous_auth',now(),now())`);
+    for (const sub of ['ambiguous@example.com','unproven@example.com','case@example.com'])
+      await refused(await post(target,{token:token({sub,group:'ambiguous_team'})}),403,'identity_projection_conflict');
+    expect(await rows(`SELECT id,email,"emailVerified" FROM auth."user"
+      WHERE id IN ('usr_ambiguous_app','usr_ambiguous_auth','usr_unproven') ORDER BY id`)).toEqual([
+      {id:'usr_ambiguous_auth',email:'ambiguous@example.com',emailVerified:true},
+      {id:'usr_unproven',email:'unproven@example.com',emailVerified:false},
+    ]);
+    expect(await rows(`SELECT 1 FROM auth.groups WHERE handle='ambiguous_team'`)).toEqual([]);
+  });
+
+  it('repairs missing projections and fails closed when a matching ID has a different email', async () => {
+    const target = await app();
+    await pg.query(`INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES
+      ('usr_auth_only','','auth-only@example.com',false,now(),now()),
+      ('usr_placeholder','','placeholder@example.com',true,now(),now()),
+      ('usr_mismatch_a','','auth-address@example.com',true,now(),now()),
+      ('usr_mismatch_b','','other-address@example.com',true,now(),now())`);
+    await pg.query(`INSERT INTO auth.users(id,email,username) VALUES
+      ('usr_placeholder',NULL,'existing_handle'),
+      ('usr_mismatch_a','separate-address@example.com',NULL),
+      ('usr_mismatch_b','app-address@example.com',NULL)`);
+    const send = (sub:string) => post(target,{token:token({sub,previous_handle:'taken_user',group:'projection_team'})});
+    for (const [sub,userId] of [['auth-only@example.com','usr_auth_only'],['placeholder@example.com','usr_placeholder']]) {
+      const response = await send(sub!);
+      expect(response.status).toBe(303);
+      expect(await auth.sessions.resolve(new Request(BASE,{headers:{cookie:cookieOf(response)}})))
+        .toMatchObject({userId,email:sub,emailVerified:true});
+    }
+    for (const sub of ['auth-address@example.com','app-address@example.com'])
+      await refused(await send(sub),403,'identity_projection_conflict');
+    expect(await rows("SELECT id,email,username FROM auth.users WHERE id='usr_placeholder'"))
+      .toEqual([{id:'usr_placeholder',email:'placeholder@example.com',username:'existing_handle'}]);
+    expect(await rows("SELECT 1 FROM auth.group_members WHERE user_id LIKE 'usr_mismatch_%'")).toEqual([]);
   });
 
   it('lets two issuers sign the same address in, each adding the person only to its own groups', async () => {

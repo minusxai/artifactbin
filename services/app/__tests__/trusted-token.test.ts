@@ -22,7 +22,8 @@ const origin='http://localhost:3000',HOST='https://host.example',WAREHOUSE='http
 const SECRET='trusted-token-installation-secret',WAREHOUSE_SECRET='trusted-token-warehouse',LEDGER_SECRET='trusted-token-ledger';
 const keys=generateKeyPairSync('ed25519');
 const issuer=(extra:Record<string,unknown>={})=>({issuer:'backend-host',audience:'backend-app',parentGroup:'tt_parent',origins:[HOST],publicJwk:keys.publicKey.export({format:'jwk'}),...extra});
-const AUDIENCES=serviceAudiences({...delegatedService('warehouse',WAREHOUSE,WAREHOUSE_SECRET),group_principals:true},delegatedService('ledger',LEDGER,LEDGER_SECRET));
+const MODEL='http://model.localhost:7446',MODEL_SECRET='trusted-token-model';
+const AUDIENCES=serviceAudiences({...delegatedService('model',MODEL,MODEL_SECRET),group_principals:true},{...delegatedService('warehouse',WAREHOUSE,WAREHOUSE_SECRET),group_principals:true},delegatedService('ledger',LEDGER,LEDGER_SECRET));
 const part=(value:unknown)=>Buffer.from(JSON.stringify(value)).toString('base64url');
 function jwt(claims:Record<string,unknown>={},iss='backend-host'){
  const now=Math.floor(Date.now()/1000);
@@ -86,6 +87,41 @@ it('spends the token once across both doors, and an email subject works as at si
  const second=jwt({sub:'tt_backend@example.test'});
  expect((await h.browser(second)).status).toBe(303);
  expect(await h.backend({token:second,audience:'warehouse'})).toMatchObject({status:401,body:{error:'replayed_token'}});
+});
+
+it('selects email for model tokens, isolates a colliding handle and scopes each token to its signed active group',async()=>{
+ const h=await host();
+ const original=await h.backend({token:jwt(),audience:'model'});
+ expect(original.status).toBe(200);
+ const originalId=await person(),group=await team();
+ await sql("UPDATE group_members SET role='admin' WHERE group_id=$1 AND user_id=$2",[group,originalId]);
+ const email='model-reader@example.test';
+ const claims={sub:email,previous_handle:'tt_person'};
+ const [issued,browser]=await Promise.all([
+  h.backend({token:jwt(claims),audience:'model'}),
+  h.browser(jwt({...claims,sub:email.toUpperCase()})),
+ ]);
+ expect(issued.status).toBe(200);
+ expect(browser.status).toBe(303);
+ const profiles=await sql<{id:string;username:string}>('SELECT id,username FROM users WHERE email=$1',[email]);
+ expect(profiles).toEqual([{id:expect.any(String),username:expect.stringMatching(/^model_reader_[a-z0-9]{4}$/)}]);
+ const id=profiles[0]!.id;
+ expect(id).not.toBe(originalId);
+ const access=String(issued.body!.access_token);
+ expect(await h.introspect(access,MODEL_SECRET)).toMatchObject({active:true,issued_by:id,user_id:id,group_id:group,group_role:'member',audience:MODEL});
+ expect(await h.introspect(access,WAREHOUSE_SECRET)).toEqual({active:false});
+ expect(await h.backend({token:jwt(claims),audience:'model',role:'editor'})).toMatchObject({status:403,body:{error:'group_level_not_held'}});
+ const existing=await h.backend({token:jwt({...claims,username:'free_suggestion'}),audience:'model'});
+ expect(existing.status).toBe(200);
+ expect(await h.introspect(String(existing.body!.access_token),MODEL_SECRET)).toMatchObject({issued_by:id});
+ const refusedEmail='refused-model-reader@example.test';
+ for(const invalid of [{aud:'wrong-audience'}, {groups:[{handle:'tt_parent',tenancy_id:'tenant-1',parent_handles:['tt_parent']}]}]){
+  const denied=await h.backend({token:jwt({...claims,...invalid,sub:refusedEmail}),audience:'model'});
+  expect(denied.status).toBe(401);
+  expect(denied.body).not.toHaveProperty('access_token');
+ }
+ expect(await sql('SELECT id FROM users WHERE email=$1',[refusedEmail])).toEqual([]);
+ expect(await person()).toBe(originalId);
 });
 
 it('remembers a spent token in the database, not the process: a restarted or second host sharing it refuses the replay at either door',async()=>{
