@@ -74,6 +74,14 @@ describe('a group\'s service tokens',()=>{
   expect(claims).toEqual({grp:'grp_team',rol:'editor',isb:'usr_ada',aud:WAREHOUSE.origin,svc:'warehouse',iat:expect.any(Number),exp:expect.any(Number),jti:expect.stringMatching(/^vtk_/),par:{kind:'token',id:'tok_group'}});
   expect(claims).not.toHaveProperty('sub');
   expect(claims.exp-claims.iat).toBe(SERVICE_TOKEN_TTL_SECONDS);
+  expect(issued.id).toBe(claims.jti);
+  expect(claims).not.toHaveProperty('tis');
+ });
+ it('name the trusted issuer whose backend asked for one, and only a configured issuer name',()=>{
+  const issued=signGroupServiceToken(groupKey,OPTED,{...input,notAfter:null,trustedIssuer:'backend-host'});
+  expect(verifyGroupServiceToken(groupKey,[OPTED],issued.token)).toMatchObject({tis:'backend-host',jti:issued.id});
+  for(const trustedIssuer of ['','Backend Host','x'.repeat(41)])
+   expect(()=>signGroupServiceToken(groupKey,OPTED,{...input,notAfter:null,trustedIssuer}),trustedIssuer).toThrow('invalid_issuer');
  });
  it('never outlive the group sign-in they were exchanged from, and are not issued for one about to end',()=>{
   const now=Date.UTC(2026,10,19,12),parentEnds=now+90_000;

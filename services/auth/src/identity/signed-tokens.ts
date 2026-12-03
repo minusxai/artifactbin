@@ -9,7 +9,8 @@
  * expired or future token, a lifetime over the kind's, and an audience no longer configured.
  *
  * A GROUP's kind (`principal: 'group'`, ./service-tokens) carries no `sub` at all: `grp` the group, `rol` its level
- * (`member`, `editor` or interactive `admin`), `isb` who issued the group's sign-in, and `par` that sign-in (always a `token`). Its `exp`
+ * (`member`, `editor` or interactive `admin`), `isb` who issued the group's sign-in, `par` that sign-in (always a `token`), and
+ * `tis`, only when a trusted issuer's backend asked for it (TRUSTED_TOKEN_PATH), that issuer's name. Its `exp`
  * may be earlier than iat + lifetime (never past its parent). A person's kind refuses any claims without `sub`, so a
  * group's claims are never read as a person's, under any key; a group's kind refuses any claims with one.
  */
@@ -20,6 +21,8 @@ import type { ServiceAudience, ServiceTokenParent } from '@artifactbin/contracts
 export interface IssuedServiceToken {
   /** The bearer: handed only to the one service, never to page code, a URL, a log or storage. */
   token: string;
+  /** Its own id (`jti`, `vtk_…`): what introspection answers as `token_id`, safe to log and record. */
+  id: string;
   /** The origin it is bound to. */
   audience: string;
   expiresAt: string;
@@ -27,6 +30,8 @@ export interface IssuedServiceToken {
 
 const SKEW_S = 5;
 const ID = /^[A-Za-z0-9_.:-]{1,128}$/;
+/** A trusted issuer's configured name (./trusted-issuers). */
+const ISSUER = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const PARENT_KINDS: readonly string[] = ['token', 'session'];
 
 /** The verified claims of a signed token. */
@@ -39,6 +44,8 @@ export interface SignedTokenClaims {
 export interface GroupSignedTokenClaims {
   grp: string; rol: GroupActorRole; isb: string; aud: string; svc: string; iat: number; exp: number; jti: string;
   par: {kind: 'token'; id: string};
+  /** The trusted issuer whose backend asked for it (TRUSTED_TOKEN_PATH); absent on every other token. */
+  tis?: string;
 }
 
 /** One kind of signed token: what it starts with, the HKDF info its key is derived with, its lifetime, and whose it is. */
@@ -62,7 +69,7 @@ export function signToken(kind: SignedTokenKind, key: Buffer, service: ServiceAu
   if (!parent || !PARENT_KINDS.includes(parent.kind) || !ID.test(parent.id)) throw new Error('invalid_parent');
   const iat = Math.floor(now / 1000), exp = iat + kind.ttlSeconds;
   const claims: SignedTokenClaims = {sub: input.userId, aud: service.origin, svc: service.id, iat, exp, jti: `vtk_${randomUUID()}`, par: {kind: parent.kind, id: parent.id}};
-  return {token: seal(kind, key, claims), audience: service.origin, expiresAt: new Date(exp * 1000).toISOString()};
+  return {token: seal(kind, key, claims), id: claims.jti, audience: service.origin, expiresAt: new Date(exp * 1000).toISOString()};
 }
 
 /**
@@ -70,16 +77,18 @@ export function signToken(kind: SignedTokenKind, key: Buffer, service: ServiceAu
  * lifetime or at `notAfter` (ms, the parent's own expiry), whichever is sooner. Throws when that is already past.
  */
 export function signGroupToken(kind: SignedTokenKind, key: Buffer, service: ServiceAudience,
-  input: {group: {id: string; role: GroupActorRole; issuedBy: string}; parent: {kind: 'token'; id: string}; notAfter: number | null}, now = Date.now()): IssuedServiceToken {
+  input: {group: {id: string; role: GroupActorRole; issuedBy: string}; parent: {kind: 'token'; id: string}; notAfter: number | null; trustedIssuer?: string}, now = Date.now()): IssuedServiceToken {
   if (kind.principal !== 'group') throw new Error('invalid_kind');
+  if (input.trustedIssuer !== undefined && !ISSUER.test(input.trustedIssuer)) throw new Error('invalid_issuer');
   const {group, parent} = input;
   if (!group || !ID.test(group.id) || !isGroupActorRole(group.role) || !ID.test(group.issuedBy)) throw new Error('invalid_group');
   if (!parent || parent.kind !== 'token' || !ID.test(parent.id)) throw new Error('invalid_parent');
   const iat = Math.floor(now / 1000);
   const exp = Math.min(iat + kind.ttlSeconds, input.notAfter === null ? Infinity : Math.floor(input.notAfter / 1000));
   if (!Number.isSafeInteger(exp) || exp <= iat) throw new Error('parent_expiring');
-  const claims: GroupSignedTokenClaims = {grp: group.id, rol: group.role, isb: group.issuedBy, aud: service.origin, svc: service.id, iat, exp, jti: `vtk_${randomUUID()}`, par: {kind: 'token', id: parent.id}};
-  return {token: seal(kind, key, claims), audience: service.origin, expiresAt: new Date(exp * 1000).toISOString()};
+  const claims: GroupSignedTokenClaims = {grp: group.id, rol: group.role, isb: group.issuedBy, aud: service.origin, svc: service.id, iat, exp, jti: `vtk_${randomUUID()}`, par: {kind: 'token', id: parent.id},
+    ...(input.trustedIssuer !== undefined ? {tis: input.trustedIssuer} : {})};
+  return {token: seal(kind, key, claims), id: claims.jti, audience: service.origin, expiresAt: new Date(exp * 1000).toISOString()};
 }
 
 /** The claims of a correctly signed token of this kind whose shared fields (audience, times, id) hold, or null. */
@@ -113,6 +122,7 @@ export function verifyGroupToken(kind: SignedTokenKind, key: Buffer, audiences: 
   if (kind.principal !== 'group') return null;
   const c = open(kind, key, audiences, token, now) as Partial<GroupSignedTokenClaims> & {sub?: unknown} | null;
   if (!c || 'sub' in c || typeof c.grp !== 'string' || !ID.test(c.grp) || !isGroupActorRole(c.rol) || typeof c.isb !== 'string' || !ID.test(c.isb)
-    || !c.par || typeof c.par !== 'object' || c.par.kind !== 'token' || typeof c.par.id !== 'string' || !ID.test(c.par.id)) return null;
+    || !c.par || typeof c.par !== 'object' || c.par.kind !== 'token' || typeof c.par.id !== 'string' || !ID.test(c.par.id)
+    || ('tis' in c && (typeof c.tis !== 'string' || !ISSUER.test(c.tis)))) return null;
   return c as GroupSignedTokenClaims;
 }

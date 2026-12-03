@@ -53,7 +53,7 @@ export const groupServiceTokenKey = (secret: string): Buffer => signedTokenKey(G
 
 /** A group's token for `service` (which must opt in: the caller checks), for its sign-in `parent`, never past `notAfter` (ms). */
 export const signGroupServiceToken = (key: Buffer, service: ServiceAudience,
-  input: {group: {id: string; role: GroupActorRole; issuedBy: string}; parent: {kind: 'token'; id: string}; notAfter: number | null}, now = Date.now()): IssuedServiceToken =>
+  input: {group: {id: string; role: GroupActorRole; issuedBy: string}; parent: {kind: 'token'; id: string}; notAfter: number | null; trustedIssuer?: string}, now = Date.now()): IssuedServiceToken =>
   signGroupToken(GROUP_SERVICE_TOKEN, key, service, input, now);
 
 /** Is `token` shaped like a group's service token at all? */

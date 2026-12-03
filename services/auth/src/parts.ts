@@ -216,6 +216,9 @@ export function loginRoutes(o: AuthOptions): Part<AuthEnv> {
  *    (./routes/grants `issueGrant`, for an hour, under one client per mount; its bearer and refresh token never leave
  *    here, and it is reused while live), exchanged for the service (./routes/token-exchange `exchangeGroupSignIn`:
  *    minutes, no refresh; the backend asks again). The body and the service are checked before the token is spent.
+ *    The answer names the token's id (`token_id`), and introspection names the issuer (`trusted_issuer`). Each answer is
+ *    a `token.minted` event under that id (issuer, person, group, role, service, parent sign-in) and a log line; a
+ *    refusal at either door is a log line.
  * Off (404) without a configured issuer.
  */
 /** The callback with `group=<the token's group>`, so the page opens in that group rather than one it remembered. */
@@ -228,7 +231,7 @@ function mountTrustedSignIn(a:AuthApp,o:AuthOptions):void {
   const schema=readEnv(o.env,'AUTH__SCHEMA')??'auth';
   type Refused={ok:false;error:string;status:401|403|503};
   /** THE CORE both doors share: the token verified at `door`, then the person, groups and seats it names. Logged when refused. */
-  const admitTrusted=async(token:string,door:TrustedDoor,db:TransactionalQueryable):Promise<{ok:true;userId:string;groupId:string|null}|Refused>=>{
+  const admitTrusted=async(token:string,door:TrustedDoor,db:TransactionalQueryable):Promise<{ok:true;userId:string;groupId:string|null;issuer:string}|Refused>=>{
     const checked=verifier.verify(token,door);
     if(!checked.ok){
       // Which check refused the token (./identity/trusted-issuers TrustedTokenFailure): the caller sees only the refusal.
@@ -240,7 +243,7 @@ function mountTrustedSignIn(a:AuthApp,o:AuthOptions):void {
     const result=await trustedSignIn(db,{...claims,issuer:issuer.issuer,joinCompanyRoot,
       parentGroup:issuer.parentGroup,email:trustedEmailOf(issuer.issuer,claims.subject)},schema,o.appSchema??readEnv(o.env,'APP__SCHEMA'),
       o.admitIdentity && ((person,tx)=>o.admitIdentity!({userId:person.userId,email:person.email,emailVerified:true,trustedIssuer:issuer.issuer},tx)));
-    if(result.ok)return {ok:true,userId:result.userId,groupId:result.groupId};
+    if(result.ok)return {ok:true,userId:result.userId,groupId:result.groupId,issuer:issuer.issuer};
     console.warn(`[identity] trusted sign-in refused ${JSON.stringify({refusal:result.refusal,issuer:issuer.issuer})}`);
     return {ok:false,error:result.refusal,status:result.refusal==='parent_group_missing'?503:(result.refusal==='invalid_claims'||result.refusal==='replayed_token')?401:403};
   };
@@ -289,8 +292,9 @@ function mountTrustedSignIn(a:AuthApp,o:AuthOptions):void {
     if(!groupId)return refuse(403,'active_group_required','The token names no group to act in.');
     const key=JSON.stringify([admitted.userId,groupId,role]),now=Date.now();
     for(const [held,kept] of signIns)if(kept.expiresAt-now<=SERVICE_TOKEN_TTL_SECONDS*1000)signIns.delete(held);
-    const exchange=(tokenId:string)=>exchangeGroupSignIn(grants,{tokenId,groupId,groupRole:role,issuedBy:admitted.userId},service);
+    const exchange=(tokenId:string)=>exchangeGroupSignIn(grants,{tokenId,groupId,groupRole:role,issuedBy:admitted.userId,trustedIssuer:admitted.issuer},service);
     const kept=signIns.get(key);
+    let parentId=kept?.tokenId;
     let issued=kept?await exchange(kept.tokenId):null;
     if(!issued||issued instanceof Response){
       signIns.delete(key);
@@ -299,9 +303,15 @@ function mountTrustedSignIn(a:AuthApp,o:AuthOptions):void {
       try{signIn=await issueGrant(grants,c.req.raw,{clientId:await clientId(grants),userId:admitted.userId,resource:resourceOf(grants,c.req.raw),scope:ARTIFACT_SCOPE,group:{id:groupId,role,expiresInMs:MIN_TOKEN_TTL_MS}});}
       catch(error){return error instanceof GroupSignInRefused?refuse(403,'group_level_not_held','The person does not hold that role in the group.'):refuse(503,'temporarily_unavailable');}
       signIns.set(key,{tokenId:signIn.minted.id,expiresAt:now+signIn.minted.expiresIn*1000});
+      parentId=signIn.minted.id;
       issued=await exchange(signIn.minted.id);
     }
-    return issued instanceof Response?issued:serviceTokenAnswer(issued,service,{group_id:groupId,group_role:role});
+    if(issued instanceof Response)return issued;
+    // Recorded under the token's own id (introspection's `token_id`), which a service's own records can name; never the token.
+    const issuance={trusted_issuer:admitted.issuer,user_id:admitted.userId,group_id:groupId,group_role:role,service:service.id,parent_id:parentId!};
+    console.info(`[identity] trusted token issued ${JSON.stringify({token_id:issued.id,...issuance})}`);
+    void say(o.events,{kind:'user',id:admitted.userId},'minted',{kind:'token',id:issued.id},issuance);
+    return serviceTokenAnswer(issued,service,{group_id:groupId,group_role:role,token_id:issued.id});
   });
 }
 

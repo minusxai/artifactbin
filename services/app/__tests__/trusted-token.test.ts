@@ -57,7 +57,7 @@ it('answers a configured service\'s short-lived token for the person in the acti
  expect(answer.cache).toContain('no-store');
  expect(answer.cookies).toEqual([]);
  const group=await team(),userId=await person();
- expect(answer.body).toEqual({access_token:expect.stringMatching(/^vgt_/),token_type:'Bearer',expires_in:expect.any(Number),expires_at:expect.any(String),audience:'warehouse',resource:WAREHOUSE,group_id:group,group_role:'member'});
+ expect(answer.body).toEqual({access_token:expect.stringMatching(/^vgt_/),token_type:'Bearer',expires_in:expect.any(Number),expires_at:expect.any(String),audience:'warehouse',resource:WAREHOUSE,group_id:group,group_role:'member',token_id:expect.stringMatching(/^vtk_/)});
  expect(answer.body!.expires_in).toBeLessThanOrEqual(3600);
  expect(answer.body).not.toHaveProperty('refresh_token');
  // The browser sign-in's writes: the person, the group under the ceiling with its tenancy, and a Member seat.
@@ -65,8 +65,12 @@ it('answers a configured service\'s short-lived token for the person in the acti
  expect(await sql('SELECT tenancy_id,trusted_issuer FROM groups WHERE id=$1',[group])).toEqual([{tenancy_id:'tenant-1',trusted_issuer:'backend-host'}]);
  // The service sees the person acting in that one group at that role, exactly as an exchanged group sign-in of theirs.
  const seen=await h.introspect(String(answer.body!.access_token),WAREHOUSE_SECRET);
- expect(seen).toEqual({active:true,principal_kind:'group',user_id:userId,token_id:expect.stringMatching(/^vtk_/),scopes:[],audience:WAREHOUSE,
-  expires_at:answer.body!.expires_at,parent:{kind:'token',id:expect.any(String)},group_id:group,group_role:'member',issued_by:userId});
+ expect(seen).toEqual({active:true,principal_kind:'group',user_id:userId,token_id:answer.body!.token_id,scopes:[],audience:WAREHOUSE,
+  expires_at:answer.body!.expires_at,parent:{kind:'token',id:expect.any(String)},group_id:group,group_role:'member',issued_by:userId,trusted_issuer:'backend-host'});
+ // The issuance is in the events log under the answer's token id, naming the issuer, never the token.
+ const minted=async()=>sql<{subject_kind:string;subject_id:string;payload:Record<string,unknown>}>("SELECT subject_kind,subject_id,payload FROM events.events WHERE verb='minted' AND object_kind='token' AND object_id=$1",[answer.body!.token_id]);
+ await expect.poll(minted).toEqual([{subject_kind:'user',subject_id:userId,payload:{trusted_issuer:'backend-host',user_id:userId,group_id:group,group_role:'member',service:'warehouse',parent_id:seen.parent.id}}]);
+ expect(JSON.stringify(await minted())).not.toContain(String(answer.body!.access_token).slice(4,40));
  // Another service learns nothing from it, and it is no bearer at this installation's own API.
  expect(await h.introspect(String(answer.body!.access_token),LEDGER_SECRET)).toEqual({active:false});
  const api=await h.app.fetch(new Request(origin+'/api/artifacts',{headers:{authorization:`Bearer ${answer.body!.access_token}`}}));
@@ -101,6 +105,8 @@ it('reuses the person\'s live sign-in for the group and role, and mints again on
  expect([first.status,second.status]).toEqual([200,200]);
  const [kept]=await signIns();
  expect(await signIns()).toEqual([kept]);
+ // A reused sign-in's issuance is recorded too, each under its own token id.
+ await expect.poll(async()=>(await sql("SELECT count(*)::int AS n FROM events.events WHERE verb='minted' AND object_id = ANY($1) AND payload->>'parent_id'=$2",[[first.body!.token_id,second.body!.token_id],kept!.id]))[0]).toEqual({n:2});
  expect((await h.introspect(String(second.body!.access_token),WAREHOUSE_SECRET)).parent).toEqual({kind:'token',id:kept!.id});
  await sql('UPDATE tokens SET deleted_at=now() WHERE id=$1',[kept!.id]);
  expect(await h.introspect(String(second.body!.access_token),WAREHOUSE_SECRET)).toEqual({active:false});
