@@ -111,7 +111,7 @@ export function mountTokenAuthority(app:Hono<AuthEnv>,o:AuthOptions,{secret,audi
     const parent=await readLiveGroupSignIn({db:o.identityDb,authSchema,readSchema,serviceAudiences:audiences},claims.par.id);
     if(!parent||parent.groupId!==claims.grp||parent.groupRole!==claims.rol||parent.issuedBy!==claims.isb)return inactive;
     if(parent.interactiveService&&(parent.interactiveService.id!==claims.svc||parent.interactiveService.origin!==claims.aud))return inactive;
-    return answer({active:true,principal_kind:'group',user_id:parent.auditUserId,token_id:claims.jti,scopes:[],audience:claims.aud,expires_at:new Date(claims.exp*1000).toISOString(),parent:claims.par,group_id:claims.grp,group_role:claims.rol,issued_by:claims.isb} satisfies IdentityIntrospectResponse);
+    return answer({active:true,principal_kind:'group',user_id:parent.auditUserId,token_id:claims.jti,scopes:[],audience:claims.aud,expires_at:new Date(claims.exp*1000).toISOString(),parent:claims.par,group_id:claims.grp,group_role:claims.rol,issued_by:claims.isb,...(claims.tis?{trusted_issuer:claims.tis}:{})} satisfies IdentityIntrospectResponse);
    }
    const token=await live(c,await o.tokens.byToken(input.token));
    if(!token||(only&&token.audience!==only.origin))return inactive;

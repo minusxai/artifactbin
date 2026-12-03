@@ -51,9 +51,10 @@ export const groupPrincipalsRefused = (service: ServiceAudience) =>
 /**
  * A group's sign-in (`signIn`: its token row and the group, level and issuer it must still name) for its token at
  * `service`: the service must opt in to group principals, and the sign-in is read again, live by the bearer read's rule.
+ * `trustedIssuer`: the trusted issuer whose backend asked (TRUSTED_TOKEN_PATH), carried in the token for introspection.
  * The issued token, or the refusal to answer.
  */
-export async function exchangeGroupSignIn(o: OAuthRoutesOptions, signIn: {tokenId: string; groupId: string; groupRole: GroupActorRole; issuedBy: string}, service: ServiceAudience): Promise<IssuedServiceToken | Response> {
+export async function exchangeGroupSignIn(o: OAuthRoutesOptions, signIn: {tokenId: string; groupId: string; groupRole: GroupActorRole; issuedBy: string; trustedIssuer?: string}, service: ServiceAudience): Promise<IssuedServiceToken | Response> {
   const refused = groupPrincipalsRefused(service);
   if (refused) return refused;
   if (!o.groupServiceTokenKey || !o.groupSignIns) return refuse(503, 'temporarily_unavailable');
@@ -62,7 +63,7 @@ export async function exchangeGroupSignIn(o: OAuthRoutesOptions, signIn: {tokenI
   if (!live || live.groupId !== signIn.groupId || live.groupRole !== signIn.groupRole || live.issuedBy !== signIn.issuedBy)
     return refuse(401, 'authentication_required', 'The group sign-in is no longer live: sign in again.');
   if (live.interactiveService && (live.interactiveService.id !== service.id || live.interactiveService.origin !== service.origin)) return refuse(403, 'forbidden_audience');
-  try { return signGroupServiceToken(o.groupServiceTokenKey, service, {group: {id: live.groupId, role: live.groupRole, issuedBy: live.issuedBy}, parent: {kind: 'token', id: live.id}, notAfter: live.expiresAt ? Date.parse(live.expiresAt) : null}); }
+  try { return signGroupServiceToken(o.groupServiceTokenKey, service, {group: {id: live.groupId, role: live.groupRole, issuedBy: live.issuedBy}, parent: {kind: 'token', id: live.id}, notAfter: live.expiresAt ? Date.parse(live.expiresAt) : null, ...(signIn.trustedIssuer !== undefined ? {trustedIssuer: signIn.trustedIssuer} : {})}); }
   catch { return refuse(401, 'authentication_required', 'The group sign-in is no longer live: sign in again.'); }
 }
 

@@ -52,8 +52,12 @@ interface RestoredPayload { landed_at_root: boolean }
  * approval ended); the query's text and a reader's values never travel, only its name and hash.
  */
 interface QueryApprovalPayload { approval_id: string; query: string; query_hash: string; connection: string; group_id: string; reason?: 'revoked' | 'edited' | 'moved' | 'deleted' | 'replaced' | 'approver_not_admin' | 'group_deleted'; system?: true }
-/** `group_id`: a group's sign-in (identity-service `GROUP_SIGN_IN_RULE`): the group it acts as, when its Admin ended it. */
-interface TokenPayload { name?: string | null; group_id?: string; grant_id?: string; service?: string }
+/**
+ * `group_id`: a group's sign-in (identity-service `GROUP_SIGN_IN_RULE`): the group it acts as, when its Admin ended it.
+ * A service token a trusted issuer's backend was answered (`/api/auth/trusted-token`, object id its `token_id`) also
+ * names `trusted_issuer`, the person `user_id`, `group_role`, the `service` and `parent_id`, the group sign-in it came from.
+ */
+interface TokenPayload { name?: string | null; group_id?: string; grant_id?: string; service?: string; trusted_issuer?: string; user_id?: string; group_role?: string; parent_id?: string }
 
 /**
  * THE CATALOGUE — every verb an object kind takes, with the payload it

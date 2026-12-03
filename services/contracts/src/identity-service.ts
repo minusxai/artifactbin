@@ -72,6 +72,8 @@ export type IdentityIntrospectResponse =
   | {
       active: true; principal_kind: 'group'; user_id: string | null; token_id: string; scopes: string[]; audience: string | null;
       expires_at: string | null; parent: { kind: 'token'; id: string } | null; group_id: string; group_role: IdentityPrincipalGroupRole; issued_by: string;
+      /** Only on a group's service token a trusted issuer's backend asked for (`/api/auth/trusted-token`): that issuer's configured name. */
+      trusted_issuer?: string;
     }
   | { active: false };
 /** The level a group principal acts at: never `admin`. */
