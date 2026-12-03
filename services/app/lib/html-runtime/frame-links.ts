@@ -18,10 +18,8 @@
  *
  * What the host said when it attached (contract FrameLinks): CONTAINED, the frame cannot leave by itself, so a link to
  * another site (http or https) is asked of the page too (`outside: true`, its absolute address), and the frame opens
- * nothing itself. With a SEARCH, the browser's own menu on a link (Open in new tab, Copy link) and a drag read the link's
- * address at that moment: on a link to one of the app's documents (its address, its pretty alias or a profile) the
- * address becomes the app's, with each of the search's parameters set; on any other app link the menu and the drag are
- * refused, since that address cannot carry them.
+ * nothing itself. A SEARCH is the core's (./frame-link-guard, installed before the author's script): the browser's own
+ * menu on a link and a drag of one.
  *
  * Framework-free: it is part of every framed reader's `@mx/page` chunk.
  */
@@ -29,8 +27,6 @@ import { STORY_NAVIGATE_MESSAGE, STORY_NAVIGATING_MESSAGE, type FrameLinks, type
 
 /** A document's download or export address on the app (`/a/<id>/download`, `/a/<id>/export`). */
 const APP_SAVE_PATH = /^\/a\/[A-Za-z0-9_-]+\/(?:download|export)\/?$/;
-/** One of the app's documents: its address, its pretty alias or a profile (the paths a host's `search` can be carried on). */
-const APP_DOCUMENT_PATH = /^\/(?:a\/[A-Za-z0-9_-]{1,64}(?:\/edit)?|@[a-z0-9_]+(?:\/[^/?#]+)?)\/?$/;
 /** How long the frame waits for the app page's answer before taking the top itself: a cross-process round trip. */
 const NAVIGATE_ANSWER_MS = 300;
 
@@ -76,7 +72,7 @@ function outsideHref(href: string, documentUrl: string, appOrigin: string): stri
  */
 export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGATE_ANSWER_MS, links: FrameLinks = {}): () => void {
   if (!/^https?:\/\/[^/]+$/.test(appOrigin)) return () => {};
-  const contained = links.contained === true, search = typeof links.search === 'string' && links.search ? new URLSearchParams(links.search) : null;
+  const contained = links.contained === true;
   const parent = win.parent;
   let waiting: { href: string; timer: number } | null = null;
   const openTab = (href: string) => { win.open(appOrigin + href, '_blank', 'noopener'); };
@@ -134,29 +130,14 @@ export function followAppLinks(win: Window, appOrigin: string, answerMs = NAVIGA
     const message: StoryNavigateMessage = newTab ? { type: STORY_NAVIGATE_MESSAGE, href, newTab: true } : { type: STORY_NAVIGATE_MESSAGE, href };
     try { parent.postMessage(message, appOrigin); } catch { /* the page went away */ }
   };
-  // The browser's own menu and a drag take the link's address as it is now: a document's carries the host's search.
-  const carry = (event: Event) => {
-    const link = linkOf(event);
-    if (!search || !link || editable(link)) return;
-    const path = appLinkPath(link.href, link.getAttribute('href'), win.location.href, appOrigin);
-    if (path === null) return;
-    const url = new URL(path, appOrigin);
-    if (!APP_DOCUMENT_PATH.test(url.pathname)) { event.preventDefault(); return; }
-    for (const [name, value] of search) url.searchParams.set(name, value);
-    link.setAttribute('href', url.href);
-  };
   const onClick = (event: MouseEvent) => { if (event.button === 0) follow(event); };
   const onAuxClick = (event: MouseEvent) => { if (event.button === 1) follow(event); };
   // Bubble phase on the window: the author's script and the editor have had the click first.
   win.addEventListener('click', onClick);
   win.addEventListener('auxclick', onAuxClick);
   win.addEventListener('message', onAnswer);
-  win.addEventListener('contextmenu', carry, true);
-  win.addEventListener('dragstart', carry, true);
   return () => {
     settle();
-    win.removeEventListener('contextmenu', carry, true);
-    win.removeEventListener('dragstart', carry, true);
     win.removeEventListener('click', onClick);
     win.removeEventListener('auxclick', onAuxClick);
     win.removeEventListener('message', onAnswer);

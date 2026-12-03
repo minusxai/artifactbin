@@ -210,34 +210,6 @@ describe('followAppLinks', () => {
     expect([frame.opened, frame.top.location.href], 'unanswered, a contained frame still opens no other site itself').toEqual([[], '']);
   });
 
-  it('with its host\'s query (`search`), the browser\'s own menu or a drag on a link to a document opens it at the app with that query, and on any other app link offers nothing', () => {
-    const frame = framed('<a id="doc" href="/a/B?x=1&as=admin#h">B</a><a id="pretty" href="/@team/b-report">P</a><a id="raw" href="/a/B/raw">Raw</a><a id="screen" href="/chat">Chat</a><a id="away" href="https://elsewhere.test/">Away</a><a id="hash" href="#part">Part</a>', 40, { contained: true, search: 'group=g1&as=member' });
-    const menu = (selector: string, type = 'contextmenu') => {
-      const event = new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, button: 2 });
-      frame.story.querySelector(selector)!.dispatchEvent(event);
-      return [event.defaultPrevented, frame.story.querySelector<HTMLAnchorElement>(selector)!.getAttribute('href')];
-    };
-    expect(menu('#doc')).toEqual([false, `${APP}/a/B?x=1&as=member&group=g1#h`]);
-    expect(menu('#doc'), 'again, the same').toEqual([false, `${APP}/a/B?x=1&as=member&group=g1#h`]);
-    expect(menu('#pretty', 'dragstart')).toEqual([false, `${APP}/@team/b-report?group=g1&as=member`]);
-    expect(menu('#raw')).toEqual([true, '/a/B/raw']);
-    expect(menu('#screen', 'dragstart')).toEqual([true, '/chat']);
-    expect(menu('#away')).toEqual([false, 'https://elsewhere.test/']);
-    expect(menu('#hash')).toEqual([false, '#part']);
-    // Followed by a click afterwards, it asks for the same address.
-    frame.click('#doc');
-    expect(frame.navigations()).toEqual([[{ type: STORY_NAVIGATE_MESSAGE, href: '/a/B?x=1&as=member&group=g1#h' }, APP]]);
-  });
-
-  it('without a query from its host, the browser\'s own menu on a link is the browser\'s', () => {
-    const plain = framed('<a id="doc2" href="/a/C">C</a><a id="raw2" href="/a/C/raw">Raw</a>', 40, { contained: true });
-    for (const [id, href] of [['#doc2', '/a/C'], ['#raw2', '/a/C/raw']]) {
-      const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
-      plain.story.querySelector(id)!.dispatchEvent(event);
-      expect([event.defaultPrevented, plain.story.querySelector(id)!.getAttribute('href')]).toEqual([false, href]);
-    }
-  });
-
   it('installs nothing for an app origin that is not an http(s) origin', () => {
     const stop = followAppLinks(window, 'null');
     const link = document.createElement('a');

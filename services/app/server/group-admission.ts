@@ -3,10 +3,11 @@
  * one admission list for it, checked at the app's edge (./app) before any door. A group's sign-in reaches exactly these
  * routes, whose handlers decide by lib/artifact-access's rule for it (a direct member of the group at its level and
  * nothing else); every other route answers 403 `group_principal_refused`, so a route added later refuses it until it
- * is reviewed and listed here. Its token reaches only the API and the reader's two read adapters beside it (download
- * and export) in the first place (the identity host's bearer admission).
+ * is reviewed and listed here. Its token reaches only the API and the reader's three read adapters beside it (raw,
+ * download and export) in the first place (the identity host's bearer admission).
  *
- * What is listed: reading what the group's members read (a page, its versions, its comments, its SQL and query doors),
+ * What is listed: reading what the group's members read (a page, its raw bytes, its versions, its comments, its SQL and
+ * query doors),
  * creating in the group and replacing a page the group edits (at editor level; a member does neither, as a direct
  * Member may not), setting on both exactly what its twin may (a direct Editor of the group: `visibility`, `linkRole`
  * and a dataset's `access`, at creation and on a replace alike; never named `shares`, placement or a policy, which
@@ -29,6 +30,9 @@ export const GROUP_ADMITTED_ROUTES: readonly (readonly [method: string, path: st
   ['PUT', '/api/artifacts/:id'],
   ['GET', '/api/artifacts/:id/versions'],
   ['GET', '/api/artifacts/:id/versions/:version'],
+  // A page's (or a file's) own bytes, as its members read them: the reader's raw door, which the identity host admits a
+  // bearer to beside download and export.
+  ['GET', '/a/:id/raw'],
   ['GET', '/api/artifacts/:id/annotations'],
   // An image of a page it reads, or of one element or slide (`--format png --element SELECTOR`), read as the group:
   // the skill's address beside the reader (which the identity host admits a bearer to) and its API twin.

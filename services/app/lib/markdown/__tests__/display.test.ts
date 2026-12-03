@@ -183,6 +183,12 @@ describe('images', () => {
     expect(asked).toEqual(['https://i.example/p.png', 'ref:abc123']);
     expect(await renderHtmlAsync(doc)).toBe(renderHtml(doc));
   });
+  it('draw no image a caller refuses (null) or whose address fails, never its source as written', async () => {
+    const doc = parse('![a](https://i.example/p.png) ![b](/a/IMG123/raw)', images);
+    expect(renderHtml(doc, { imageAddress: () => null })).toBe('<p><img alt="a" loading="lazy"> <img alt="b" loading="lazy"></p>');
+    expect(await renderHtmlAsync(doc, { imageAddress: async src => (src.startsWith('/') ? null : Promise.reject(new Error('refused'))) }))
+      .toBe('<p><img alt="a" loading="lazy"> <img alt="b" loading="lazy"></p>');
+  });
 });
 
 describe('plain text', () => {

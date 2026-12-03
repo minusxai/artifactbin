@@ -4,7 +4,9 @@
  *   tables, images and dividers, from a toolbar, shortcuts (Mod-B, Mod-I, Mod-Shift-X,
  *   Mod-Shift-E, Mod-Shift-7/8/9 for lists) or typed Markdown (`# `, `- `, `- [ ] `, `**bold**`).
  * Usage: import '@afbin/markdown-editor';  (registers the tag; this .ts is the readable contract)
- * Props: value (Markdown string), label, placeholder, rows (minimum height), disabled, readonly.
+ * Props: value (Markdown string), label, placeholder, rows (minimum height), disabled, readonly;
+ *   images="off" draws no image (each shows its alt text; the Markdown keeps it); imageAddress
+ *   (property) picks each image's src: a string, null for none, or a Promise of either.
  * Events: af-change (bubbles) with event.detail.value: the Markdown, or null when empty.
  * Examples:
  *   <af-markdown-editor label="Notes" rows="6" placeholder="Write…"></af-markdown-editor>
@@ -24,16 +26,17 @@ import { inTable } from './markdown-editor-table-commands';
 import { sourceMode } from './markdown-editor-source';
 import { MARKDOWN_ROOT } from './markdown-styles';
 import { markdownEditorStyles } from './markdown-editor-styles';
-/** Author-facing contract: the Markdown value, null when the field is empty. */
-interface MarkdownEditorContract { value: string | null | undefined }
-
-let nextEditorId = 0;
+import { fieldImages, type ImageRule } from './markdown-editor-images';
+/** Author-facing contract: the Markdown value, null when empty; the host's image rule. */
+interface MarkdownEditorContract {
+  value: string | null | undefined; imageAddress: ImageRule | null }let nextEditorId = 0;
 const empty = (doc: EditorState['doc']) => doc.childCount === 1 && doc.firstChild!.isTextblock &&
   doc.firstChild!.content.size === 0;
 
 class AfMarkdownEditor extends NamedHost implements MarkdownEditorContract {
   static observedAttributes = ['value', 'label', 'aria-label', 'placeholder', 'rows', 'disabled',
-    'readonly'];
+    'readonly', 'images'];
+  private images = fieldImages(this);
   private editor?: Editor;
   private label?: HTMLLabelElement;
   private buttons: Array<[EditorAction, HTMLButtonElement]> = [];
@@ -54,17 +57,19 @@ class AfMarkdownEditor extends NamedHost implements MarkdownEditorContract {
     this.propertyValue = value;
     this.sync();
   }
-
+  get imageAddress(): ImageRule | null { return this.images.rule; }
+  set imageAddress(rule: ImageRule | null) { this.images.rule = rule; }
   connectedCallback(): void {
-    if (Object.prototype.hasOwnProperty.call(this, 'value')) {
-      const value = this.value; delete (this as { value?: string | null }).value;
-      this.value = value;
-    }
+    for (const key of ['value', 'imageAddress'] as const)
+      if (Object.prototype.hasOwnProperty.call(this, key)) {
+        const value = this[key]; delete (this as Partial<Record<typeof key, unknown>>)[key];
+        Object.assign(this, { [key]: value });
+      }
     if (!this.editor) this.mount();
     this.sync();
   }
-  disconnectedCallback(): void { /* the view survives moves; it holds no outside resources */ }
-  attributeChangedCallback(): void { if (!movingName(this)) this.sync(); }
+  disconnectedCallback(): void { /* the view survives moves; its images' views end with it */ }
+  attributeChangedCallback(): void { this.images.sync(); if (!movingName(this)) this.sync(); }
 
   private controlled(): boolean { return this.propertyControlled || this.hasAttribute('value'); }
   private initialSource(): string {
@@ -103,6 +108,7 @@ class AfMarkdownEditor extends NamedHost implements MarkdownEditorContract {
       source => this.change(source), () => this.sync());
     this.append(this.label, frame);
     this.accepted = source;
+    this.images.sync();
     this.editor = mountEditor(surface, source, {
       editorProps: {
         editable: () => this.editable(),
@@ -117,7 +123,7 @@ class AfMarkdownEditor extends NamedHost implements MarkdownEditorContract {
       },
       onTransaction: () => this.refreshToolbar(),
       onUpdate: ({ editor }) => this.change(serializeMarkdown(editor.state.doc)),
-    });
+    }, this.images.field);
   }
 
   private button(action: EditorAction): HTMLButtonElement {

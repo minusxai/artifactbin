@@ -38,6 +38,7 @@ import { draftCheckSeam } from './draft-check-seam';
 import { createGithubResponse } from './external/github';
 import { groupAdmitted, groupRefusal } from './group-admission';
 import { actingAdmission } from './acting-admission';
+import { framedNavigationGuard } from './framed-navigation';
 import { mountRoutes } from './api';
 import { createListingPreloader } from './reader-preloads';
 import { appBuildId, mountBuildAssets } from './build-assets';
@@ -172,6 +173,8 @@ export function createAppServer(opts: AppServerOptions = {}): Hono {
   // Its home page links the stylesheets THIS page links, read from the same shell.
   app.use('*', userHostBoundary({ stylesheets: async (url) => linkedStylesheets(await index(url)) }));
   if (ASSETS_ORIGIN) app.use('*', assetsOriginBoundary(ASSETS_ORIGIN));
+  // No app answer inside a frame another origin navigated (./framed-navigation): a document's frame sending itself here.
+  app.use('*', framedNavigationGuard(pagesSite, !!customShell));
   if (!opts.indexHtml) mountBuildAssets(app, webDir);
   // …and per document, the lazy code THIS document runs: its chart module, its Mermaid kinds.
   app.get(GITHUB_EXTERNAL_URL, createGithubResponse());

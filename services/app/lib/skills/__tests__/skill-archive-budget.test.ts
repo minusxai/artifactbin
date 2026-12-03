@@ -73,7 +73,10 @@ import {archiveFor} from '@/lib/skills';
 // 1.663 MiB includes the shared source view and its controls (1,742,581 bytes stored).
 // 1.664 MiB: main sat 355 bytes under 1.663; sql.mjs saves up to 100,000 rows of a default:DB read with --output
 // (readLimit and its refusals, the help and guide lines; ~0.75 KB stored), leaving 1,744,173 bytes.
-const SKILL_ARCHIVE_MAX_BYTES=1.664*1024*1024;
+// 1.668 MiB: af-markdown and af-markdown-editor let a host showing them at another access turn images off or pick each
+// image's address (images, imageAddress; the readable markdown-editor-images.ts, ~2.5 KB stored), and check says when
+// a page's source was refused, leaving 1,747,538 bytes.
+const SKILL_ARCHIVE_MAX_BYTES=1.668*1024*1024;
 
 describe('the downloadable author skill archive',()=>{
  it('fits its size budget',async()=>{

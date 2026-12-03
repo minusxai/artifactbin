@@ -1,8 +1,8 @@
 # Serving and the trust boundary
 
-`app.ts` (with `app-policy.ts` the app page CSP, `app-shell.ts` its HTML, `document-address.ts` admission of the
-document an address names), `public-files.ts`, `pages-host.ts`, `user-host.ts`, `host.ts`. Also covers
-`lib/document-serving` and `lib/local-connection`.
+`app.ts` (`app-policy.ts` the app CSP, `app-shell.ts` its HTML, `document-address.ts` its admission,
+`framed-navigation.ts` refusing foreign frames), `public-files.ts`, `pages-host.ts`, `user-host.ts`,
+`host.ts`; also `lib/document-serving`, `lib/local-connection`.
 
 ## Rules
 - An artifact ID is an address, not a credential: `public` is readable and may be listed on the owner's profile,

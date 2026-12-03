@@ -249,7 +249,7 @@ it('ships @afbin/collab as its own small module over the page reader: Yjs, no Pr
  // does not frame answers readonly. Offline, only from the copy's own embedded block (no network).
  expect(assets.core).toMatch(/[\w$]+\("collab","\/af\/collab\.js"\)/);
  expect(assets.core).toContain('[data-af="collab"]');
- expect(assets.core).toMatch(/"@afbin\/collab":\w+/);
+ expect(assets.core).toMatch(/"@afbin\/collab":[\w$]+/);
 });
 
 it('ships @afbin/state as its own small module that @afbin/apollo imports: Zustand over the one viewer document, no graphql, never in the reader',async()=>{

@@ -5,10 +5,9 @@ What a published page's scripts run against: the core script and its import map,
 build that serve them. Access decisions belong to the doors behind the trusted parent, not here.
 
 ## Rules
-- Keep the trust boundaries apart. Author scripts get no credential and never reach the app API: `sql`
-  and uploads go through the reader's frame bridge to the parent, which adds the reader's
-  sign-in and the trusted revision; `frame-door.ts` swallows every bridge envelope before author listeners
-  run. Editing code (`native-region-editor.ts`) loads only when the parent opens a region session for an editor, never for readers.
+- Keep trust boundaries apart. Author scripts get no credential and never reach the app API: `sql` and uploads
+  go through the frame bridge to the parent, which adds the reader's sign-in and the trusted revision;
+  `frame-door.ts` takes every bridge envelope before author listeners run, `frame-link-guard.ts` link menus. Editing code (`native-region-editor.ts`) loads only when the parent opens a region session for an editor, never for readers.
 - Anything assembly writes inside a `<script>` is escaped as `assembleHtmlPage` does (`<` in JSON, `</script`
   in code). Viewer state stays in this viewer's browser storage; only an explicit local Save reads it
   (`readViewerDocument`).

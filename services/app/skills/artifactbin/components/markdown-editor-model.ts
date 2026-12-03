@@ -9,7 +9,8 @@ import { Extension, getSchema, type AnyExtension, type JSONContent, type Mark, t
 import { dropCursor } from 'prosemirror-dropcursor';
 import { gapCursor } from 'prosemirror-gapcursor';
 import type { Node as ProseNode, Schema } from 'prosemirror-model';
-import { markdownExtensions, parse, serialize } from '../markdown/editor';
+import { markdownExtensions, parse, serialize, type MarkdownEditorOptions }
+  from '../markdown/editor';
 
 /** A document back to Markdown source: '' when it holds no text. */
 export { serialize as serializeMarkdown };
@@ -24,9 +25,11 @@ function adapt(extension: AnyExtension): AnyExtension {
 }
 const cursors = Extension.create({ name: 'cursors',
   addProseMirrorPlugins: () => [dropCursor(), gapCursor()] });
+/** How a field draws its images (lib/markdown extensions' `imageAddress` and `watchImages`). */
+export type FieldImages = Pick<MarkdownEditorOptions, 'imageAddress' | 'watchImages'>;
 /** The field's elements, adapted as above, and the drop and gap cursors. */
-export const fieldExtensions = (): AnyExtension[] =>
-  [...markdownExtensions({ images: true }).map(adapt), cursors];
+export const fieldExtensions = (images: FieldImages = {}): AnyExtension[] =>
+  [...markdownExtensions({ images: true, ...images }).map(adapt), cursors];
 export const editorSchema: Schema = getSchema(fieldExtensions());
 
 /** Markdown source as the field's document JSON; empty source is one empty paragraph. */

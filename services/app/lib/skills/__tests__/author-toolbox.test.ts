@@ -609,6 +609,20 @@ it('fails a published page that links a dataset but never reads it, and passes o
   const passed=await checkCommand({values:{},positionals:['PAGE12']},{env,fetcher});
   expect(passed.smokePassed).toBe(true);expect(passed.unreadDatasets).toBeUndefined();expect(passed.reply?.permissions).toHaveLength(1);
 });
+it('says when the page\'s source was refused, and does not pass a check whose datasets went unchecked',async()=>{
+ const {checkCommand}=await import('../../../skills/artifactbin/scripts/check.mjs');
+ const {checkDigest,toolFailure}=await import('../../../skills/artifactbin/scripts/toolbox-client.mjs');
+ const root=await tempDir('check-source-',onTestFinished);
+ const fetcher=async(input:any,init:any)=>{const url=new URL(String(input));
+  if(url.pathname==='/a/PAGE12/raw')return Response.json({error:'not_found'},{status:404});
+  const body=JSON.parse(String(init.body));if(body.op==='close')return Response.json({session_id:body.session_id,status:'closed'});
+  const [,w,h]=/"width":(\d+),"height":(\d+)/.exec(body.code)!;
+  return Response.json({session_id:body.session_id,execution_id:body.execution_id,status:'completed',result:{viewport:{width:Number(w),height:Number(h)},pageErrors:[],consoleErrors:[],failedRequests:[],httpErrors:[],telemetry:[],text:'Total',overflow:{viewport:1,content:1,fits:true},steps:{ran:true,passed:true},verified:['total shows'],datasetReads:0}});};
+ const env=syntheticEnv('https://h.test', root, { token: 't' });
+ const error=await checkCommand({values:{},positionals:['PAGE12']},{env,fetcher}).catch((e:any)=>e);
+ expect(error).toMatchObject({code:'check_failed',details:{smokePassed:false,unreadSource:{code:'not_found'}}});
+ expect(checkDigest(toolFailure('check',error))).toContain('page source unreadable (not_found): its linked datasets were not checked');
+});
 it('names every failed sql call with its detail, and asks a guest\'s failed read again as the owner, never a write',async()=>{
  const {checkCommand}=await import('../../../skills/artifactbin/scripts/check.mjs');
  const {checkDigest,toolFailure}=await import('../../../skills/artifactbin/scripts/toolbox-client.mjs');

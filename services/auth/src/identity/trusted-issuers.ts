@@ -143,7 +143,8 @@ function membershipClaims(payload: Record<string, unknown>): Pick<TrustedClaims,
 /**
  * One verifier per mount, shared by both doors: the issuers and the record of used `jti`s. Checks run in this order so
  * that nothing a forger controls costs anything: the issuer named, the door (the request's Origin, or the issuer's
- * opt-in for its backend), the signature and claims, and only then the `jti` is spent.
+ * opt-in for its backend), the signature and claims, and only then the `jti` is spent: here, in this process, as a first
+ * refusal; what holds across a restart and every replica is its receipt in the database (../identity-store/trusted-sign-in).
  */
 export function createTrustedTokenVerifier(issuers: ReadonlyMap<string, TrustedIssuer>, now: () => number = () => Date.now()) {
   const used = new Map<string, number>();

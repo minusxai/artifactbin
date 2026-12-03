@@ -393,6 +393,32 @@ describe('a host page that keeps the frame from leaving by itself (`topNavigatio
   });
 });
 
+describe('a lower-access mount whose document keeps sending its frame onto the app', () => {
+  it('is stopped once its fresh tickets are spent: the frame emptied, a plain notice beside it, the host told; a mount at the reader\'s own access is not', async () => {
+    const w = world();
+    const { win, container } = hostPage(session(w.owner));
+    // The frame's document is readable from the host page (the jsdom frame is on its origin): the frame left its document.
+    const escape = async (mounted: MountedDocument, times: number) => {
+      for (let n = 0; n < times; n++) { mounted.frame.dispatchEvent(new win.Event('load')); await new Promise((resolve) => setTimeout(resolve, 20)); }
+    };
+    const heard: string[] = [];
+    container.addEventListener('af-document-stopped', () => heard.push('stopped'));
+    const lowered = await mountDocument(container, { id: w.privatePage, linkSearch: 'via=host' }, win);
+    await escape(lowered, 3);
+    expect(lowered.frame.getAttribute('src')).toBe('about:blank');
+    expect(container.querySelector('[data-af-frame-stopped]')?.textContent).toBe('This page tried to leave its frame, so it was stopped.');
+    expect(heard).toEqual(['stopped']);
+    lowered.destroy();
+    container.querySelector('[data-af-frame-stopped]')?.remove();
+    const own = await mountDocument(container, { id: w.privatePage }, win);
+    await escape(own, 3);
+    expect(own.frame.getAttribute('src')).not.toBe('about:blank');
+    expect(container.querySelector('[data-af-frame-stopped]')).toBeNull();
+    expect(heard).toEqual(['stopped']);
+    own.destroy();
+  });
+});
+
 describe('a host page asked for a new tab by its frame', () => {
   it('hears it as a cancellable af-document-open for every address, and opens the tab only when the host leaves it', async () => {
     const w = world();

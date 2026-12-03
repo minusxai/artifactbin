@@ -9,7 +9,7 @@ import { history, redo, undo } from 'prosemirror-history';
 import { InputRule, inputRules, textblockTypeInputRule, wrappingInputRule }
   from 'prosemirror-inputrules';
 import { TextSelection, type Command } from 'prosemirror-state';
-import { fieldExtensions, markdownContent } from './markdown-editor-model';
+import { fieldExtensions, markdownContent, type FieldImages } from './markdown-editor-model';
 import { markdownPaste } from './markdown-editor-paste';
 import { moveCell, tableFocus } from './markdown-editor-table-commands';
 import { indentList } from '../markdown/editing';
@@ -128,8 +128,8 @@ const FieldBehaviour = Extension.create({
 
 /** The field's editor in `element`, holding `source`. */
 export const mountEditor = (element: HTMLElement, source: string,
-  options: Partial<EditorOptions> = {}): Editor => new Editor({
+  options: Partial<EditorOptions> = {}, images: FieldImages = {}): Editor => new Editor({
   ...options, element, content: markdownContent(source),
-  extensions: [...fieldExtensions(), FieldBehaviour],
+  extensions: [...fieldExtensions(images), FieldBehaviour],
   enableInputRules: false, enablePasteRules: false, injectCSS: false,
 });

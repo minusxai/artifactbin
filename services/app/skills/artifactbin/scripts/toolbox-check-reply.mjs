@@ -41,17 +41,20 @@ export function unreadDatasets(html, checks) {
   return measured.length && measured.every(c => c.datasetReads === 0) ? datasetLinks(html) : [];
 }
 
-/** The page source (null after 5 s or on failure); the linked datasets are read too within the
- * same 5 s, so the first hosted run does not meet a cold start. Never fails the check. */
+/** The page source, `{html, failure}`: html null with the failure's code when it could not be
+ * read (`timeout` after 5 s, else the server's refusal), never thrown. The linked datasets are
+ * read too within the same 5 s, so the first hosted run does not meet a cold start. */
 export async function pageSource(client, id) {
-  const late = new Promise(resolve => setTimeout(() => resolve(null), 5000).unref?.());
-  const html = await Promise.race([
+  const late = new Promise(resolve => setTimeout(() => resolve('timeout'), 5000).unref?.());
+  const read = await Promise.race([
     client.request(`/a/${id}/raw`, {raw: true}).then(response => response.text()),
     late
-  ]).catch(() => null);
-  if (html) await Promise.race([Promise.allSettled(datasetLinks(html).map(link =>
+  ]).catch(error => ({code: typeof error?.code === 'string' ? error.code : 'unreadable'}));
+  if (read === 'timeout' || typeof read !== 'string') return {html: null,
+    failure: read === 'timeout' ? {code: 'timeout'} : read};
+  await Promise.race([Promise.allSettled(datasetLinks(read).map(link =>
     client.request('/api/artifacts/' + link.id))), late]);
-  return html;
+  return {html: read, failure: null};
 }
 
 /** The reply facts of a clean pass: link, Built with, and the permission read-back of

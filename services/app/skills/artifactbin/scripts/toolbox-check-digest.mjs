@@ -82,6 +82,9 @@ export function checkDigest(envelope,file){
    'text or random values.');
   else if(stability?.skipped)lines.push('  warning: '+clip(stability.skipped,160));
  }
+ // The page's source could not be read: its linked datasets went unchecked.
+ if(envelope.unreadSource)lines.push(`  page source unreadable (${clip(envelope.unreadSource.code,
+  60)}): its linked datasets were not checked`);
  // A linked dataset no viewport read: the page shows typed-in numbers, not the rows.
  for(const {name} of envelope.unreadDatasets??[])lines.push(`  page links dataset ${clip(name,60)
   } but never reads it on load or in your steps: compute its numbers from its rows in page `+

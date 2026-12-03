@@ -11,7 +11,7 @@
  *  · an envelope counts only when it is trusted, came from THIS window's parent, and from the app's origin;
  *  · the first `attach` loads the editor's document half (`@mx/frame-editor`, lib/islands/frame-editor) and hands
  *    it this door's `post`; everything else for that key is queued until it runs, then passed to it;
- *  · the door says `hello` from the document's <head> and the parent attaches at once, so an attach can arrive while
+ *  · the door says `hello` from the document's <head> (and answers the page's unkeyed `probe` with `here`); the parent attaches at once, so an attach can arrive while
  *    the parser has not reached <body>. The bridge paints into the body, so it starts only once the document has
  *    parsed (readyState leaves 'loading'); its module loads meanwhile, and a detach or new attach still wins.
  *
@@ -39,9 +39,10 @@ const MIN_KEY = 16;
 
 /**
  * Open the door. `load` resolves the editor's document half; it is called on the first trusted `attach` only.
+ * `onAttach` hears what each trusted attach says of the document's links, at once (./frame-link-guard).
  * Returns the disposer (tests, unmount).
  */
-export function openFrameDoor(win: Window, appOrigin: string, load: () => Promise<{ startFrameBridge: FrameBridgeStart }>): () => void {
+export function openFrameDoor(win: Window, appOrigin: string, load: () => Promise<{ startFrameBridge: FrameBridgeStart }>, onAttach?: (links: FrameBridgeAttach['links']) => void): () => void {
   // Captured now, before the author's script can replace them.
   const parent = win.parent;
   const reflectApply = Reflect.apply;
@@ -81,10 +82,13 @@ export function openFrameDoor(win: Window, appOrigin: string, load: () => Promis
     reflectApply(stop, event, []);
     if (!event.isTrusted || reflectApply(sourceOf, event, []) !== parent || reflectApply(originOf, event, []) !== appOrigin) return;
     const { key, payload } = data as { key: unknown; payload: FrameBridgeParentPayload | null };
+    // The page asking, after a load of its frame, whether this document is still the one in it (lib/html-reader/frame-session).
+    if (payload && typeof payload === 'object' && payload.kind === 'probe') { send({ type: FRAME_BRIDGE_MESSAGE, payload: { kind: 'here' } }); return; }
     if (typeof key !== 'string' || key.length < MIN_KEY || !payload || typeof payload !== 'object') return;
     if (payload.kind === 'attach') {
       if (session?.key === key) return;
       end();
+      onAttach?.(payload.links);
       const current = { key, started: null as FrameBridgeSession | null, queue: [] as FrameBridgeParentPayload[] };
       session = current;
       const post = (out: FrameBridgeFramePayload) => { if (session === current) send({ type: FRAME_BRIDGE_MESSAGE, key, payload: out }); };

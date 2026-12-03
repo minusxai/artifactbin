@@ -58,7 +58,7 @@ it('default deny: every route a bearer reaches that the admission list does not 
  const checked:string[]=[];
  for(const route of ROUTES){
   // The API, and the reader's read adapters the identity host admits a bearer to (auth parts `tokenFitsRequest`).
-  const adapter=/^\/a\/:id\/(?:download|export)$/.test(route.path);
+  const adapter=/^\/a\/:id\/(?:raw|download|export)$/.test(route.path);
   if(!adapter&&(!route.path.startsWith('/api/')||route.path.startsWith('/api/internal/')||route.path.startsWith('/api/auth')))continue;
   for(const method of route.methods){
    if(method==='HEAD'||method==='OPTIONS')continue;

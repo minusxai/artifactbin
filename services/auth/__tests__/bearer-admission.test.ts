@@ -17,14 +17,15 @@ it('admits app-only API and artifact exports through the owner and refuses revok
  app.all('*',c=>Response.json(actorOf(c.req.raw)??{credential:'none'}));
  const headers={authorization:`Bearer ${token}`};
  const full=createAuthHost({...options,upstream:async(_request,actor)=>Response.json(actor)});
- for(const path of ['/a/abcdef/download','/a/abcdef/export'])expect(await(await full.request('http://app.test'+path,{headers})).json()).toMatchObject({credential:'bearer',userId:'owner'});
- for(const path of ['/api/artifacts','/api/artifacts/abc/query','/a/abcdef/download','/a/abcdef/export']){
+ for(const path of ['/a/abcdef/raw','/a/abcdef/download','/a/abcdef/export'])expect(await(await full.request('http://app.test'+path,{headers})).json()).toMatchObject({credential:'bearer',userId:'owner'});
+ for(const path of ['/api/artifacts','/api/artifacts/abc/query','/a/abcdef/raw','/a/abcdef/download','/a/abcdef/export']){
   expect(await(await app.request('http://app.test'+path,{headers})).json()).toMatchObject({credential:'bearer',userId:'owner',tokenId:'app-only'});
  }
  await testDb().query("UPDATE auth.tokens SET audience='http://foreign.test/api' WHERE id='app-only'");
  expect(await(await app.request('http://app.test/a/abcdef/export',{headers})).json()).toMatchObject({credential:'none'});
  await testDb().query("UPDATE auth.tokens SET audience='http://app.test/api' WHERE id='app-only'");
- expect(await(await app.request('http://app.test/settings',{headers})).json()).toMatchObject({credential:'none'});
+ // The reader's own page and any other path beside it stay the browser's: the bearer reaches only the read adapters.
+ for(const path of ['/settings','/a/abcdef','/a/abcdef/edit','/a/abcdef/raw/x','/a/abcdef/events'])expect(await(await app.request('http://app.test'+path,{headers})).json(),path).toMatchObject({credential:'none'});
  const refused=attachActor(new Request('http://app.test/api/artifacts',{headers}),{credential:'none'});
  expect(await(await app.request(refused)).json()).toMatchObject({credential:'none'});
  await testDb().query("UPDATE auth.tokens SET scope='other' WHERE id='app-only'");

@@ -143,3 +143,46 @@ it('the last words of the document a frame navigated away from, landing after th
   await flush();
   expect(remint).toHaveBeenCalledTimes(1);
 });
+
+it('a mount at a lower access whose document keeps sending its frame to the app is stopped once its fresh tickets are spent: emptied, never left there', async () => {
+  stop();
+  const stopped = vi.fn();
+  stop = keepFrameSession({ win: win as Window, frame: frame as unknown as HTMLIFrameElement, origin: PAGES, id: 'doc1', remint, readable: () => readable, onStopped: stopped });
+  hello(); load();
+  readable = true; // the document sent its frame onto the app's origin, again and again
+  for (let n = 1; n <= 2; n++) { load(); await flush(); expect(frame.src).toBe(`${PAGES}/?_pt=fresh${n}`); }
+  expect(stopped).not.toHaveBeenCalled();
+  load(); await flush();
+  expect(remint).toHaveBeenCalledTimes(2);
+  expect(frame.src).toBe('about:blank');
+  expect(stopped).toHaveBeenCalledTimes(1);
+  // Stopped: its own blank load, or anything later, mints nothing and stops nothing again.
+  load(); await vi.advanceTimersByTimeAsync(10 * 60_000);
+  expect(remint).toHaveBeenCalledTimes(2);
+  expect(stopped).toHaveBeenCalledTimes(1);
+});
+
+it('a mount at a lower access asks its frame after each load and is answered only while the frame holds its document: a document that left before its own load event (its hello already said) is taken back', async () => {
+  stop();
+  // The frame's door answers the probe (`here`) while the frame holds a document of the mount's origin; any other
+  // document never hears it (the browser drops a message for another origin).
+  let holds = true;
+  const probes: unknown[] = [];
+  (frame.contentWindow as { postMessage?: unknown }).postMessage = (data: unknown, target: string) => {
+    probes.push([data, target]);
+    if (holds && target === PAGES) queueMicrotask(() => win.dispatchEvent(new MessageEvent('message', { data: { type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'here' } }, origin: PAGES, source: frame.contentWindow as Window })));
+  };
+  const stopped = vi.fn();
+  stop = keepFrameSession({ win: win as Window, frame: frame as unknown as HTMLIFrameElement, origin: PAGES, id: 'doc1', remint, readable: () => readable, onStopped: stopped });
+  // The served document, staying, left alone well past the grace: one probe per load, answered.
+  hello(); load();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(remint).not.toHaveBeenCalled();
+  expect(probes).toEqual([[{ type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'probe' } }, PAGES]]);
+  // A fresh document says hello, then sends the frame elsewhere before its load: the next load is another document's.
+  holds = false;
+  hello(); load();
+  await vi.advanceTimersByTimeAsync(3_000); await flush();
+  expect(remint).toHaveBeenCalledTimes(1);
+  expect(stopped).not.toHaveBeenCalled();
+});

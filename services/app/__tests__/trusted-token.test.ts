@@ -88,6 +88,18 @@ it('spends the token once across both doors, and an email subject works as at si
  expect(await h.backend({token:second,audience:'warehouse'})).toMatchObject({status:401,body:{error:'replayed_token'}});
 });
 
+it('remembers a spent token in the database, not the process: a restarted or second host sharing it refuses the replay at either door',async()=>{
+ const first=await host(),token=jwt({sub:'tt_replica@example.test'});
+ expect((await first.backend({token,audience:'warehouse'})).status).toBe(200);
+ // Another host process over the same database (a replica, or this one restarted): its own verifier, empty memory.
+ const second=await host();
+ expect(await second.backend({token,audience:'warehouse'})).toMatchObject({status:401,body:{error:'replayed_token'}});
+ expect((await second.browser(token)).status).toBe(401);
+ // Kept until the token can no longer be accepted (its exp plus the grace), whatever the process.
+ const [kept]=await sql<{until:boolean}>("SELECT expires_at>=to_timestamp($1) AS until FROM auth.credentials WHERE kind='trusted_sign_in' ORDER BY expires_at DESC LIMIT 1",[JSON.parse(Buffer.from(token.split('.')[1]!,'base64url').toString()).exp]);
+ expect(kept?.until).toBe(true);
+});
+
 it('is only for an issuer that opts in, and refuses before spending the token',async()=>{
  expect(await (await host([issuer()])).backend({token:jwt(),audience:'warehouse'})).toMatchObject({status:404,body:{error:'not_found'}});
  const h=await host([issuer({tokens:true}),issuer({issuer:'browser-only'})]);

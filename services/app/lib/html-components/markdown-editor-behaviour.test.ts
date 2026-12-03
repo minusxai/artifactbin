@@ -7,6 +7,7 @@ import { closeHistory } from 'prosemirror-history';
 import { NodeSelection, TextSelection } from 'prosemirror-state';
 import { mountEditor } from './markdown-editor-commands';
 import { serializeMarkdown } from './markdown-editor-model';
+import { DOMParser as PMDOMParser } from 'prosemirror-model';
 import { loadCodeHighlighting } from '../markdown/editor';
 import './markdown-editor';
 
@@ -208,3 +209,34 @@ describe('what the field kept', () => {
     expect(plugins).toEqual(expect.arrayContaining(['history$']));
   });
 });
+describe('a host showing the field at another access', () => {
+  it('turns its images off (alt text, the Markdown kept) or picks each image\'s address, and redraws when either changes', async () => {
+    const host = document.createElement('div');
+    host.innerHTML = '<af-markdown-editor images="off" value="![Revenue](https://img.example/r.png) and ![Map](/a/MAP123/raw)"></af-markdown-editor>';
+    document.body.append(host);
+    const field = host.firstElementChild as HTMLElement & { value: string | null; imageAddress: ((src: string) => string | null | Promise<string | null>) | null };
+    const sources = () => [...field.querySelectorAll('.af-md-editable img:not(.ProseMirror-separator)')].map(img => [img.getAttribute('src'), img.getAttribute('alt')]);
+    expect(sources()).toEqual([[null, 'Revenue'], [null, 'Map']]);
+    expect(field.value).toBe('![Revenue](https://img.example/r.png) and ![Map](/a/MAP123/raw)');
+    field.removeAttribute('images');
+    expect(sources()).toEqual([['https://img.example/r.png', 'Revenue'], ['/a/MAP123/raw', 'Map']]);
+    field.imageAddress = src => (src.startsWith('https://') ? Promise.resolve('blob:fetched-at-access') : null);
+    expect(sources()).toEqual([[null, 'Revenue'], [null, 'Map']]);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(sources()).toEqual([['blob:fetched-at-access', 'Revenue'], [null, 'Map']]);
+    field.imageAddress = () => { throw new Error('refused'); };
+    expect(sources()).toEqual([[null, 'Revenue'], [null, 'Map']]);
+    field.setAttribute('images', 'off'); field.imageAddress = null;
+    expect(sources()).toEqual([[null, 'Revenue'], [null, 'Map']]);
+  });
+  it('keeps an image it does not draw through a cut and paste within the field', () => {
+    const surface = document.createElement('div'); document.body.append(surface);
+    const editor = mountEditor(surface, '![Revenue](https://img.example/r.png) words', {}, { imageAddress: () => null });
+    const { dom } = editor.view.serializeForClipboard(editor.state.doc.slice(0, editor.state.doc.content.size));
+    expect(dom.querySelector('img')?.hasAttribute('src')).toBe(false);
+    const pasted = PMDOMParser.fromSchema(editor.schema).parse(dom);
+    expect(serializeMarkdown(pasted)).toBe('![Revenue](https://img.example/r.png) words');
+    editor.destroy();
+  });
+});
+
