@@ -10,6 +10,6 @@
 import './highlight';
 
 export { parse } from './parse';
-export { markdownExtensions, loadCodeHighlighting, EDITOR_ONLY_MARKUP } from './extensions';
+export { markdownExtensions, loadCodeHighlighting, EDITOR_ONLY_MARKUP, type MarkdownEditorOptions } from './extensions';
 export { markdownSchema, serialize } from './save';
 export { imageAllowed } from './href';

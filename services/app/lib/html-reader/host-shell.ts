@@ -54,7 +54,12 @@
  * a cancellable `af-document-outside` (`{href, newTab}`; left alone, the page opens it as asked). WITH `linkSearch` (a
  * query such as `a=1&b=2`), the browser's own menu (Open in new tab, Copy link) and a drag on a link in the page to one
  * of the app's documents give the app's address with those parameters set, and on any other app link are refused
- * (lib/html-runtime/frame-links). The mount says each (`topNavigation`, `linkSearch`, null without one).
+ * (lib/html-runtime/frame-link-guard). The mount says each (`topNavigation`, `linkSearch`, null without one).
+ *
+ * A mount at a lower access (acting, or any of the three above) never leaves its frame on the app at the reader's own
+ * access: the app refuses to be framed by another origin's navigation (server/framed-navigation), and a document that
+ * keeps sending its frame away is stopped once its fresh tickets are spent: the frame is emptied and a plain notice
+ * (`[data-af-frame-stopped]`) shown beside it, and the host hears `af-document-stopped`.
  *
  * Public code: it carries no credential and adds none (requests are this origin's own, `same-origin`). A document
  * trusts exactly one parent origin, baked in when it is served; the module refuses to mount anywhere else, and the
@@ -182,6 +187,23 @@ function containment(options: { popups?: boolean; topNavigation?: boolean; linkS
   const links: FrameLinks = { ...(!popups || !topNavigation ? { contained: true as const } : {}), ...(linkSearch ? { search: linkSearch } : {}) };
   return { popups, topNavigation, linkSearch, sandbox: frameSandbox({ popups, topNavigation }), links: Object.keys(links).length ? links : undefined };
 }
+/**
+ * A mount at a lower access (acting, or anything kept from its frame) whose document keeps leaving its frame: the frame's
+ * watchdog empties it (./frame-session `onStopped`) and this says so beside it, plainly, and tells the host
+ * (`af-document-stopped`). Nothing the document did is shown.
+ */
+function stoppedNotice(frame: HTMLIFrameElement, emit: (name: string, detail: unknown) => void, onStop: () => void): () => void {
+  return () => {
+    onStop();
+    const note = frame.ownerDocument.createElement('p');
+    note.setAttribute('role', 'status');
+    note.setAttribute('data-af-frame-stopped', '');
+    note.textContent = 'This page tried to leave its frame, so it was stopped.';
+    frame.after(note);
+    emit('af-document-stopped', {});
+  };
+}
+const lowered = (acting: MountActing | null, kept: ReturnType<typeof containment>): boolean => !!acting || !kept.popups || !kept.topNavigation || !!kept.linkSearch;
 
 /** Mount document `id` into `container`. Rejects with a HostShellError when it cannot. */
 export async function mountDocument(container: HTMLElement, options: MountDocumentOptions, win: Window = window, hooks: MountDocumentHooks = {}): Promise<MountedDocument> {
@@ -258,7 +280,9 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
     if (data?.type === 'mx:selection' && data.nonce === bridge.nonce) emit('af-document-selection', data.selection ?? null);
   });
   const remint = async (documentId: string) => { try { return (await freshFrame(win, documentId, search, actingHeaders)).src; } catch { return null; } };
-  const stopSession = keepFrameSession({ win, frame, origin, id, remint });
+  // Stopped (a lower-access document that kept leaving): nothing loads the frame again, not a reload nor a new version.
+  let halted = false;
+  const stopSession = keepFrameSession({ win, frame, origin, id, remint, ...(lowered(acting, kept) ? { onStopped: stoppedNotice(frame, emit, () => { halted = true; }) } : {}) });
   // A link to an app path: the host may take it (preventDefault on the event), else the tab follows it. A new tab the
   // reader asked for, to any address: the host may take it (`af-document-open`), else it opens.
   const stopNavigation = answerFrameNavigation({
@@ -267,7 +291,7 @@ export async function mountDocument(container: HTMLElement, options: MountDocume
     openTab: (path) => emit('af-document-open', { path }, true),
     openOutside: (href, newTab) => emit('af-document-outside', { href, newTab }, true),
   });
-  const reload = () => { void remint(id).then((src) => { if (src) frame.src = src; }); };
+  const reload = () => { if (!halted) void remint(id).then((src) => { if (src && !halted) frame.src = src; }); };
   const followVersion = (version: number, live = 0) => followHtmlVersion({
     version, live, frame: bridge, reload,
     refresh: async (drawn, shown) => {
@@ -452,14 +476,15 @@ export async function mountDraft(container: HTMLElement, options: MountDraftOpti
     try { const next = await freshDraft(win, body, acting); if (next.origin === origin) return next.src; emit('af-draft-moved', { origin: next.origin }); return null; }
     catch (error) { emit('af-draft-unavailable', { code: error instanceof HostShellError ? error.code : 'unavailable', message: error instanceof Error ? error.message : '' }); return null; }
   };
-  const stopSession = keepFrameSession({ win, frame, origin, id, remint });
+  let halted = false;
+  const stopSession = keepFrameSession({ win, frame, origin, id, remint, ...(lowered(acting, kept) ? { onStopped: stoppedNotice(frame, emit, () => { halted = true; }) } : {}) });
   const stopNavigation = answerFrameNavigation({ win, frame, frameOrigin: origin, navigate: (path) => emit('af-document-navigate', { path }), openTab: (path) => emit('af-document-open', { path }, true), openOutside: (href, newTab) => emit('af-document-outside', { href, newTab }, true) });
   return {
     frame, origin, bridge, connections: first.connections, liveSql: first.liveSql, acting: acting ? { ...acting } : null, popups: kept.popups, topNavigation: kept.topNavigation, linkSearch: kept.linkSearch,
     setMode: (mode) => bridge.send({ type: STORY_READER_MODE_MESSAGE, mode }),
     setDesignSystem: (name, mode) => bridge.send({ type: 'mx:design-system', name, mode }),
     setInset: (px) => bridge.setTopInset(px),
-    reload() { void remint().then((src) => { if (src) frame.src = src; }); },
+    reload() { if (!halted) void remint().then((src) => { if (src && !halted) frame.src = src; }); },
     destroy() { stopEvents(); stopNavigation(); stopSession(); bridge.dispose(); frame.remove(); },
   };
 }

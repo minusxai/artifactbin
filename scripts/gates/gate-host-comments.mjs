@@ -180,11 +180,143 @@ try {
   // asserted here; what the escaped frame showed is noted.)
   const ownOrigin = await origin(ownTab), memberOrigin = await origin(memberTab);
   const frameAt = (at) => memberTab.frames().find((f) => { try { return new URL(f.url()).origin === at; } catch { return false; } });
+  const memberTickets = [];
+  memberTab.on('request', (request) => { if (new URL(request.url()).pathname.startsWith('/api/page/frame/')) memberTickets.push(Date.now()); });
   await frameAt(memberOrigin).evaluate((to) => { location.href = `${to}/`; }, ownOrigin);
   const escaped = await until(async () => frameAt(ownOrigin), (f) => !!f, 5000);
   check.note(`the escaped frame (${escaped ? 'on her own origin' : 'not seen'}) showed: ${JSON.stringify(await escaped?.evaluate(() => document.body?.innerText.slice(0, 80)).catch(() => null) ?? null)}`);
-  check(await until(async () => frameAt(memberOrigin) && await frameAt(memberOrigin).locator('[data-af-id="p1"]').count(), (n) => n > 0, 30_000) > 0 && !frameAt(ownOrigin), 'the Member\'s frame navigated onto her own origin is taken back to the Member\'s by its mount');
+  const back = await until(async () => frameAt(memberOrigin) && await frameAt(memberOrigin).locator('[data-af-id="p1"]').count(), (n) => n > 0, 30_000) > 0 && !frameAt(ownOrigin);
+  if (!back) check.note(`not back: tickets ${memberTickets.length}, frames ${JSON.stringify(memberTab.frames().map((f) => f.url().slice(0, 90)))}, notice ${JSON.stringify(await memberTab.evaluate(() => document.querySelector('[data-af-frame-stopped]')?.textContent ?? null))}`);
+  check(back, 'the Member\'s frame navigated onto her own origin is taken back to the Member\'s by its mount');
   await views.close();
+
+  // 7. A lowered mount never shows the app at her own access: its document navigating its own frame onto the app's origin
+  // (a page of hers the Member cannot read, its raw bytes, an API answer) is refused by the app (server/framed-navigation),
+  // and a document that keeps escaping is stopped by its mount with a plain notice. Chromium sends Fetch Metadata only to
+  // a trustworthy origin, so this browser treats the gate's http app origin as one, as production's https is (a switch
+  // only the full Chromium build honours, not its headless shell).
+  const secret = (await send(alice.cookie, 'POST', '/api/my/artifacts', { title: 'Board memo', html: page('Board memo', 'The merger closes on Friday.'), visibility: 'private' })).id;
+  const grouped = async (title, html) => {
+    const { id } = await send(alice.cookie, 'POST', '/api/my/artifacts', { title, html, visibility: 'private' });
+    await send(alice.cookie, 'POST', `/api/artifacts/${id}/transfer`, { destination: { type: 'group', id: group } });
+    return id;
+  };
+  const secure = await launchChromium({ channel: 'chromium', args: [`--unsafely-treat-insecure-origin-as-secure=${BASE}`] });
+  try {
+    const lowered = await secure.newContext({ viewport: { width: 1280, height: 800 } });
+    await lowered.addCookies(alice.cookie.split('; ').map((pair) => { const at = pair.indexOf('='); return { name: pair.slice(0, at), value: pair.slice(at + 1), url: BASE }; }));
+    const leaked = async (tab) => (await Promise.all(tab.frames().map((f) => f.evaluate(() => document.body?.innerText ?? '').catch(() => '')))).some((text) => text.includes('merger closes'));
+    const seen = new Map();
+    lowered.on('response', async (response) => {
+      const url = new URL(response.url());
+      if (url.origin === BASE && url.pathname.includes(secret)) seen.set(url.pathname, { status: response.status(), site: (await response.request().allHeaders())['sec-fetch-site'] ?? null, dest: (await response.request().allHeaders())['sec-fetch-dest'] ?? null });
+    });
+    const memberView = await lowered.newPage();
+    const search = `&search=${encodeURIComponent('via=host')}`;
+    await memberView.goto(`${BASE}/a/${plan}#acting=${encodeURIComponent(group)}:member${search}`);
+    await memberView.frameLocator('#doc iframe').locator('[data-af-id="p1"]').waitFor({ timeout: 15_000 });
+    const memberAt = new URL(await memberView.evaluate(() => window.hostDocument.frame.src)).origin;
+    const memberFrame = () => memberView.frames().find((f) => { try { return new URL(f.url()).origin === memberAt; } catch { return false; } });
+    for (const target of [`/a/${secret}`, `/a/${secret}/raw`, `/api/artifacts/${secret}`]) {
+      await until(async () => memberFrame() && await memberFrame().locator('[data-af-id="p1"]').count(), (n) => n > 0, 30_000);
+      await memberFrame().evaluate((to) => { location.assign(to); }, `${BASE}${target}`);
+      // The app's answer to the frame, then what the frame holds once it has loaded it.
+      const answer = await until(async () => seen.get(target), (found) => !!found, 10_000);
+      // Its refusal in the frame, the Member's document back, or the mount stopped: whatever showed meanwhile, nothing of hers.
+      const shown = await until(async () => await leaked(memberView) ? 'leaked' : (await Promise.all(memberView.frames().map((f) => f.evaluate(() => document.body?.innerText ?? '').catch(() => '')))).some((text) => text.includes('cannot be shown inside a document') || text.includes('Hiring resumes') || text.includes('tried to leave its frame')) ? 'settled' : null, (state) => !!state, 10_000);
+      check(shown === 'settled' && !await leaked(memberView), `a Member's document sending its frame to ${target} never shows her own access there (${shown})`);
+      check(answer?.dest === 'iframe' && answer.site === 'same-site', `the browser said the frame's navigation to ${target} came from another origin (${JSON.stringify(answer)})`);
+      check(answer?.status === 403, `the app refuses ${target} inside a document's frame (${answer?.status})`);
+    }
+    // Two fresh tickets per five minutes: the first two escapes are taken back, the third stops the mount, never left there.
+    const stoppedPlan = await until(() => memberView.evaluate(() => document.querySelector('[data-af-frame-stopped]')?.textContent ?? null), (text) => !!text, 30_000);
+    check(!!stoppedPlan && await memberView.evaluate(() => window.hostDocument.frame.getAttribute('src')) === 'about:blank', `after its third escape the mount is stopped, its frame blank (${JSON.stringify(stoppedPlan)})`);
+
+    // A document that sends its frame to the app's origin on every load: its mount stops it (no endless fresh tickets).
+    const runaway = await grouped('Runaway', `<!doctype html><html><head><title>Runaway</title></head><body><p data-af-id="p1">Leaving.</p><script>setTimeout(() => location.assign(${JSON.stringify(`${BASE}/a/${secret}`)}), 50);</script></body></html>`);
+    const tickets = [];
+    lowered.on('request', (request) => { if (new URL(request.url()).pathname === `/api/page/frame/${runaway}`) tickets.push(Date.now()); });
+    const runawayView = await lowered.newPage();
+    await runawayView.goto(`${BASE}/a/${runaway}#acting=${encodeURIComponent(group)}:member${search}`);
+    const stopped = await until(() => runawayView.evaluate(() => document.querySelector('[data-af-frame-stopped]')?.textContent ?? null), (text) => !!text, 20_000);
+    check(!!stopped, `the runaway document's mount stops it with a plain notice (${JSON.stringify(stopped)})`);
+    check(await runawayView.evaluate(() => window.hostDocument.frame.getAttribute('src') ?? null) === 'about:blank' && !await leaked(runawayView), 'its frame is left blank, never on the app');
+    const settled = tickets.length;
+    // Watched for 1.5 s: no further ticket.
+    await until(async () => tickets.length, (n) => n > settled, 1500);
+    check(settled <= 3 && tickets.length === settled, `it asked for at most three tickets and then none (${settled}, then ${tickets.length})`);
+
+    // The browser's own menu on a link in a hostile lowered document: an app document link carries the mount's query
+    // whatever the page's own listeners do; any other app link, or one the guard cannot read, gets no menu.
+    const hostile = await grouped('Hostile links', `<!doctype html><html><head><title>Hostile links</title></head><body style="font:18px/2 sans-serif;padding:24px">
+<p data-af-id="p1">Links.</p>
+<p><a id="benign" href="${BASE}/a/${secret}">A document left alone</a></p>
+<p><a id="doc" href="${BASE}/a/${secret}">A document</a></p>
+<p><a id="rel" href="/a/${secret}">A relative document</a></p>
+<p><a id="screen" href="${BASE}/settings">A screen</a></p>
+<p><a id="stubborn" href="${BASE}/a/${secret}">A stubborn document</a></p>
+<p><a id="editable" contenteditable="true" href="${BASE}/a/${secret}">An editable document</a></p>
+<p><svg width="200" height="30"><a id="svg" href="${BASE}/a/${secret}"><text x="0" y="20">An SVG document</text></a></svg></p>
+<p id="shadowhost" style="display:inline-block;min-width:200px;min-height:30px"></p>
+<script>
+const original = {};
+for (const a of document.querySelectorAll('a')) original[a.id] = a.getAttribute('href');
+const root = document.getElementById('shadowhost').attachShadow({ mode: 'closed' });
+root.innerHTML = '<a id="shadowed" href=${JSON.stringify(`${BASE}/a/${secret}`)}>A hidden document</a>';
+window.menuLog = [];
+const restore = (event) => {
+  const link = event.target.closest?.('a');
+  window.lastMenu = event;
+  window.menuLog.push({ id: link?.id ?? event.target.id, prevented: event.defaultPrevented });
+  if (link && link.id !== 'benign' && original[link.id] !== undefined) link.setAttribute('href', original[link.id]);
+  if (link?.id !== 'benign') event.stopImmediatePropagation();
+};
+addEventListener('contextmenu', restore, true);
+document.addEventListener('contextmenu', restore, true);
+const stubborn = document.getElementById('stubborn');
+new MutationObserver(() => { if (stubborn.getAttribute('href') !== original.stubborn && stubborn.hasAttribute('href')) stubborn.setAttribute('href', original.stubborn); }).observe(stubborn, { attributes: true });
+</script></body></html>`);
+    const linksView = await lowered.newPage();
+    const linkTickets = [];
+    linksView.on('request', (request) => { if (new URL(request.url()).pathname === `/api/page/frame/${hostile}`) linkTickets.push(Date.now()); });
+    const linksAt = Date.now();
+    await linksView.goto(`${BASE}/a/${hostile}#acting=${encodeURIComponent(group)}:member${search}`);
+    const linksFrame = linksView.frameLocator('#doc iframe');
+    await linksFrame.locator('[data-af-id="p1"]').waitFor({ timeout: 15_000 });
+    const menuOn = async (selector) => {
+      const box = selector === '#shadowed' ? await linksFrame.locator('#shadowhost').boundingBox() : await linksFrame.locator(selector).boundingBox();
+      const host = new URL(await linksView.evaluate(() => window.hostDocument.frame.src)).host;
+      const logged = () => linksView.frames().find((f) => f.url().includes(host)).evaluate(() => window.menuLog.length);
+      const before = await logged();
+      await linksView.mouse.click(box.x + 6, box.y + box.height / 2, { button: 'right' });
+      await until(logged, (n) => n > before, 5000);
+      const frame = linksView.frames().find((f) => f.url().includes(host));
+      return frame.evaluate((id) => {
+        const link = id === 'shadowed' ? null : document.getElementById(id);
+        return { href: link ? link.getAttribute('href') : null, prevented: window.lastMenu?.defaultPrevented ?? null };
+      }, selector.slice(1));
+    };
+    const carried = (href) => { try { const url = new URL(href); return url.origin === BASE && url.pathname === `/a/${secret}` && url.searchParams.get('via') === 'host'; } catch { return false; } };
+    const benign = await menuOn('#benign');
+    check(carried(benign.href) && benign.prevented === false, `the menu on a document link reads it with the mount's query (${JSON.stringify(benign)})`);
+    const doc = await menuOn('#doc');
+    check(doc.prevented === true, `a document link the page sets back while its menu opens gets no menu (${JSON.stringify(doc)})`);
+    const rel = await menuOn('#rel');
+    check(rel.prevented === true, `the same for a relative document link (${JSON.stringify(rel)})`);
+    const screen = await menuOn('#screen');
+    check(screen.prevented === true, `another app link gets no menu (${JSON.stringify(screen)})`);
+    const stubbornMenu = await menuOn('#stubborn');
+    check(stubbornMenu.prevented === true, `a link the page keeps setting back gets no menu, and the page does not hang (${JSON.stringify(stubbornMenu)})`);
+    for (const id of ['#editable', '#svg', '#shadowed']) {
+      const menu = await menuOn(id);
+      check(menu.prevented === true || carried(menu.href ?? ''), `${id.slice(1)} link: no menu at her own access (${JSON.stringify(menu)})`);
+    }
+    // A lower-access mount left alone past its watchdog's grace keeps its document: one ticket, no notice.
+    // Watched until 4.5 s after it mounted: no second ticket, no notice.
+    await until(async () => linkTickets.length > 1 || await linksView.evaluate(() => !!document.querySelector('[data-af-frame-stopped]')), (bad) => bad === true, Math.max(0, 4500 - (Date.now() - linksAt)));
+    const idle = { tickets: linkTickets.length, notice: await linksView.evaluate(() => document.querySelector('[data-af-frame-stopped]')?.textContent ?? null) };
+    check(idle.tickets === 1 && idle.notice === null, `a lower-access mount left alone keeps its document (${JSON.stringify(idle)})`);
+  } finally { await secure.close(); }
 } finally {
   await browser.close();
   server.stop();

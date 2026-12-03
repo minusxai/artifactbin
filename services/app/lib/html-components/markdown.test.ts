@@ -126,3 +126,27 @@ it('draws quotes and lists with the browser indent a doc editor uses, and code w
  expect(el.querySelector('pre code')?.className).toMatch(/^language-/);
  expect(table.width).toBe('fit-content');expect(table.maxWidth).toBe('100%');expect(el.querySelector('button')!.textContent).toBe('Copy code');
 });
+it('a host showing it at another access turns images off (shown as typed, no warning) or picks each image\'s address, never the source behind its back',async()=>{
+ const warn=vi.spyOn(console,'warn').mockImplementation(()=>{});
+ const source='Chart: ![Revenue](https://img.example/r.png) and ![Map](/a/MAP123/raw)';
+ const off=document.createElement('af-markdown') as AfMarkdown; off.setAttribute('images','off'); off.textContent=source; document.body.append(off);
+ expect(off.querySelector('img')).toBeNull(); expect(off.querySelector('p')?.textContent).toBe(source); expect(off.images).toBe(false); expect(warn).not.toHaveBeenCalled();
+ off.images=true; expect(off.querySelectorAll('img')).toHaveLength(2);
+ // The host's rule: one address fetched its own way, one refused (its alt text, no src), one failing (none either).
+ const asked:string[]=[];
+ const ruled=document.createElement('af-markdown') as AfMarkdown;
+ ruled.imageAddress=src=>{asked.push(src);return src.startsWith('https://')?Promise.resolve('blob:fetched-at-access'):null;};
+ ruled.source=source; document.body.append(ruled);
+ // Before the rule answers, no image has an address.
+ expect([...ruled.querySelectorAll('img')].map(img=>img.getAttribute('src'))).toEqual([null,null]);
+ await vi.waitFor(()=>expect(ruled.querySelector('img')?.getAttribute('src')).toBe('blob:fetched-at-access'));
+ expect([...ruled.querySelectorAll('img')].map(img=>[img.getAttribute('src'),img.alt])).toEqual([['blob:fetched-at-access','Revenue'],[null,'Map']]);
+ expect(asked).toEqual(['https://img.example/r.png','/a/MAP123/raw']);
+ ruled.imageAddress=()=>Promise.reject(new Error('refused'));
+ await new Promise(resolve=>setTimeout(resolve,0));
+ expect([...ruled.querySelectorAll('img')].map(img=>img.getAttribute('src'))).toEqual([null,null]);
+ // Set before the element upgrades, the rule still applies.
+ const early=document.createElement('div'); early.innerHTML='<af-markdown></af-markdown>';
+ const pending=early.firstElementChild as AfMarkdown&{imageAddress:unknown}; pending.imageAddress=()=>null; pending.source=source; document.body.append(early);
+ expect([...pending.querySelectorAll('img')].map(img=>img.getAttribute('src'))).toEqual([null,null]);
+});

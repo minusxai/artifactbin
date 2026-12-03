@@ -3,7 +3,9 @@
  *   images; raw HTML and a refused link or image show as typed (refusals: one console.warn).
  * Usage: import '@afbin/markdown';  (registers the tags; this .ts is the readable contract)
  * Props: source (property wins over the source attribute, then the initial text);
- *   copy-controls="false" drops the copy buttons. Emits no events.
+ *   copy-controls="false" drops the copy buttons; images="off" shows image syntax as typed;
+ *   imageAddress (property) picks each image's src: a string, null to draw none (its alt
+ *   text), or a Promise of either (a host fetching at another access). Emits no events.
  * Examples:
  *   <af-markdown>## Notes\n- one\n- two</af-markdown>
  * Rules: a newline is a line break; links: http(s), mailto, tel, relative (bare: a scheme or
@@ -18,14 +20,19 @@ import { registerComponent } from './register-component';
  * (./markdown-styles), the same sheet docs use; copy controls overlay code without changing
  * its layout.
  * Property source takes precedence over the source attribute, then initial literal text. */
-export interface MarkdownContract { source: string; copyControls: boolean }
-import { parse, renderHtml, type Refusal } from '../markdown/display';
+export interface MarkdownContract { source: string; copyControls: boolean; images: boolean;
+  imageAddress: ImageAddress | null }
+/** An image's src as the host decides it: null, a rejection or a throw draw no image. */
+export type ImageAddress = (src: string) => string | null | Promise<string | null>;
+import { parse, renderHtml, renderHtmlAsync, type Refusal } from '../markdown/display';
 import { MARKDOWN_CSS, MARKDOWN_ROOT } from './markdown-styles';
 let nextHeadingScope = 0;
 /** Only generated output is replaced; the host remains the authored identity. */
 export class AfMarkdown extends HTMLElement implements MarkdownContract {
- static observedAttributes = ['source','copy-controls'];
+ static observedAttributes = ['source','copy-controls','images'];
  private value: string | undefined;
+ private address: ImageAddress | null = null;
+ private renders = 0;
  private literalSource = "";
  private output: HTMLDivElement | undefined;
  private scope = `af-markdown-${++nextHeadingScope}`;
@@ -34,8 +41,15 @@ export class AfMarkdown extends HTMLElement implements MarkdownContract {
  get copyControls(): boolean { return this.getAttribute('copy-controls') !== 'false'; }
 set copyControls(value: boolean) { if(value)this.removeAttribute('copy-controls');
    else this.setAttribute('copy-controls','false'); }
+ get images(): boolean { return this.getAttribute('images') !== 'off'; }
+ set images(value: boolean) { if(value)this.removeAttribute('images');
+   else this.setAttribute('images','off'); }
+ get imageAddress(): ImageAddress | null { return this.address; }
+ set imageAddress(value: ImageAddress | null) {
+   this.address=typeof value==='function'?value:null; this.render(); }
  connectedCallback(): void {
-for(const key of ['source','copyControls'] as const)if(Object.prototype.hasOwnProperty.call(this,
+for(const key of ['source','copyControls','images','imageAddress'] as const)if(
+    Object.prototype.hasOwnProperty.call(this,
     key)){const value=this[key];delete (this as unknown as Record<string,unknown>)[key];
     Object.assign(this,{[key]:value});}
 if(!this.output) { this.literalSource=[...this.childNodes].filter(node=>node.nodeType===3).map(
@@ -48,11 +62,19 @@ if(!this.output) { this.literalSource=[...this.childNodes].filter(node=>node.nod
  attributeChangedCallback(): void { this.render(); }
  private render(): void {
   if(!this.output) return;
-  const refused: Refusal[]=[];
-  this.output.innerHTML=renderHtml(parse(this.source,{images:true,onRefused:refusal=>{
-    refused.push(refusal);}}));
+  const refused: Refusal[]=[], images=this.images, address=this.address, at=++this.renders;
+  const doc=parse(this.source,{images,onRefused:refusal=>{
+    if(images||refusal.kind!=='image')refused.push(refusal);}});
   if(refused.length) console.warn(`af-markdown shows as typed: ${refused.map(refusal=>
     refusal.source).join(', ')}`);
+  // With the host's rule, the text first (no image yet), then each image as the rule answers.
+  this.show(renderHtml(doc,address?{imageAddress:()=>null}:{}));
+  if(address)void renderHtmlAsync(doc,{imageAddress:address}).then(html=>{
+    if(at===this.renders)this.show(html);});
+ }
+ private show(html: string): void {
+  if(!this.output) return;
+  this.output.innerHTML=html;
 this.output.querySelectorAll<HTMLElement>('[data-mx-markdown-heading]').forEach(heading=>{
     heading.id=`${this.id || this.scope}-heading-${heading.dataset.mxMarkdownHeading}`;});
 if(this.copyControls)this.output.querySelectorAll('pre').forEach(pre=>{const code=pre.querySelector(

@@ -100,14 +100,17 @@ function each(node: MarkdownNode, visit: (node: MarkdownNode) => void): void {
   for (const child of node.content ?? []) each(child, visit);
 }
 
-/** As renderHtml, with an image-address function that may be asynchronous: each distinct source is asked once. */
+/** As renderHtml, with an image-address function that may be asynchronous: each distinct source is asked once; one it
+ * refuses (null) or that fails draws no image. */
 export async function renderHtmlAsync(doc: MarkdownDoc, options: AsyncRenderOptions = {}): Promise<string> {
   const { imageAddress, ...rest } = options;
   if (!imageAddress) return renderHtml(doc, rest);
   const sources: string[] = [];
   each(doc, node => { if (node.type === 'image' && !sources.includes(String(node.attrs?.src ?? ''))) sources.push(String(node.attrs?.src ?? '')); });
-  const addresses = new Map(await Promise.all(sources.map(async src => [src, await imageAddress(src)] as const)));
-  return renderHtml(doc, { ...rest, imageAddress: src => addresses.get(src) ?? src });
+  const asked = async (src: string): Promise<string | null> => { try { return await imageAddress(src); } catch { return null; } };
+  const addresses = new Map(await Promise.all(sources.map(async src => [src, await asked(src)] as const)));
+  // Refused (null) or failed: no image, never the source as written.
+  return renderHtml(doc, { ...rest, imageAddress: src => addresses.get(src) ?? null });
 }
 
 const inlineText = (nodes: readonly MarkdownNode[] = []): string => nodes.map(node =>

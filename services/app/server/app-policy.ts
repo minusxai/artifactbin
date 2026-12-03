@@ -79,6 +79,14 @@ function ancestorsAt(url: URL, shell: boolean): readonly string[] {
 }
 
 /**
+ * Whether `origin` (a framing page's, from its Referer) is one of the trusted embedders the app page at `url` lets frame
+ * it (`ancestorsAt`): the one way another origin's frame may hold an app answer (./framed-navigation).
+ */
+export function embedderMayFrame(url: URL, origin: string | null, shell: boolean): boolean {
+  return origin !== null && embedTrustedOrigins().includes(origin) && ancestorsAt(url, shell).includes(origin);
+}
+
+/**
  * The policy the app page (or, `shell`, the custom shell's screen) at `url` carries. Only the development socket joins
  * connect-src; production uses the policy unchanged. The socket is on the host the page was addressed by (`pageOrigin`:
  * forwarded host and protocol first), because Vite's client dials the host its module loaded from: a server-browser

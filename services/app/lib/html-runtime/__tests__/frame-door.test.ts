@@ -56,6 +56,17 @@ describe('the door keeps region sessions out of the author\'s reach', () => {
   const session = { kind: 'region-session', regionId: 'r1', regionKind: 'rich', clientId: 7, state: new Uint8Array([1, 2, 3]), seq: 1 };
   const settle = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
 
+  it('answers the page\'s probe after a load with `here`, to the page alone, and never an author\'s forgery of one', () => {
+    const f = frame();
+    const here = () => f.parentPosts.filter(([message]) => (message as { payload?: { kind?: string } }).payload?.kind === 'here');
+    f.dispatch({ type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'probe' } }, { trusted: false });
+    f.dispatch({ type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'probe' } }, { source: f.win });
+    f.dispatch({ type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'probe' } }, { origin: 'https://evil.example' });
+    expect(here()).toEqual([]);
+    f.dispatch({ type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'probe' } });
+    expect(here()).toEqual([[{ type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'here' } }, APP]]);
+  });
+
   it('no author listener ever sees an envelope or its key, and forged region messages never reach the editor', async () => {
     const f = frame();
     const seenByAuthor: unknown[] = [];

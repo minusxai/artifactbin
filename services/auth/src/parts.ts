@@ -431,9 +431,9 @@ function tokenFitsRequest(token: { audience?: string; scope?: string }, request:
   if (!token.audience) return true;
   const origins = acceptedOriginsOf(request, o.trustedHops ?? 0, readEnv(o.env, 'APP__PUBLIC_BASE_URL'), aliasOriginsOf(o));
   const path = new URL(request.url).pathname;
-  // These app-origin read adapters are part of the artifacts API even though their URLs
-  // live beside the reader. Never admit the bearer to arbitrary UI or pages-host paths.
-  const artifactRead = /^\/a\/[A-Za-z0-9_-]+\/(?:download|export)$/.test(path);
+  // These app-origin read adapters (a document's own bytes, its download and its image) are part of the artifacts API
+  // even though their URLs live beside the reader. Never admit the bearer to arbitrary UI or pages-host paths.
+  const artifactRead = /^\/a\/[A-Za-z0-9_-]+\/(?:raw|download|export)$/.test(path);
   return (path === '/api' || path.startsWith('/api/') || artifactRead) && origins.some((origin) => token.audience === `${origin}/api`) && (token.scope?.split(/\s+/).includes('artifacts') ?? false);
 }
 

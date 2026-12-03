@@ -48,11 +48,14 @@ export interface ParseOptions {
 /** A caller's name for a kind of link (a person mention, a session mention), written as `data-mx-link`. */
 export type LinkClassifier = (href: string) => string | null;
 export interface RenderOptions {
-  /** What goes in `<img src>` for an image's source; without one, the source as written. */
-  imageAddress?: (src: string) => string;
+  /**
+   * What goes in `<img src>` for an image's source; without one, the source as written. null: the image is not drawn
+   * (an `<img>` with its alt text and no src), so a caller may refuse one.
+   */
+  imageAddress?: (src: string) => string | null;
   classifyLink?: LinkClassifier;
 }
 export interface AsyncRenderOptions extends Omit<RenderOptions, 'imageAddress'> {
-  /** May be asynchronous; each distinct source is asked for once. */
-  imageAddress?: (src: string) => string | Promise<string>;
+  /** May be asynchronous; each distinct source is asked for once. null, or a failure, draws no image. */
+  imageAddress?: (src: string) => string | null | Promise<string | null>;
 }

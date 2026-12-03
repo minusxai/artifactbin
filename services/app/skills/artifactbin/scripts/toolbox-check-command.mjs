@@ -108,7 +108,7 @@ export async function checkCommand({values, positionals}, options = {}) {
     const requester = body => client.request('/api/browser-sessions',
       {method: 'POST', body, safeToRepeat: body.op === 'status'});
     // The page source first: it picks deck viewports and warms the linked datasets (5 s cap).
-    const html = await pageSource(client, id), viewports = sized(html);
+    const {html, failure: unreadSource} = await pageSource(client, id), viewports = sized(html);
     const run = async (file, who) => {
       const found = await checkHosted({
         target: '/a/' + id,
@@ -154,6 +154,9 @@ export async function checkCommand({values, positionals}, options = {}) {
     // A linked dataset the page never reads means its numbers are hand-typed: not a pass.
     const unread = unreadDatasets(html, result.checks);
     if (unread.length) Object.assign(result, {smokePassed: false, unreadDatasets: unread});
+    // A source the server refused leaves its datasets unchecked: said, and not a pass.
+    if (unreadSource) Object.assign(result, {unreadSource},
+      unreadSource.code === 'timeout' ? {} : {smokePassed: false});
     // A clean pass ends on the reply facts; those beyond the run come from the page.
     if (result.smokePassed) result.reply = await replyFacts(client, server, id, html);
     // A deck's slide image links for the reply.

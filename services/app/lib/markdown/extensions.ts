@@ -65,8 +65,10 @@ export interface MarkdownEditorOptions {
   images?: boolean;
   /** As renderHtml's: written as `data-mx-link` on the link. */
   classifyLink?: LinkClassifier;
-  /** As renderHtml's, and may be asynchronous: the image shows once the address is known. */
-  imageAddress?: (src: string) => string | Promise<string>;
+  /** As renderHtml's, and may be asynchronous: the image shows once the address is known; null or a failure, never. */
+  imageAddress?: (src: string) => string | null | Promise<string | null>;
+  /** Each image's view registers its redraw (returning the unregister): a caller whose address rule changed calls them. */
+  watchImages?: (redraw: () => void) => () => void;
 }
 
 const LISTS = new Set(['bulletList', 'orderedList', 'taskList']);
@@ -210,7 +212,7 @@ const TableNodes = [
   tableNode('tableCell', 'td'),
 ];
 
-function imageNode(address: MarkdownEditorOptions['imageAddress']) {
+function imageNode(address: MarkdownEditorOptions['imageAddress'], watch: MarkdownEditorOptions['watchImages']) {
   return Node.create({
     name: 'image',
     inline: true,
@@ -218,17 +220,22 @@ function imageNode(address: MarkdownEditorOptions['imageAddress']) {
     atom: true,
     draggable: true,
     addAttributes: () => ({ src: { default: null }, alt: { default: '' }, title: { default: null } }),
-    parseHTML: () => [{
-      tag: 'img[src]',
+    // `data-af-src`: the source as written, beside a src the caller's rule changed or refused (renderHTML), so an image
+    // copied and pasted within the field keeps its source; it is admitted as a src is.
+    parseHTML: () => ['data-af-src', 'src'].map((name) => ({
+      tag: `img[${name}]`,
       getAttrs: (element: HTMLElement) => {
-        const src = element.getAttribute('src') ?? '';
+        const src = element.getAttribute(name) ?? '';
         return imageAllowed(src) ? { src, alt: element.getAttribute('alt') ?? '', title: element.getAttribute('title') } : false;
       },
-    }],
+    })),
     renderHTML: ({ node }) => {
       const src = String(node.attrs.src ?? '');
-      const shown = !imageAllowed(src) ? null : address ? address(src) : src;
-      return ['img', { src: typeof shown === 'string' ? shown : null, alt: node.attrs.alt ?? '', title: node.attrs.title, loading: 'lazy' }];
+      const allowed = imageAllowed(src);
+      let shown: ReturnType<NonNullable<typeof address>> | null = allowed ? src : null;
+      if (allowed && address) { try { shown = address(src); } catch { shown = null; } }
+      const drawn = typeof shown === 'string' ? shown : null;
+      return ['img', { src: drawn, ...(allowed && drawn !== src ? { 'data-af-src': src } : {}), alt: node.attrs.alt ?? '', title: node.attrs.title, loading: 'lazy' }];
     },
     addNodeView: () => (address ? ({ node }) => {
       const img = document.createElement('img');
@@ -240,13 +247,20 @@ function imageNode(address: MarkdownEditorOptions['imageAddress']) {
         img.setAttribute('loading', 'lazy');
         if (src === shownSource) return;
         shownSource = src;
-        if (!imageAllowed(src)) { img.removeAttribute('src'); return; }
-        const shown = address(src);
-        if (typeof shown === 'string') img.setAttribute('src', shown);
-        else void shown.then(value => { if (shownSource === src) img.setAttribute('src', value); }, () => undefined);
+        // Nothing of the previous source stays while this one's address is asked for.
+        img.removeAttribute('src');
+        if (!imageAllowed(src)) return;
+        const draw = (value: string | null) => { if (shownSource === src && typeof value === 'string') img.setAttribute('src', value); };
+        let shown: ReturnType<typeof address>;
+        try { shown = address(src); } catch { return; }
+        if (shown === null || typeof shown === 'string') draw(shown);
+        else void shown.then(draw, () => undefined);
       };
+      let current = node;
       show(node);
-      return { dom: img, update: (next: PMNode) => { if (next.type !== node.type) return false; show(next); return true; } };
+      // The caller's rule changed: every image is asked for again.
+      const unwatch = watch?.(() => { shownSource = null; show(current); });
+      return { dom: img, update: (next: PMNode) => { if (next.type !== node.type) return false; current = next; show(next); return true; }, destroy: () => unwatch?.() };
     } : null),
   });
 }
@@ -304,7 +318,7 @@ export function markdownExtensions(options: MarkdownEditorOptions = {}): AnyExte
       },
     }),
     ...TableNodes,
-    ...(images ? [imageNode(options.imageAddress)] : []),
+    ...(images ? [imageNode(options.imageAddress, options.watchImages)] : []),
     MarkdownBehaviour,
   ];
 }

@@ -81,6 +81,7 @@ async function compile():Promise<HtmlRuntimeAssets>{
  const {apolloPath,readerPath,chromePath,portableEnginePath,morphPath,nativeRegionsPath,nativeMarkdownPath,collabPath,statePath}=RUNTIME_MODULE_PATHS;
  const entry=`import {installHtmlReaderCommands} from ${JSON.stringify(fileURLToPath(new URL('./bridge/reader.ts',import.meta.url)))};
 import {openFrameDoor} from ${JSON.stringify(fileURLToPath(new URL('./frame-door.ts',import.meta.url)))};
+import {guardFrameLinks} from ${JSON.stringify(fileURLToPath(new URL('./frame-link-guard.ts',import.meta.url)))};
 import {installPageFetch} from ${JSON.stringify(fileURLToPath(new URL('./page-fetch.ts',import.meta.url)))};
 import {startNativeHtmlTableScroll} from ${JSON.stringify(fileURLToPath(new URL('./table-scroll.ts',import.meta.url)))};
 import {restoreReadingPlace} from ${JSON.stringify(fileURLToPath(new URL('./reading-place.ts',import.meta.url)))};
@@ -128,7 +129,8 @@ const map=document.createElement('script');if(platformNonce)map.nonce=platformNo
 // goes through its fetch door (config.connect), before any author script runs (./page-fetch).
 installPageFetch(window,config.files,!config.offline&&Array.isArray(config.connect)&&config.connect.length?{pageId:config.pageId,origins:config.connect}:undefined);
 if(config.offline&&window.parent===window){void import(reader).then(module=>module.startPortableDocument(window,config.publishOrigin)).catch(()=>document.documentElement.setAttribute('data-af-connection','unavailable'));}
-if(live){installHtmlReaderCommands(window,config.appOrigin);openFrameDoor(window,config.appOrigin,()=>import(reader));}`;
+// The link guard before any author script, so its listeners come first (./frame-link-guard); the door tells it what the host attached.
+if(live){installHtmlReaderCommands(window,config.appOrigin);const links=guardFrameLinks(window,config.appOrigin);openFrameDoor(window,config.appOrigin,()=>import(reader),links.attach);}`;
  const core=await bundled({stdin:{contents:entry,resolveDir:process.cwd(),loader:'ts'},format:'iife'},'HTML core is empty');
  return {core,systems:htmlSystemsCss(HTML_SYSTEM_NAMES),...guarded,...RUNTIME_MODULE_PATHS,host,hostComments,hostCode};
 }

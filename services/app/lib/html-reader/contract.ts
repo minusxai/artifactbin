@@ -150,6 +150,8 @@ export interface FrameBridgeAttach {
 /** Page → frame. */
 export type FrameBridgeParentPayload =
   | FrameBridgeAttach
+  /** Unkeyed, after the frame's load event: does the frame still hold a document of this origin? Answered `here`. */
+  | { kind: 'probe' }
   | {kind:'upload-context';context:UploadContext}
   /** The live inputs the controller reads (`editId()`, `initialSource()`), when the page learns newer ones. */
   | { kind: 'context'; editId: string; source: string | null }
@@ -174,6 +176,8 @@ export type FrameBridgeParentPayload =
 /** Frame → page. `hello` is the one unkeyed payload: the door is open and the page may attach. */
 export type FrameBridgeFramePayload =
   | { kind: 'hello' }
+  /** The door's answer to the page's `probe` (unkeyed): the frame still holds this document (lib/html-reader/frame-session). */
+  | { kind: 'here' }
   /** The controller runs; `nonce` is what its events carry. */
   | { kind: 'ready'; nonce: string; urlValues?: string }
   | { kind: 'event'; event: unknown }
