@@ -13,7 +13,7 @@ import { render } from '../../__tests__/helpers';
 import { CommentMarkdown } from '../CommentMarkdown';
 import { CommentFoldingBody } from '../CommentFoldingBody';
 import { firstLine, previewText } from '../AnnotationPreview';
-import { CommentDocument, loadCommentDisplay } from '../comment-display';
+import { CommentDocument, CommentImageSource, loadCommentDisplay } from '../comment-display';
 
 afterEach(() => { vi.restoreAllMocks(); });
 
@@ -72,6 +72,24 @@ describe('once loaded', () => {
       ['mine', '/a/abc123XYZ/raw'],
       ['here', `/a/doc1/assets?u=${encodeURIComponent('/files/a.png')}`],
     ]);
+  });
+
+  it('read at another access (an acting view), shows each image only once read through it, never at its own address', async () => {
+    await loadCommentDisplay();
+    const asked: string[] = [];
+    let release!: () => void;
+    const ready = new Promise<void>((resolve) => { release = resolve; });
+    const source = async (url: string) => { asked.push(url); await ready; return url.includes('raw') ? 'blob:mine' : url.includes('refused') ? null : '/assets/c1.png'; };
+    render(() => <CommentDocument.Provider value="doc1"><CommentImageSource.Provider value={source}>
+      <CommentMarkdown label="Body" text="![chart](https://example.com/c.png) ![mine](ref:abc123XYZ) ![no](https://refused.test/x.png)" />
+    </CommentImageSource.Provider></CommentDocument.Provider>);
+    const body = screen.getByLabelText('Body');
+    // Before it has read them: each image with no address at all.
+    expect([...body.querySelectorAll('img')].map((image) => image.getAttribute('src'))).toEqual([null, null, null]);
+    await waitFor(() => expect(asked).toHaveLength(3));
+    expect(asked).toEqual([`/a/doc1/assets?u=${encodeURIComponent('https://example.com/c.png')}`, '/a/abc123XYZ/raw', `/a/doc1/assets?u=${encodeURIComponent('https://refused.test/x.png')}`]);
+    release();
+    await waitFor(() => expect([...body.querySelectorAll('img')].map((image) => [image.getAttribute('alt'), image.getAttribute('src')])).toEqual([['chart', '/assets/c1.png'], ['mine', 'blob:mine'], ['no', null]]));
   });
 
   it('shows refused links and images, images with no document to route through, and raw HTML as typed', async () => {

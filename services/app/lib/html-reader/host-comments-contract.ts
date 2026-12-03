@@ -3,6 +3,7 @@
  * a document with `comments: true` (solid/document/browser-host-comments, built by
  * lib/html-runtime/build-portable-chrome.server), and what it gets back. Types only: neither side bundles the other.
  */
+import type { ActingRole } from '@artifactbin/contracts/acting';
 import type { FrameBridgeParent } from './frame-bridge/parent';
 
 export type HostMode = 'light' | 'dark';
@@ -29,6 +30,11 @@ export interface HostCommentsOptions {
   mode: HostMode | null;
   /** Publish this reader's presence and report the others (`af-document-presence`). */
   presence: boolean;
+  /**
+   * The acting role the document is shown at (contracts acting), or null for the reader's own access: every request,
+   * the stream and every image are then read at it, as the person (lib/artifact-backend acting-transport).
+   */
+  acting?: { group: string; role: ActingRole } | null;
   /** The document's stream announced a newer version, or a change to datasets it reads: the host module draws it. */
   followVersion(version: number, live: number): void;
   notifyData(datasets: string[]): void;

@@ -65,19 +65,27 @@ export interface LiveStreamOptions {
   onReconnect?: () => void;
   host?: LiveStreamHost;
   random?: () => number;
+  /**
+   * The source each (re)open uses for the door's address; absent, the browser's EventSource. A stream that must carry
+   * a header (an acting role: lib/artifact-backend acting-transport) brings its own, since an EventSource sends none.
+   */
+  source?: LiveSourceFactory;
 }
 
 export interface LiveStream {
   close(): void;
 }
 
-type Source = {
+/** The slice of an EventSource the stream drives. */
+export type LiveSource = {
   onopen: ((event: Event) => void) | null;
   onmessage: ((event: MessageEvent) => void) | null;
   onerror: ((event: Event) => void) | null;
   addEventListener(type: string, listener: (event: MessageEvent) => void): void;
   close(): void;
 };
+export type LiveSourceFactory = (url: string) => LiveSource;
+type Source = LiveSource;
 
 const buildObservers = new Set<(build: string) => void>();
 
@@ -109,6 +117,7 @@ function resumeUrl(url: string, cursor: string): string {
 export function openLiveStream(options: LiveStreamOptions): LiveStream {
   const host: LiveStreamHost | undefined = options.host ?? (typeof window === 'undefined' ? undefined : window);
   const EventSourceCtor = (globalThis as { EventSource?: new (url: string) => Source }).EventSource;
+  const sourceFor: LiveSourceFactory | null = options.source ?? (EventSourceCtor ? (url) => new EventSourceCtor(url) : null);
   let source: Source | null = null;
   let attempt = 0;
   let closed = false;
@@ -134,12 +143,12 @@ export function openLiveStream(options: LiveStreamOptions): LiveStream {
   };
 
   function open() {
-    if (closed || !EventSourceCtor) return;
+    if (closed || !sourceFor) return;
     clearTimeout(retry);
     retry = undefined;
     source?.close();
     const url = typeof options.url === 'function' ? options.url() : options.url;
-    const current = new EventSourceCtor(cursor ? resumeUrl(url, cursor) : url);
+    const current = sourceFor(cursor ? resumeUrl(url, cursor) : url);
     source = current;
     // `lastEvent` is NOT reset here: a reopen that hangs while connecting has heard nothing, and a
     // page coming back online must treat it as stale rather than as a live stream.

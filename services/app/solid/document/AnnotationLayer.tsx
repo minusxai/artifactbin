@@ -38,7 +38,7 @@ import { CommentRail } from './AnnotationRail';
 import { CommentImagesProvider } from './CommentImageAttach';
 import { createReplyDrafts } from './reply-drafts';
 import { PersonMentionProvider } from './PersonMention';
-import { CommentDocument } from './comment-display';
+import { CommentDocument, CommentImageSource } from './comment-display';
 import { connectFrameAnnotations } from './annotation-frame';
 import { createCommentLink } from './create-reader-discussion';
 import { createCommentDraft } from './annotation-draft';
@@ -128,6 +128,8 @@ function ConfirmDelete(props: { thread: boolean; remove: () => Promise<unknown>;
 
 export function AnnotationLayer(props: AnnotationLayerProps): JSX.Element {
   const backend = props.backend ?? createHttpBackend(props.id);
+  // A backend reading at another access than the browser's own (an acting view) shows every image through it.
+  const imageSource = backend.imageSource ? (url: string) => backend.imageSource!(url) : undefined;
   // A Solid prop getter notifies whenever its source does, even for an equal value. These memos
   // are the dependency list: an effect keyed on one runs on a real change.
   const railOpen = createMemo(() => props.railOpen);
@@ -277,7 +279,7 @@ export function AnnotationLayer(props: AnnotationLayerProps): JSX.Element {
       : { left: 0, top: topOffset(), width: width - railWidth() };
   });
 
-  return <CommentImagesProvider backend={backend} editId={() => props.editId}><PersonMentionProvider artifactId={props.id} backend={backend} revision={props.membershipRevision}><CommentDocument.Provider value={props.id}>
+  return <CommentImagesProvider backend={backend} editId={() => props.editId}><PersonMentionProvider artifactId={props.id} backend={backend} revision={props.membershipRevision}><CommentDocument.Provider value={props.id}><CommentImageSource.Provider value={imageSource}>
     <CommentsOffline.Provider value={backend.mode === 'offline'}>
       <style>{CAPTURE_CHROME_CSS}</style>
       <Show when={draft.capture.busy() && !draft.selection()}>
@@ -329,5 +331,5 @@ export function AnnotationLayer(props: AnnotationLayerProps): JSX.Element {
 
       <Show when={deleting()}>{(pending) => <ConfirmDelete thread={pending().thread} remove={() => threads.remove(pending().id)} onClose={() => setDeleting(null)} />}</Show>
     </CommentsOffline.Provider>
-  </CommentDocument.Provider></PersonMentionProvider></CommentImagesProvider>;
+  </CommentImageSource.Provider></CommentDocument.Provider></PersonMentionProvider></CommentImagesProvider>;
 }

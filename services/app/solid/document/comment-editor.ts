@@ -142,6 +142,11 @@ function typedInline(text: string): PMNode[] | null {
 /** An upload is the reader's own; any other source needs a document to be fetched through, so it is never shown. */
 const noImageAddress = (src: string): string | Promise<string> =>
   uploadAddress(src) ?? new Promise<string>(() => {});
+/** Each image's address read through `source`, never loaded as it is; with no document, only an upload is shown. */
+const imageThrough = (source: (url: string) => Promise<string | null>, artifactId: string | undefined) => (src: string): Promise<string | null> | null => {
+  const address = artifactId === undefined ? uploadAddress(src) : commentImageAddress(artifactId)(src);
+  return address ? source(address) : null;
+};
 export interface MentionQuery {
   from: number;
   to: number;
@@ -158,6 +163,8 @@ export function mountCommentEditor(
     onMention: (query: MentionQuery | null) => void;
     /** The document the comment is on: its images are shown through it. Without one, an image shows its alt only. */
     artifactId?: string;
+    /** Reads each image's app address at another access than the browser's own (./comment-display CommentImageSource). */
+    imageSource?: (url: string) => Promise<string | null>;
   },
 ) {
   let value = props.value();
@@ -198,7 +205,7 @@ export function mountCommentEditor(
       editor.extensionManager.schema = commentSchema;
       editor.schema = commentSchema;
     },
-    extensions: commentExtensions({ imageAddress: props.artifactId === undefined ? noImageAddress : commentImageAddress(props.artifactId) }),
+    extensions: commentExtensions({ imageAddress: props.imageSource ? imageThrough(props.imageSource, props.artifactId) : props.artifactId === undefined ? noImageAddress : commentImageAddress(props.artifactId) }),
     content: initialDoc.toJSON(),
     onTransaction: ({ transaction }) => {
       if (transaction.docChanged) publish();

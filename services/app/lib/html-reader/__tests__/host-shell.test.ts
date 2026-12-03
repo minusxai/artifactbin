@@ -8,7 +8,7 @@
  * (what a same-origin `credentials: 'same-origin'` request carries); the framed document's side of the bridge is
  * played by messages from the frame's window on the document's origin, as its door sends them.
  */
-import { JSDOM } from 'jsdom';
+import { JSDOM, VirtualConsole } from 'jsdom';
 import { storePolicy } from '@/__tests__/artifact-fixtures';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { attachActor } from '@artifactbin/utils';
@@ -56,8 +56,8 @@ const session = (who: { userId: string | null; email: string | null } | null): A
   who?.userId ? { credential: 'session', sessionId: `host-${who.userId}`, userId: who.userId, email: who.email ?? '', emailVerified: true } : null;
 
 /** A host page at `origin` whose same-origin requests are the app server's, carrying `reader`'s session. */
-function hostPage(reader: Actor | null, origin = APP) {
-  const dom = new JSDOM('<!doctype html><html><body><main id="host"></main></body></html>', { url: `${origin}/shell` });
+function hostPage(reader: Actor | null, origin = APP, virtualConsole?: VirtualConsole) {
+  const dom = new JSDOM('<!doctype html><html><body><main id="host"></main></body></html>', { url: `${origin}/shell`, ...(virtualConsole ? { virtualConsole } : {}) });
   const win = dom.window as unknown as Window & typeof globalThis;
   win.fetch = (async (input: string | URL, init?: RequestInit) => {
     const request = new Request(new URL(String(input), APP), init);
@@ -326,18 +326,61 @@ describe('a host page showing the document at a lower role (contracts acting)', 
     expect(plain.acting).toBeNull();
     expect(sent.map(({ acting }) => acting)).toEqual([null]);
     plain.destroy();
-    // A header the server cannot apply (a group out of reach), a malformed one, and comments, which do not act: refused.
+    // A header the server cannot apply (a group out of reach) and a malformed one: refused.
     for (const acting of [{ group: 'nope', role: 'member' }, { group: 'bad id', role: 'member' }, { group: group.id, role: 'editor' }]) {
       const refused = await mountDocument(container, { id: w.privatePage, acting: acting as never }, win).catch((error: unknown) => error);
       expect((refused as HostShellError).code, JSON.stringify(acting)).toBe('acting_invalid');
     }
-    const withComments = await mountDocument(container, { id: w.privatePage, comments: true, acting: { group: group.id, role: 'member' } }, win).catch((error: unknown) => error);
-    expect((withComments as HostShellError).code).toBe('acting_invalid');
+    // With comments, the discussion is handed the same acting (its module reads at it: solid/document host-comments test).
+    let handed: HostCommentsOptions | null = null;
+    const withComments = await mountDocument(container, { id: w.privatePage, comments: true, acting: { group: group.id, role: 'member' } }, win, {
+      loadComments: async () => ({ stylesheet: '', mountHostComments: (options) => { handed = options; return { open() {}, close() {}, setMode() {}, destroy() {} }; } }),
+    });
+    await expect.poll(() => handed).not.toBeNull();
+    expect(handed!.acting).toEqual({ group: group.id, role: 'member' });
+    withComments.destroy();
     // A document the person reads, refused at that access: told apart from one they may not read at all.
     win.fetch = (async () => Response.json({ error: 'not_found', acting_role: 'member' }, { status: 403 })) as typeof fetch;
     const lowered = await mountDocument(container, { id: w.privatePage, acting: { group: group.id, role: 'member' } }, win).catch((error: unknown) => error);
     expect((lowered as HostShellError).code).toBe('acting_refused');
     expect(container.querySelector('iframe')).toBeNull();
+  });
+});
+
+describe('an acting mount\'s containment', () => {
+  it('opens nothing and leaves nothing by itself unless the host opts in, and follows no link read at the role at the person\'s own access', async () => {
+    const w = world();
+    const group = await createGroup(w.owner.userId!, { handle: `host_contain_${Date.now().toString(36)}`, name: 'Contained' });
+    const acting = { group: group.id, role: 'member' as const };
+    // jsdom does not load another document: each load the page starts is reported here instead.
+    const assigned: string[] = [], virtualConsole = new VirtualConsole();
+    virtualConsole.on('jsdomError', (error) => { if (/navigation/i.test(error.message)) assigned.push('load'); });
+    const { win, container } = hostPage(session(w.owner), APP, virtualConsole);
+    const opened: unknown[][] = [];
+    win.open = ((...args: unknown[]) => { opened.push(args); return null; }) as Window['open'];
+    const mounted = await mountDocument(container, { id: w.privatePage, acting }, win);
+    expect([mounted.popups, mounted.topNavigation]).toEqual([false, false]);
+    expect(mounted.frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-downloads');
+    const frameWindow = mounted.frame.contentWindow!;
+    const answers: unknown[] = [];
+    frameWindow.postMessage = ((data: unknown) => { answers.push(data); }) as Window['postMessage'];
+    const heard: Array<[string, string]> = [];
+    for (const name of ['af-document-open', 'af-document-navigate']) container.addEventListener(name, (event) => heard.push([name, (event as CustomEvent<{ path: string }>).detail.path]));
+    const ask = (href: string, newTab: boolean) => win.dispatchEvent(new win.MessageEvent('message', { data: { type: STORY_NAVIGATE_MESSAGE, href, newTab }, origin: mounted.origin, source: frameWindow }));
+    for (const href of ['/a/B/download', '/a/B/export?format=pdf', '/a/B/raw', '/api/artifacts/B', '/a/B']) { ask(href, true); ask(href, false); }
+    // The host hears every one and may take it; left to the page, only the document itself is opened or loaded.
+    expect(heard.filter(([name]) => name === 'af-document-open').map(([, path]) => path)).toEqual(['/a/B/download', '/a/B/export?format=pdf', '/a/B/raw', '/api/artifacts/B', '/a/B']);
+    expect(heard.filter(([name]) => name === 'af-document-navigate').map(([, path]) => path)).toEqual(['/a/B/download', '/a/B/export?format=pdf', '/a/B/raw', '/api/artifacts/B', '/a/B']);
+    expect(opened).toEqual([[`${APP}/a/B`, '_blank', 'noopener']]);
+    expect(assigned).toEqual(['load']);
+    // Every one was answered, so the frame's own fallback never opens it either.
+    expect(answers).toHaveLength(10);
+    mounted.destroy();
+    // The host opts back in explicitly.
+    const open = await mountDocument(container, { id: w.privatePage, acting, popups: true, topNavigation: true }, win);
+    expect([open.popups, open.topNavigation]).toEqual([true, true]);
+    expect(open.frame.getAttribute('sandbox')).toBe(FRAME_SANDBOX);
+    open.destroy();
   });
 });
 

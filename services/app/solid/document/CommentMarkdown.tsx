@@ -6,12 +6,12 @@
  * plain links in a new tab, wraps code blocks in the comment code frame and swaps classified links for
  * PersonMention and the agent-session badge, inside this component's owner so their context and tooltips work.
  */
-import { createRenderEffect, useContext, type JSX } from 'solid-js';
+import { createRenderEffect, getOwner, runWithOwner, untrack, useContext, type JSX } from 'solid-js';
 import { insert } from 'solid-js/web';
 import { Tooltip } from '../ui/Tooltip';
 import { agentNameColor } from './agent-identity';
 import { PersonMention } from './PersonMention';
-import { CommentDocument, commentHtml } from './comment-display';
+import { CommentDocument, CommentImageSource, commentHtml, commentHtmlThrough } from './comment-display';
 
 // Inline code takes the paragraph's size (the mono face already reads smaller beside the sans body).
 const CODE_CLASS = 'break-all rounded-chip bg-raised px-1 py-0.5 font-mono text-fg';
@@ -63,13 +63,24 @@ function hydrateLinks(root: HTMLElement): void {
 /** Read-only rendering of the same Markdown format the comment box edits. */
 export function CommentMarkdown(props: { text: string; label?: string; class?: string }): JSX.Element {
   const artifactId = useContext(CommentDocument);
+  // Read at another access than the browser's own (./comment-display CommentImageSource): images once read through it.
+  const source = useContext(CommentImageSource);
   const root = <div data-markdown aria-label={props.label} class={`flex min-w-0 flex-col gap-2 font-sans leading-normal text-fg/90 ${props.class ?? ''}`} /> as HTMLDivElement;
+  const show = (html: string) => {
+    root.innerHTML = html;
+    dress(root);
+    hydrateLinks(root);
+  };
   createRenderEffect(() => {
-    const html = commentHtml(props.text, artifactId);
+    const text = props.text;
+    const html = commentHtml(text, artifactId, source);
     root.innerHTML = html ?? '';
     if (html === null) return;
     dress(root);
     hydrateLinks(root);
+    if (!source || artifactId === undefined || !root.querySelector('img')) return;
+    const owner = getOwner();
+    void commentHtmlThrough(text, artifactId, source).then((read) => { if (untrack(() => props.text) === text) runWithOwner(owner, () => show(read)); }, () => {});
   });
   return root;
 }

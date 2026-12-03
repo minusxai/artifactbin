@@ -62,3 +62,16 @@ export function parseActing(value: string): ActingRequest | null {
   return (ACTING_ROLES as readonly string[]).includes(role) ? { groupId: group, role: role as ActingRole } : null;
 }
 
+/**
+ * A document's doors beside the API that take the header, `/a/<id>/<door>`: an export, a download, a file's own bytes,
+ * the live stream and the frame a client reads after its ping, and the document's first-view asset door.
+ */
+const ACTING_DOCUMENT_DOORS = ['export', 'download', 'raw', 'events', 'events/frame', 'assets'] as const;
+const ACTING_PATH = new RegExp(`^/(?:api/|a/[A-Za-z0-9]+/(?:${ACTING_DOCUMENT_DOORS.join('|')})/?$)`);
+/**
+ * Where the header applies (a pathname): the API and the document doors above; every other address refuses it. A host
+ * showing a document at an acting role follows no link to one of these at the person's own access, which would read it
+ * as them in full.
+ */
+export const actingApplies = (pathname: string): boolean => ACTING_PATH.test(pathname);
+

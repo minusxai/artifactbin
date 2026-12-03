@@ -96,9 +96,13 @@ describe('mountDraft (/af/host.js)', () => {
     // Comments are the host's own on a draft, so they go with acting.
     const mounted = await mountDraft(container, { html, files: [], liveSql: true, comments: true, acting }, win);
     expect(mounted.acting).toEqual(acting);
-    expect([mounted.popups, mounted.frame.getAttribute('sandbox')]).toEqual([true, FRAME_SANDBOX]);
-    // Kept from opening windows itself: no popup permissions in its sandbox, and the mount says so.
-    const contained = await mountDraft(hostPage(session(owner)).container, { html, files: [], acting, popups: false }, win);
+    // Acting, it is contained unless the host opts in: no popups, no top navigation.
+    expect([mounted.popups, mounted.topNavigation, mounted.frame.getAttribute('sandbox')]).toEqual([false, false, 'allow-scripts allow-same-origin allow-forms allow-downloads']);
+    const open = await mountDraft(hostPage(session(owner)).container, { html, files: [], acting, popups: true, topNavigation: true }, win);
+    expect([open.popups, open.topNavigation, open.frame.getAttribute('sandbox')]).toEqual([true, true, FRAME_SANDBOX]);
+    open.destroy();
+    // Kept from opening windows itself (top navigation opted back in): no popup permissions in its sandbox, and the mount says so.
+    const contained = await mountDraft(hostPage(session(owner)).container, { html, files: [], acting, popups: false, topNavigation: true }, win);
     expect([contained.popups, contained.frame.getAttribute('sandbox')]).toEqual([false, 'allow-scripts allow-same-origin allow-forms allow-top-navigation-by-user-activation allow-downloads']);
     contained.destroy();
     // Nor leave by itself, its links carrying the query: the frame is told when it attaches.

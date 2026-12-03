@@ -56,11 +56,12 @@ container.addEventListener('af-document-comments', (event) => {
   panel.hidden = !shown || matchMedia('(max-width: 640px)').matches;
 });
 const phone = () => matchMedia('(max-width: 640px)').matches;
-// `#acting=<group id>:<role>` mounts the document viewed as that role in that group (no discussion while acting); with
-// `&search=<query>` also contained (no popups, no top navigation), its links carrying that query from the browser's menu.
-const acting = /^#acting=([^:&]+):(member|admin)(?:&search=([^&]+))?$/.exec(location.hash);
+// `#acting=<group id>:<role>` mounts the document viewed as that role in that group (contained by default: no popups, no
+// top navigation); with `&search=<query>` its links carry that query from the browser's menu; with `&comments=1` the
+// discussion is shown at that role too.
+const acting = /^#acting=([^:&]+):(member|admin)(?:&search=([^&]+))?(&comments=1)?$/.exec(location.hash);
 const lowered = acting?.[3] ? { popups: false, topNavigation: false, linkSearch: decodeURIComponent(acting[3]) } : {};
-const options = acting ? { id, title: 'Story', acting: { group: decodeURIComponent(acting[1]), role: acting[2] }, ...lowered } : { id, title: 'Story', comments: true, presence: true };
+const options = acting ? { id, title: 'Story', acting: { group: decodeURIComponent(acting[1]), role: acting[2] }, ...lowered, ...(acting[4] ? { comments: true } : {}) } : { id, title: 'Story', comments: true, presence: true };
 const doc = id ? await import('/af/host.js').then(({ mountDocument }) => mountDocument(container, options)) : null;
 window.hostDocument = doc;
 button.addEventListener('click', () => {

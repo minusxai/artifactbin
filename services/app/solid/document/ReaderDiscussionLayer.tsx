@@ -9,7 +9,7 @@ import { AnnotationLayer, type AnnotationLayerProps } from './AnnotationLayer';
 import type { DiscussionSelection, ReaderDiscussionProps } from './ReaderDiscussion';
 
 /** The props the layer takes exactly as the discussion's caller gives them, named once. */
-const LAYER_PROPS = ['id', 'canDeleteAny', 'editId', 'beforeComment',
+const LAYER_PROPS = ['id', 'backend', 'canDeleteAny', 'editId', 'beforeComment',
   'onOpenThreadChange', 'membershipRevision', 'topOffset', 'documentTopInset', 'railHost', 'frame'] as const satisfies readonly (keyof AnnotationLayerProps)[];
 
 export type LayerProps = Pick<AnnotationLayerProps, (typeof LAYER_PROPS)[number]>;

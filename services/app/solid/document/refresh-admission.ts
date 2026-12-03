@@ -5,16 +5,21 @@
 import { onCleanup } from 'solid-js';
 import type { DocumentAnswer } from '../pages/Document';
 
-export function documentAdmissionReader<T>(win: Window, id: string, apply: (page: T | null) => void): () => Promise<void> {
+/**
+ * `send`: the transport the reader reads through (lib/artifact-backend BackendTransport), else this window's `fetch`.
+ * `acting`: it reads at an acting role (contracts acting), so a refusal of that role (400, 403) is definitive too.
+ */
+export function documentAdmissionReader<T>(win: Window, id: string, apply: (page: T | null) => void, options: { send?: (path: string, init: RequestInit) => Promise<Response>; acting?: boolean } = {}): () => Promise<void> {
   const disposed = new AbortController();
   onCleanup(() => disposed.abort());
   let running: Promise<void> | undefined;
   let again = false;
   const readOnce = async (): Promise<{ page: T | null } | undefined> => {
     try {
-      const response = await win.fetch(`/api/page/artifact/${encodeURIComponent(id)}`, { credentials: 'same-origin', cache: 'no-store', signal: disposed.signal });
+      const path = `/api/page/artifact/${encodeURIComponent(id)}`, init: RequestInit = { credentials: 'same-origin', cache: 'no-store', signal: disposed.signal };
+      const response = await (options.send ? options.send(path, init) : win.fetch(path, init));
       if (response.ok) return { page: await response.json() as T };
-      if (response.status === 404) return { page: null };
+      if (response.status === 404 || (options.acting && (response.status === 400 || response.status === 403))) return { page: null };
     } catch { /* unreachable or aborted: keep the current projection */ }
     return undefined;
   };

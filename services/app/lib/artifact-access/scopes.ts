@@ -207,7 +207,10 @@ export const ownerScope = (actor: AccessActor): Scope => live(ownerPredicate(act
 export function policyReaderSql(user = '$13', token = '$14', acting?: { group: string; role: ActingReaderSql['role'] }): string {
   const groups = acting ? `${actingAudiencePredicate({user,...acting})} OR ${ACTING_GROUP_SHARE_PREDICATE(['viewer','commenter','editor'],{user,...acting})}`
     : `${groupMemberPredicate(user)} OR ${GROUP_SHARE_PREDICATE(['viewer','commenter','editor'],user)}`;
-  return `(artifacts.visibility<>'private' OR (artifacts.group_id IS NULL AND (artifacts.user_id=${user} OR (artifacts.user_id IS NULL AND artifacts.token_id=${token}))) OR ${groups}
+  // Acting, a token-owned row is not the reader's (`ownerPredicate`): only their own personal pages. The token's
+  // placeholder stays named, typed and inert, so the statement binds the same parameters either way.
+  const own = acting ? `artifacts.user_id=${user} OR (${token}::text IS NULL AND FALSE)` : `artifacts.user_id=${user} OR (artifacts.user_id IS NULL AND artifacts.token_id=${token})`;
+  return `(artifacts.visibility<>'private' OR (artifacts.group_id IS NULL AND (${own})) OR ${groups}
    OR EXISTS (SELECT 1 FROM artifact_shares policy_reader WHERE policy_reader.artifact_id=artifacts.id
      AND (policy_reader.user_id=${user} OR (policy_reader.user_id IS NULL AND
        policy_reader.email=(SELECT email FROM users WHERE id=${user})))))`;

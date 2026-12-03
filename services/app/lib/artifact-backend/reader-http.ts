@@ -2,36 +2,44 @@
 import {PRESENCE_EVENT,type PresenceFrame,type PresencePublication} from '@/lib/html-presence/contract';
 import {STORY_ANNOTATIONS_EVENT,STORY_DATA_EVENT,type ArtifactDataEvent,type ArtifactLiveEvent,type ArtifactVersionPing} from '@/lib/html-reader/contract';
 import {openDocumentStream} from './document-stream';
-import type {ArtifactHead,ReaderArtifactBackend} from './types';
+import type {ArtifactHead,BackendTransport,ReaderArtifactBackend} from './types';
 // The reader's reads ride out a restart without carrying the comment backend's retry listeners (./retrying).
 import {retryLazily} from '@/lib/http/retry-lazily';
 const retried=async(send:()=>Promise<Response>)=>(await retryLazily(send)).response;
 const JSON_HEADERS={'Content-Type':'application/json'};
-/** Anonymous mode is a read-only caller boundary, not account authorization. */
-export interface ReaderHttpOptions {anonymous?:boolean}
+/**
+ * Anonymous mode is a read-only caller boundary, not account authorization. `transport`: how every request and the
+ * stream reach the app (./types BackendTransport); absent, the browser's own.
+ */
+export interface ReaderHttpOptions {anonymous?:boolean; transport?:BackendTransport}
 export function createReaderHttpBackend(id:string,options:ReaderHttpOptions={}):ReaderArtifactBackend {
  const credentials=options.anonymous?'omit' as const:'same-origin' as const;
+ const transport=options.transport;
+ // Looked up at call time, never captured: a test or a page may replace `fetch` after this backend exists.
+ const send=(path:string,init?:RequestInit)=>transport?transport.fetch(path,init):init?fetch(path,init):fetch(path);
  const mine=`/api/my/artifacts/${id}`;
  return {
     unavailable:()=>null,
     async listAnnotations(status, options = {}) {
       const {readAnnotationPages} = await import('@/lib/annotations/pages');
-      return readAnnotationPages(`${mine}/annotations${status ? `?status=${status}` : ''}`, {...options,...(credentials==='omit'?{credentials}: {})});
+      return readAnnotationPages(`${mine}/annotations${status ? `?status=${status}` : ''}`, {...options,...(credentials==='omit'?{credentials}: {})}, transport?.fetch);
     },
 
     async load() {
-      const res = await retried(() => options.anonymous?fetch(mine,{credentials}):fetch(mine));
+      const res = await retried(() => options.anonymous?send(mine,{credentials}):send(mine));
       return res.ok ? ((await res.json()) as ArtifactHead) : null;
     },
     async publishPresence(input: PresencePublication) {
-      const response=await fetch(`/api/artifacts/${encodeURIComponent(id)}/presence`,{method:'POST',credentials,headers:JSON_HEADERS,body:JSON.stringify(input),keepalive:!input.visible});
+      const response=await send(`/api/artifacts/${encodeURIComponent(id)}/presence`,{method:'POST',credentials,headers:JSON_HEADERS,body:JSON.stringify(input),keepalive:!input.visible});
       if(!response.ok)return null;const body=await response.json() as {id?:unknown;colorId?:unknown};
       if(typeof body.id!=='string')return null;
       // An old server returns only id. Keep it usable without pretending it supplied account authority.
       return typeof body.colorId==='string'&&/^[a-f0-9]{64}$/.test(body.colorId)?{id:body.id,colorId:body.colorId}:body.id;
     },
     live(handlers, options) {
-      // Reconnecting, with a heartbeat watchdog and a catch-up on wake (lib/live-stream).
+      // Reconnecting, with a heartbeat watchdog and a catch-up on wake (lib/live-stream). A transport of its own reads
+      // the stream through its own source, never the browser's EventSource (which could not carry what it carries).
+      if(transport&&!transport.source)return ()=>{};
       const stream = openDocumentStream(id, {
         url: `/a/${id}/events${credentials==='omit'?'?anonymous=1':''}${options?.since ? `${credentials==='omit'?'&':'?'}since=${encodeURIComponent(options.since)}` : ''}`,
         onMessage: (data) => {
@@ -49,11 +57,11 @@ export function createReaderHttpBackend(id:string,options:ReaderHttpOptions={}):
         onWake: handlers.onWake,
         onError: handlers.onConnectionChange,
         onReconnect: handlers.onConnectionChange,
-      }, credentials==='omit');
+      }, credentials==='omit', transport?.source ? {key:transport.key,source:transport.source} : undefined);
       return () => stream.close();
     },
     async liveFrame() {
-      const r = await retried(() => fetch(`/a/${id}/events/frame`, { credentials }));
+      const r = await retried(() => send(`/a/${id}/events/frame`, { credentials }));
       return r.ok ? ((await r.json()) as ArtifactLiveEvent) : null;
     },
  };

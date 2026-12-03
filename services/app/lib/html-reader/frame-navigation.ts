@@ -10,7 +10,8 @@
  *
  *  · an app page (lib/http/app-pages: a static page, a profile) through the app's router;
  *  · anything else — another document, whose frame only the server draws — by a full load (`location.assign`), so
- *    back and forward cross documents as the browser's own history entries;
+ *    back and forward cross documents as the browser's own history entries; or, when the host gives `leave`, by it (a
+ *    host showing the document at an acting role decides each such load itself: ./host-shell);
  *  · a new tab the reader asked for (`newTab`), to any address: the host's `openTab` is asked first and may take it
  *    itself (false), else the page opens it (`noopener`) and this tab stays where it is;
  *  · from a contained frame, another site (`outside`, an absolute http(s) address on no origin of this page's): the
@@ -30,6 +31,8 @@ interface FrameNavigationOptions {
   openTab?: (path: string) => boolean;
   /** Another site, `href`, in a new tab or this one: false when the host took it itself. Absent, the page opens it. */
   openOutside?: (href: string, newTab: boolean) => boolean;
+  /** Any other app path in this tab (not an app page): the host's to load or not. Absent, `location.assign`. */
+  leave?: (path: string) => void;
 }
 
 /** The URL on this page's own origin a frame's `href` names, or null: it must be a root-relative path. */
@@ -51,7 +54,7 @@ function outsideNavigationTarget(win: Window, href: unknown): URL | null {
 }
 
 /** Listen for the frame's navigations; returns the disposer. */
-export function answerFrameNavigation({ win, frame, frameOrigin, navigate, openTab, openOutside }: FrameNavigationOptions): () => void {
+export function answerFrameNavigation({ win, frame, frameOrigin, navigate, openTab, openOutside, leave }: FrameNavigationOptions): () => void {
   const onMessage = (event: MessageEvent) => {
     if (event.source !== frame.contentWindow || event.origin !== frameOrigin) return;
     const data = event.data as Partial<StoryNavigateMessage> | null;
@@ -71,6 +74,7 @@ export function answerFrameNavigation({ win, frame, frameOrigin, navigate, openT
     const path = url.pathname + url.search + url.hash;
     if (data.newTab === true) { if (!openTab || openTab(path)) win.open(url.href, '_blank', 'noopener'); }
     else if (isAppPagePath(url.pathname)) navigate(path);
+    else if (leave) leave(path);
     else win.location.assign(url.href);
   };
   win.addEventListener('message', onMessage);

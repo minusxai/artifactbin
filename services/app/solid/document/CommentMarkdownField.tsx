@@ -4,13 +4,14 @@
  * Loaded on demand (see LazyCommentField) so readers who never compose a comment
  * never download ProseMirror; CommentMarkdown.tsx keeps the read-only rendering.
  */
-import { untrack, children as resolveChildren, createEffect, createSignal, For, onCleanup, onMount, Show, type JSX } from 'solid-js';
+import { untrack, children as resolveChildren, createEffect, createSignal, For, onCleanup, onMount, Show, useContext, type JSX } from 'solid-js';
 import Bold from 'lucide-solid/icons/bold';
 import Code from 'lucide-solid/icons/code';
 import Italic from 'lucide-solid/icons/italic';
 import Link2 from 'lucide-solid/icons/link-2';
 import List from 'lucide-solid/icons/list';
 import { mountCommentEditor, type MdMarker, type MentionQuery } from './comment-editor';
+import { CommentImageSource } from './comment-display';
 import type { ArtifactBackend } from '@/lib/artifact-backend';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Field';
@@ -66,10 +67,13 @@ export function CommentMarkdownField(props: CommentMarkdownFieldProps): JSX.Elem
   const [mention,setMention] = createSignal<MentionQuery|null>(null);
   const [linkOpen,setLinkOpen] = createSignal(false), [href,setHref] = createSignal('https://');
   const canMention = () => !!props.backend && !!props.artifactId && !props.backend.unavailable('mentions');
+  // Images at another access than the browser's own (an acting view): read through it, never loaded as they are.
+  const imageSource = useContext(CommentImageSource) ?? props.backend?.imageSource?.bind(props.backend);
   const apply = (marker:MdMarker) => { if(marker==='link'){setLinkOpen(value=>!value);return;} editor?.format(marker); };
   onMount(() => {
     const placeholder = props.placeholder ?? (canMention() ? 'Protip: Use @ to mention people' : 'Write a comment ...');
     editor=untrack(()=>mountCommentEditor(mount,{value:()=>props.value,label:props.label,placeholder,artifactId:props.artifactId,onChange:props.onChange,
+      ...(imageSource?{imageSource}:{}),
       onMention:query=>setMention(canMention()&&props.backend?query:null),
       onKey:event=>{
         if(event.isComposing)return false;
