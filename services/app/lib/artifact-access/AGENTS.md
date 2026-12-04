@@ -25,6 +25,13 @@ the sharing revision in the same transaction. Ordinary reads resolve matching in
 - Groups form one tree (lib/groups hierarchy). Shares and a group-owned row's member audience reach a group's
   subtree in both languages (`reachedGroupsSql`, `groupAudience`); admin flows down (`group_admins`).
   Scoped group sign-ins keep their own access levels. Identity increments the hierarchy revision on each topology change.
+- Follows (`leader.ts`): a row with `leader_id` takes its owner, visibility, link role and shares from its leader;
+  its own columns are kept and decide again when it stops following. In JavaScript every rule asks `accessOf`; a row
+  decided without `leader_id`, or a follower without its `leader` (`leaderAccessSql` beside it), throws. In SQL every
+  scope evaluates its predicate once over the effective row; listings exclude followers (`ownedListingPredicate`,
+  `leader_id IS NULL`). `leader_id` is written only by lib/artifacts `follows` (ordered row locks, flat). A new raw read of
+  access columns, `writerFor`, `holdsCreatingToken` or `leader_id` is listed with its reason in
+  `lib/__tests__/follows-guard.test.ts`.
 - Acting (contracts acting): group facts are one direct seat's (lib/groups `actingRoleOn`); raw role reads are listed in
   `lib/__tests__/acting-role-guard.test.ts`, its edge in server `acting-admission.ts`.
 - Facts read inside a write are read-only: never stamp or update a fact row while deciding (an upgraded share
@@ -36,7 +43,8 @@ the sharing revision in the same transaction. Ordinary reads resolve matching in
   order list in the `locks.ts` header.
 
 ## Checks
-- `npm test -- --files services/app/lib/artifact-access/__tests__/{access,grants,group-shares,proofs,subgroups}.test.ts services/app/lib/dataset-permissions/__tests__/role.test.ts services/app/__tests__/page-sql-door-locks.test.ts`
+- `npm test -- --files services/app/lib/artifact-access/__tests__/{access,grants,group-shares,proofs,subgroups,follows}.test.ts services/app/lib/dataset-permissions/__tests__/role.test.ts services/app/__tests__/page-sql-door-locks.test.ts`
+- Follows under concurrency: `services/app/lib/artifacts/__tests__/follows-race-postgres.test.ts` (two writers, flat).
 - `__tests__/lock-order-postgres.test.ts` is the two-connection Postgres regression (subtree cases, identity changes
   not waiting, the next decision refusing); `services/app/lib/platform/__tests__/identity-roles-postgres.test.ts` proves the
   split-role grants. Both run only where Docker has the Postgres image (CI's integration project, locally

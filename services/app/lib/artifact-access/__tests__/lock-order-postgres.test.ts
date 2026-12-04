@@ -75,7 +75,7 @@ describe.skipIf(!dockerImage('postgres:17-alpine'))('authorization locks on Post
       await new Promise((r) => setTimeout(r, 500));
     }
     await clients[0]!.query(`
-      CREATE TABLE artifacts (id text PRIMARY KEY);
+      CREATE TABLE artifacts (id text PRIMARY KEY, leader_id text);
       CREATE TABLE users (id text PRIMARY KEY, email text, kind text);
       CREATE TABLE groups (id text PRIMARY KEY, deleted_at timestamptz, parent_id text);
       CREATE TABLE group_hierarchy (id text PRIMARY KEY, revision bigint NOT NULL DEFAULT 0);
@@ -115,7 +115,7 @@ describe.skipIf(!dockerImage('postgres:17-alpine'))('authorization locks on Post
     if (setup) await clients[0]!.query(setup);
     const writer = await connect(), grantor = await connect();
     const row = {
-      id: 'data', user_id: 'another-owner', token_id: null, group_id: null, ...patch,
+      id: 'data', user_id: 'another-owner', token_id: null, group_id: null, leader_id: null, ...patch,
       format: 'dataset', visibility: 'unlisted', link_role: 'viewer', access: 'readwrite',
       meta: { columns: [{ name: 'name', type: 'string' }], objectKey: 'unused' },
       dataset_policy: { version: 3, tables: [{ table: { schema: 'public', name: 'rows' }, insert_permissions: [{ role: 'signed_in', permission: { columns: '*', check: {} } }] }] },
@@ -361,7 +361,7 @@ describe.skipIf(!dockerImage('postgres:17-alpine'))('authorization locks on Post
     await subtree('viewer', false);
     const writer = await connect(), grantor = await connect();
     const row = {
-      id: 'data', user_id: 'another-owner', token_id: null, group_id: null,
+      id: 'data', user_id: 'another-owner', token_id: null, group_id: null, leader_id: null,
       format: 'dataset', visibility: 'unlisted', link_role: 'viewer', access: 'readwrite',
       meta: { columns: [{ name: 'name', type: 'string' }], objectKey: 'unused' },
       dataset_policy: { version: 3, tables: [{ table: { schema: 'public', name: 'rows' }, insert_permissions: [{ role: 'signed_in', permission: { columns: '*', check: {} } }] }] },
