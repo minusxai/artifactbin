@@ -71,6 +71,7 @@ const REVIEWED:Record<string,{uses:Uses;why:string}>={
  'lib/dataset-permissions/write.ts':{uses:{visibility:2,artifactsSql:1},why:'the private ceiling at the effective visibility; the commit re-read selects the leader'},
  'lib/datasets/user-fields.ts':{uses:{artifactsSql:3,leader_id:1},why:'memberOf people of a document through its leader\'s owner and shares'},
  'lib/document-data/dataflow.ts':{uses:{writerFor:1},why:'resolves references as the document\'s owner (writerFor through accessOf) of a seam row'},
+ 'lib/document-data/dataset-files/followers.ts':{uses:{artifactsSql:1},why:'creates a dataset file as a follower of its dataset through the creation seam; the migration skips a dataset that is gone or in the trash (existence, not access)'},
  'lib/document-data/dataset-files/feedback-images.ts':{uses:{artifactsSql:5},why:'reads datasets with their leaders'},
  'lib/document-data/dataset-mutate.ts':{uses:{artifactsSql:2},why:'reads datasets with their leaders'},
  'lib/document-serving/artifact-page.ts':{uses:{visibility:2},why:'shows the effective visibility in the chrome'},
