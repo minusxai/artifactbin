@@ -21,7 +21,7 @@
 import type { Queryable } from '@artifactbin/contracts/db';
 import type { AccessActor } from '@/lib/accounts';
 import { editorScope, ownerPredicate, replaceNamedShares, storedOwnerPredicate } from '@/lib/artifact-access';
-import { getDb } from '@/lib/platform';
+import { getDb, retryOnConflict } from '@/lib/platform';
 import { notifyArtifactSql } from './table';
 
 export type FollowRefusal = 'not_found' | 'self' | 'leader_follows' | 'owners_differ';
@@ -38,7 +38,8 @@ interface Locked { id: string; leader_id: string | null; owned: boolean; stored_
  */
 export async function setLeader(actor: AccessActor, followerId: string, leaderId: string | null): Promise<{ changed: string[] }> {
   const db = await getDb();
-  return db.transaction(async (tx) => {
+  // Rows outside the one order (a re-point's followers) can meet another writer's: a deadlock retries the whole write.
+  return retryOnConflict(() => db.transaction(async (tx) => {
     const owner = ownerPredicate(actor), stored = storedOwnerPredicate(actor);
     const ids = [...new Set([followerId, ...(leaderId ? [leaderId] : [])])];
     // The follower, the leader and the follower's own followers (rule 3), locked in one statement, in the one order.
@@ -58,10 +59,11 @@ export async function setLeader(actor: AccessActor, followerId: string, leaderId
     if (!leader?.owned) throw new FollowRefused('not_found');
     if (leader.leader_id !== null) throw new FollowRefused('leader_follows');
     if (follower.leader_id === leaderId) return { changed: [] };
-    // Rule 3: its followers move with it, in this transaction (all locked above).
-    const followers = rows.filter((row) => row.leader_id === followerId).map((row) => row.id);
+    // Rule 3: its followers move with it, in this transaction. Asked in a statement of its own, after the locks: a
+    // follower created or attached while this transaction waited for them committed first and is seen here.
+    const followers = (await tx.query<{ id: string }>('SELECT id FROM artifacts WHERE leader_id = $1 ORDER BY id COLLATE "C" FOR UPDATE', [followerId])).rows.map((row) => row.id);
     return { changed: await moveTo(tx, [followerId, ...followers], leaderId) };
-  });
+  }));
 }
 
 /** Point `ids` at `leaderId` (null: follow nothing), move their sharing revision and wake their readers. */
