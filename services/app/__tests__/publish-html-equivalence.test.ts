@@ -8,6 +8,7 @@ import { head, postArtifact, sql } from './artifact-fixtures';
 import { nativeHtml } from './native-html-fixture';
 import { params, request, useAppHarness } from './harness';
 import { person } from './page-sql-door-fixture';
+// Digests updated for follows: every stored row and echo now carries `leader_id` (and the echo `leader`), null here.
 import baseline from './publish-html-equivalence.expected.json';
 
 useAppHarness();

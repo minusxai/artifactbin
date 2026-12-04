@@ -50,8 +50,9 @@ it('budgets a warm page SQL read that names one of five linked datasets', async 
       rows: [{ units: 21 }],
       source: { kind: 'snapshot', at: expect.stringMatching(/^\d{4}-\d\d-\d\dT/), names: ['data3'] },
     });
-    // The admitted page uses headers only. Each retained dataset costs one full-row load and one full-row fence.
-    expect(recorded.sql.filter((statement) => /^SELECT \* FROM artifacts WHERE id = \$1 AND deleted_at IS NULL$/.test(statement)),
+    // The admitted page uses headers only. Each retained dataset costs one full-row load and one full-row fence; each
+    // reads its leader (follows) inside that same statement, never in one of its own.
+    expect(recorded.sql.filter((statement) => /^SELECT \*(, \(SELECT row_to_json\(leader_row\) .* AS leader)? FROM artifacts WHERE id = \$1 AND deleted_at IS NULL$/.test(statement)),
       recorded.sql.join('\n')).toHaveLength(2);
     console.info('[budget] page SQL %s: statements=%d', entry, recorded.count);
     expect(recorded.count, recorded.sql.join('\n')).toBe(BUDGET.pageSql);

@@ -160,7 +160,11 @@ it('refuses a file the page\'s owner no longer reads, and a trashed one',async()
  const status=async(host:string)=>(await server.request(host+address('logo.svg'))).status;
  const stranger=await createUser({email:`mxmx_test_assets_stranger_${Math.random()}@example.com`});
  const file=receipt('logo.svg').id;
+ // While it follows the page (lib/artifact-access leader) its own owner and visibility decide nothing.
  await setArtifact(db,file,{user_id:stranger.id,creator_user_id:stranger.id,visibility:'private'});
+ for(const host of Object.values(hosts))expect(await status(host),host).toBe(200);
+ // Once it stops following, they do: a stranger's private file is not the page owner's to serve.
+ await setArtifact(db,file,{leader_id:null});
  for(const host of Object.values(hosts))expect(await status(host),host).toBe(404);
  await setArtifact(db,file,{visibility:'public'});
  for(const host of Object.values(hosts))expect(await status(host),host).toBe(200);

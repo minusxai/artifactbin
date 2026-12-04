@@ -5,7 +5,7 @@
  * on it, then lets them run in the database's own queue order; whatever that order is, no follower is left following
  * a follower. Runs in the `integration-databases` project; skipped without the image, except in CI, which provides it.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import * as platform from '@/lib/platform';
 import { PostgresDb } from '@/lib/platform/db';
@@ -32,10 +32,11 @@ describe.skipIf(!dockerImage('postgres:17-alpine'))('follows on PostgreSQL: the 
     vi.spyOn(platform, 'getDb').mockResolvedValue(db);
   }, 120_000);
   afterAll(async () => { vi.restoreAllMocks(); await db?.close(); server?.stop(); });
-  beforeEach(async () => {
+  /** This disposable server's own rows, reset by each case (not the app harness database). */
+  const seed = async () => {
     await pool.query('TRUNCATE artifacts');
     for (const id of ['L', 'M', 'X', 'Y']) await pool.query("INSERT INTO artifacts(id,user_id,format,source,meta,visibility,ancestor_ids) VALUES($1,'ada','html','',$2,'private','{}')", [id, '{}']);
-  });
+  };
 
   /** Hold `id` FOR UPDATE on a connection of its own until `release` is called. */
   const hold = async (id: string) => {
@@ -50,6 +51,7 @@ describe.skipIf(!dockerImage('postgres:17-alpine'))('follows on PostgreSQL: the 
   const leaders = async () => Object.fromEntries((await pool.query<{ id: string; leader_id: string | null }>('SELECT id, leader_id FROM artifacts ORDER BY id')).rows.map((row) => [row.id, row.leader_id]));
 
   it('X follows L while L starts following M: flat whichever commits first', async () => {
+    await seed();
     const release = await hold('L');
     const first = setLeader(ADA, 'X', 'L');
     await until(1);
@@ -67,6 +69,7 @@ describe.skipIf(!dockerImage('postgres:17-alpine'))('follows on PostgreSQL: the 
   }, 60_000);
 
   it('a creation naming L while L starts following M: the new row follows M either way', async () => {
+    await seed();
     const release = await hold('L');
     const creating = db.transaction(async (tx) => {
       const leader = await leaderForCreation(tx, ADA, 'L', 'door');
@@ -85,6 +88,7 @@ describe.skipIf(!dockerImage('postgres:17-alpine'))('follows on PostgreSQL: the 
   }, 60_000);
 
   it('two rows following each other at once never form a cycle or a chain', async () => {
+    await seed();
     const release = await hold('X');
     const one = setLeader(ADA, 'X', 'Y');
     await until(1);

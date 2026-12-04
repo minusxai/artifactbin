@@ -170,7 +170,8 @@ describe('the additive DDL is replay-safe', () => {
     // The LAST column is whatever was appended most recently — a group's sign-in as the head's writer now, the trash
     // stamp before it, provenance before that. What the assertion is really about is that new columns go on the END,
     // so an existing database grows them by ALTER rather than needing its rows rewritten.
-    expect(artifactColumns.rows.slice(-3).map((row) => row.column_name)).toEqual(['forked_from', 'deleted_at', 'actor_group_id']);
+    // The latest: the leader a row follows (lib/artifact-access leader).
+    expect(artifactColumns.rows.slice(-3).map((row) => row.column_name)).toEqual(['deleted_at', 'actor_group_id', 'leader_id']);
     // Identity's tables are not the app's to declare.
     expect((await fresh.query("SELECT 1 FROM information_schema.tables WHERE table_schema = current_schema() AND table_name IN ('tokens','users','groups')")).rows).toEqual([]);
     await fresh.close();
