@@ -64,6 +64,14 @@ export function chromiumEnv(source: NodeJS.ProcessEnv): Record<string, string> {
 const RENDERER_HEAP_MB = 1024;
 
 /**
+ * esbuild's `keepNames` (on under `tsx`, which `npm run dev` and a local stack run this service with) wraps named
+ * functions in a `__name(fn, "name")` helper the compiled module defines. A function handed to Chromium (an init script,
+ * an `evaluate`) travels as its source, so in the page that helper is missing and the page would throw
+ * `__name is not defined` as if it were its own error. Each page gets an inert one first, hidden from enumeration.
+ */
+const KEEP_NAMES_SHIM = 'if(typeof globalThis.__name!=="function")Object.defineProperty(globalThis,"__name",{value:function(target){return target;},configurable:true,writable:true});';
+
+/**
  * Serialized into every frame of a render BEFORE its scripts (an init script), defence beneath the egress proxy: a
  * page's RTCPeerConnection is given no ICE server (it still constructs, so a page that only makes one is unchanged).
  * Self-contained.
@@ -172,6 +180,7 @@ export function createRenderLane(name: 'exports' | 'checks', o: { idleMs: number
       // reducedMotion: the motion kit never arms scroll reveals under it, so a capture always sees the finished page.
       context = await lease.browser.newContext({ viewport: req.viewport, reducedMotion: 'reduce', deviceScaleFactor, serviceWorkers: 'block', proxy: { server: egress.server } });
       if (expired) { deadlineClose = closePage(context, lease.browser); throw new Error('Render deadline'); }
+      await context.addInitScript({ content: KEEP_NAMES_SHIM });
       await context.addInitScript(quietPeerConnections);
       const page = await context.newPage();
       if (expired) throw new Error('Render deadline');
