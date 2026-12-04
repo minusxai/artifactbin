@@ -11,7 +11,7 @@
 import sharp from 'sharp';
 import {COMMENT_IMAGE_LIMITS as LIMITS,type CommentImageMetadata,type CommentImageWire} from '@artifactbin/contracts/comment-image';
 import { annotationScope } from '@/lib/artifact-access';
-import { readableArtifact, assetByteQuotaLimit } from '@/lib/artifacts';
+import { COUNTED_ARTIFACT_SQL, readableArtifact, assetByteQuotaLimit } from '@/lib/artifacts';
 import type { AccessActor, TokenHoldingActor } from '@/lib/accounts';
 import { getDb, type Queryable, generateInternalId, lockSubjects } from '../platform';
 import {objectStore,ObjectUnavailable} from '../object-store/index';
@@ -71,7 +71,7 @@ export async function stageCommentImage(actor:TokenHoldingActor,artifactId:strin
   await lockSubjects(tx,actor.userId?'comment-images:user':'comment-images:token',[(actor.userId??actor.tokenId)!]);
   const column=actor.userId?'user_id':'token_id',subject=actor.userId??actor.tokenId;
   const total=await tx.query<{n:string}>(`SELECT
-   (SELECT COALESCE(SUM((meta->>'bytes')::bigint),0) FROM artifacts WHERE ${column}=$1 AND meta ? 'bytes')+
+   (SELECT COALESCE(SUM((meta->>'bytes')::bigint),0) FROM artifacts WHERE ${column}=$1 AND meta ? 'bytes' AND ${COUNTED_ARTIFACT_SQL})+
    (SELECT COALESCE(SUM(bytes),0) FROM web_assets WHERE fetched_by_${column}=$1)+
    (SELECT COALESCE(SUM(bytes),0) FROM comment_images WHERE ${column}=$1) AS n`,[subject]);
   const cap=assetByteQuotaLimit();if(cap&&Number(total.rows[0]?.n??0)+bytes>cap)return false;

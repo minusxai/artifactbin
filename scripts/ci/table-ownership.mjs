@@ -39,7 +39,7 @@ const APP_OWNERS = {
   ],
   datasets: ['dataset_usage'],
   deployment: ['deployment_members', 'deployment_state'],
-  'document-data': ['dataset_images'],
+  'document-data': ['dataset_file_migrations', 'dataset_images'],
   export: ['export_image_cache', 'export_images'],
   groups: ['group_audit', 'group_links', 'group_quotas'],
   notifications: ['member_notifications', 'user_blocks'],

@@ -33,7 +33,7 @@ export { checkpointLiveRegions, saveLiveRegionsInTx } from './store';
 export { editablePage, liveRegionDoc, lockedRegionRows, openPageRegion, recordRegionOpen, recordRegionUpdate, readRegionSnapshot, regionUpdatesAfter } from './regions';
 export { cleanCellRegion, closeCellRegion, commitCellRegions, openCellRegion, reconcileCellRegion, saveIsDue } from './regions';
 export type { RegionRow, SaveDue } from './regions';
-export { assetByteQuotaExceeded, assetByteQuotaLimit } from './asset-quota';
+export { COUNTED_ARTIFACT_SQL, assetByteQuotaExceeded, assetByteQuotaLimit } from './asset-quota';
 /** The web images a page serves on its owner's host (meta.webAssets), derived at every content write. */
 export { CreationReplay, prepareCreation, recoverCreationIds } from './creation-ledger';
 export { reserveIds } from './identities';

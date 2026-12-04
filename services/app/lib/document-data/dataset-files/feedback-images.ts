@@ -10,6 +10,7 @@ import { objectStore, IMAGE_CONTENT_TYPES } from '@/lib/object-store';
 import { Reply } from '@/lib/http';
 import { assetFormatOf, fileContentType } from '@artifactbin/contracts/file-types';
 import type { DatasetUploadResult } from '@artifactbin/contracts/dataset-upload';
+import { createDatasetFileFollower } from './followers';
 
 const MAX_DATASET_FILES = 1000;
 const MAX_DATASET_FILE_BYTES = 500_000_000;
@@ -115,6 +116,8 @@ async function uploadContent(input:UploadInput&{filename?:string},generic=false)
     const usage=(await tx.query<{count:string;bytes:string}>("SELECT count(*)::text AS count,coalesce(sum((meta->>'bytes')::bigint),0)::text AS bytes FROM dataset_images WHERE dataset_id=$1",[datasetId])).rows[0];
     if(Number(usage?.count??0)>=MAX_DATASET_FILES||Number(usage?.bytes??0)+Number(meta.bytes??0)>MAX_DATASET_FILE_BYTES)throw new DatasetError('This dataset has reached its file storage limit',409);
     await tx.query('INSERT INTO dataset_images (id,dataset_id,document_id,actor_id,operation_key,sha256,meta) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)',[currentImageId,datasetId,documentId,actorId,operationKey,sha256,JSON.stringify(meta)]);
+    // Its follower, in this transaction (./followers): the dataset's file, read as the dataset is.
+    await createDatasetFileFollower(tx,{userId:actor.userId,tokenId:actor.tokenId},datasetId,currentImageId,meta);
     return receipt({id:currentImageId,dataset_id:datasetId,document_id:documentId,actor_id:actorId,operation_key:operationKey,sha256,meta});
   });
 }

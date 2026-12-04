@@ -26,8 +26,8 @@ interface TestUserErased { erased: boolean; artifacts: number; sessions: number 
  */
 const ERASE_BY_ARTIFACT = TABLES.flatMap((table) => {
   if (table.name === 'artifacts' || table.name === 'users') return [];
-  const key = ['artifact_id', 'dataset_id'].find((c) => table.columns.some((col) => col.name === c));
-  return key ? [{ table: table.name, key }] : [];
+  // Every artifact key a table carries: a dataset's file rows name the dataset and (once migrated) their follower.
+  return ['artifact_id', 'dataset_id'].filter((c) => table.columns.some((col) => col.name === c)).map((key) => ({ table: table.name, key }));
 });
 const ERASE_BY_USER = TABLES.flatMap((table) =>
   (IDENTITY_OWNED_TABLES as readonly string[]).includes(table.name) || !table.columns.some((col) => col.name === 'user_id') ? [] : [table.name],

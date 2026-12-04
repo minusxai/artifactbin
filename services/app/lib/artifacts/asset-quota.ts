@@ -38,6 +38,14 @@ let override: number | null | undefined;
 export function setAssetByteQuotaForTests(cap: number | null): void { override = cap; }
 registerTestOverride(() => { override = undefined; });
 
+/**
+ * DATASET FILES STAY OUTSIDE BOTH ACCOUNT QUOTAS, as they were before they became artifacts: the file artifact that
+ * follows its dataset (named by `dataset_images.artifact_id`, which only the dataset file door and its migration write)
+ * is stored under the dataset's owner but counted nowhere; the per-dataset caps (lib/document-data dataset-files)
+ * bound them. Composed into every count and byte sum over `artifacts`.
+ */
+export const COUNTED_ARTIFACT_SQL = 'NOT EXISTS (SELECT 1 FROM dataset_images counted_di WHERE counted_di.artifact_id = artifacts.id)';
+
 /** The account a token belongs to, or null when it is anonymous. */
 async function accountFor(tokenId: string): Promise<string | null> {
   const db = await getDb();
@@ -57,7 +65,7 @@ export async function assetBytesForToken(tokenId: string | null, ownerUserId?: s
     ? await db.query<{ n: number }>(
       `SELECT
          (SELECT COALESCE(SUM((meta->>'bytes')::bigint), 0) FROM artifacts
-           WHERE user_id = $1 AND meta ? 'bytes')
+           WHERE user_id = $1 AND meta ? 'bytes' AND ${COUNTED_ARTIFACT_SQL})
        + (SELECT COALESCE(SUM(bytes), 0) FROM web_assets WHERE fetched_by_user_id = $1)
        + (SELECT COALESCE(SUM(bytes), 0) FROM comment_images WHERE user_id = $1)
          AS n`,
@@ -66,7 +74,7 @@ export async function assetBytesForToken(tokenId: string | null, ownerUserId?: s
     : await db.query<{ n: number }>(
       `SELECT
          (SELECT COALESCE(SUM((meta->>'bytes')::bigint), 0) FROM artifacts
-           WHERE token_id = $1 AND user_id IS NULL AND meta ? 'bytes')
+           WHERE token_id = $1 AND user_id IS NULL AND meta ? 'bytes' AND ${COUNTED_ARTIFACT_SQL})
        + (SELECT COALESCE(SUM(bytes), 0) FROM web_assets
            WHERE fetched_by_token_id = $1 AND fetched_by_user_id IS NULL)
        + (SELECT COALESCE(SUM(bytes), 0) FROM comment_images WHERE token_id = $1 AND user_id IS NULL)
@@ -85,7 +93,7 @@ export async function groupAssetByteQuotaExceeded(groupId: string): Promise<bool
   const cap = override !== undefined ? override : ASSETS_MAX_BYTES_PER_TOKEN;
   if (!cap) return false;
   const r = await (await getDb()).query<{ n: number }>(`SELECT COALESCE(SUM((meta->>'bytes')::bigint), 0) AS n FROM artifacts
-    WHERE token_id IN (SELECT id FROM tokens WHERE group_id = $1) AND meta ? 'bytes'`, [groupId]);
+    WHERE token_id IN (SELECT id FROM tokens WHERE group_id = $1) AND meta ? 'bytes' AND ${COUNTED_ARTIFACT_SQL}`, [groupId]);
   return Number(r.rows[0]?.n ?? 0) >= cap;
 }
 

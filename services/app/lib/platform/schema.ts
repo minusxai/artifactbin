@@ -890,10 +890,20 @@ const DATASET_IMAGES: Table = {name:'dataset_images',columns:[
  {name:'operation_key',type:'TEXT',notNull:true},{name:'sha256',type:'TEXT',notNull:true},
  {name:'meta',type:'JSONB',notNull:true,default:"'{}'::jsonb"},
  {name:'created_at',type:'TIMESTAMPTZ',notNull:true,default:'now()'},
+ // FOLLOWS: the file artifact following the dataset that holds these bytes (lib/document-data/dataset-files). `id`
+ // stays the `dfile:`/`dimg:` id page rows store, so no stored reference is rewritten; NULL until migrated
+ // (scripts/migrate-dataset-files.ts). The account quotas skip the artifacts named here (lib/artifacts quotas).
+ {name:'artifact_id',type:'TEXT'},
 ],primaryKey:['id'],indexes:[
  {name:'idx_dataset_images_operation',columns:['dataset_id','actor_id','operation_key'],unique:true},
  {name:'idx_dataset_images_dataset',columns:['dataset_id','created_at']},
+ {name:'idx_dataset_images_artifact',columns:['artifact_id'],where:'artifact_id IS NOT NULL'},
 ]};
+/** The dataset-file migration's ledger (scripts/migrate-dataset-files.ts): one row per `dataset_images` row given its follower. */
+const DATASET_FILE_MIGRATIONS: Table = {name:'dataset_file_migrations',columns:[
+ {name:'image_id',type:'TEXT',notNull:true},{name:'artifact_id',type:'TEXT',notNull:true},{name:'dataset_id',type:'TEXT',notNull:true},
+ {name:'created_at',type:'TIMESTAMPTZ',notNull:true,default:'now()'},
+],primaryKey:['image_id']};
 /**
  * THE PAGES SESSIONS (lib/accounts/pages-sessions, server/pages-host): what the pages cookie on
  * a document's own origin (APP__PAGES_HOST) refers to. The app page mints a one-time ticket for its
@@ -1035,7 +1045,7 @@ const USER_SITE_ROOTS: Table = {
   primaryKey: ['user_id', 'subdomain_label'],
 };
 
-export const TABLES: Table[] = [USER_SITE_ROOTS,LEGACY_PAGE_MIGRATIONS,IDENTITY_SETTINGS,GROUP_QUOTAS,GROUP_AUDIT,ARTIFACT_GROUP_SHARES,NATIVE_IDENTITY_IMPORTS,GROUP_LINKS,DEPLOYMENT_STATE,DEPLOYMENT_MEMBERS,OWNERSHIP_TRANSFERS,PAGES_SESSIONS, DOCUMENT_TRUST, GROUP_TRUST, EVENT_OUTBOX, MEMBER_NOTIFICATIONS, USER_BLOCKS, COMMENT_IMAGES, DATASET_IMAGES, OBJECT_WRITES, EXPORT_IMAGES, EXPORT_IMAGE_CACHE, MERMAID_IMAGES, MERMAID_HARVESTS, MUTATION_RECEIPTS, DATASET_POLICY_AUDIT, DATASET_CONNECTIONS, PAGE_QUERY_APPROVALS, DATASET_USAGE, ARTIFACTS, ARTIFACT_VERSIONS, ARTIFACT_EDITS, REGION_STATES, REGION_UPDATES, REGION_SNAPSHOTS, ARTIFACT_SOURCE_IDS, ARTIFACT_SHARES, ANNOTATIONS, COMMENT_REACTIONS, CODES, ANALYTICS_EVENTS, ARTIFACT_VIEW_TOTALS, CANONICAL_VIEW_TOTALS, CANONICAL_VIEW_VISITORS, RELATIONS, WEB_ASSETS, PREPARED_PAGES, LIVE_QUERY_RESULTS, ARTIFACT_CREATION_OPERATIONS, ID_RESERVATION_BATCHES, ARTIFACT_ID_REGISTRY];
+export const TABLES: Table[] = [USER_SITE_ROOTS,LEGACY_PAGE_MIGRATIONS,IDENTITY_SETTINGS,GROUP_QUOTAS,GROUP_AUDIT,ARTIFACT_GROUP_SHARES,NATIVE_IDENTITY_IMPORTS,GROUP_LINKS,DEPLOYMENT_STATE,DEPLOYMENT_MEMBERS,OWNERSHIP_TRANSFERS,PAGES_SESSIONS, DOCUMENT_TRUST, GROUP_TRUST, EVENT_OUTBOX, MEMBER_NOTIFICATIONS, USER_BLOCKS, COMMENT_IMAGES, DATASET_IMAGES, DATASET_FILE_MIGRATIONS, OBJECT_WRITES, EXPORT_IMAGES, EXPORT_IMAGE_CACHE, MERMAID_IMAGES, MERMAID_HARVESTS, MUTATION_RECEIPTS, DATASET_POLICY_AUDIT, DATASET_CONNECTIONS, PAGE_QUERY_APPROVALS, DATASET_USAGE, ARTIFACTS, ARTIFACT_VERSIONS, ARTIFACT_EDITS, REGION_STATES, REGION_UPDATES, REGION_SNAPSHOTS, ARTIFACT_SOURCE_IDS, ARTIFACT_SHARES, ANNOTATIONS, COMMENT_REACTIONS, CODES, ANALYTICS_EVENTS, ARTIFACT_VIEW_TOTALS, CANONICAL_VIEW_TOTALS, CANONICAL_VIEW_VISITORS, RELATIONS, WEB_ASSETS, PREPARED_PAGES, LIVE_QUERY_RESULTS, ARTIFACT_CREATION_OPERATIONS, ID_RESERVATION_BATCHES, ARTIFACT_ID_REGISTRY];
 
 /**
  * Tables no code reads or writes, dropped on every boot (their rows were backed up): retired custom domains,

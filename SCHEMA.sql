@@ -461,6 +461,7 @@ CREATE TABLE IF NOT EXISTS app.dataset_images (
   sha256 TEXT NOT NULL,
   meta JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  artifact_id TEXT,
   PRIMARY KEY (id)
 );
 
@@ -480,9 +481,29 @@ ALTER TABLE app.dataset_images ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFA
 
 ALTER TABLE app.dataset_images ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
+ALTER TABLE app.dataset_images ADD COLUMN IF NOT EXISTS artifact_id TEXT;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_dataset_images_operation ON app.dataset_images (dataset_id, actor_id, operation_key);
 
 CREATE INDEX IF NOT EXISTS idx_dataset_images_dataset ON app.dataset_images (dataset_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_dataset_images_artifact ON app.dataset_images (artifact_id) WHERE artifact_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS app.dataset_file_migrations (
+  image_id TEXT NOT NULL,
+  artifact_id TEXT NOT NULL,
+  dataset_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (image_id)
+);
+
+ALTER TABLE app.dataset_file_migrations ADD COLUMN IF NOT EXISTS image_id TEXT NOT NULL;
+
+ALTER TABLE app.dataset_file_migrations ADD COLUMN IF NOT EXISTS artifact_id TEXT NOT NULL;
+
+ALTER TABLE app.dataset_file_migrations ADD COLUMN IF NOT EXISTS dataset_id TEXT NOT NULL;
+
+ALTER TABLE app.dataset_file_migrations ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
 CREATE TABLE IF NOT EXISTS app.object_writes (
   key TEXT NOT NULL,

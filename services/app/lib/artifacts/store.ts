@@ -33,7 +33,7 @@ import { reserveCreation, completeCreation, type CreationOperation } from './cre
 import { artifactState, observedChange, versionConflict, type ConflictChange } from './state';
 import { trackEvent } from '../analytics';
 import { ALLOW_PUBLIC_VISIBILITY, getDb, retryOnConflict, type Queryable, actorSubject, emit, generateFileId } from '../platform';
-import { assetByteQuotaExceeded, groupAssetByteQuotaExceeded } from './asset-quota';
+import { COUNTED_ARTIFACT_SQL, assetByteQuotaExceeded, groupAssetByteQuotaExceeded } from './asset-quota';
 import { closeLiveRegions, installMigratedRegion, liveRevisionOf, pageLedger, planRegionMerge, planRegionSave, type RegionPlan, type SaveDue } from './regions';
 import { docTitleAfterSave } from './doc-title';
 import { withWebAssets } from './web-assets';
@@ -108,7 +108,7 @@ const SUMMARY_COLS = 'id, user_id, group_id, title, description, format, meta, v
 async function groupArtifactQuotaExceeded(groupId: string, creating = 1): Promise<boolean> {
   const cap = artifactQuotaLimit();
   if (!cap) return false;
-  const r = await (await getDb()).query<{ n: number }>('SELECT COUNT(*)::int AS n FROM artifacts WHERE token_id IN (SELECT id FROM tokens WHERE group_id = $1)', [groupId]);
+  const r = await (await getDb()).query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM artifacts WHERE token_id IN (SELECT id FROM tokens WHERE group_id = $1) AND ${COUNTED_ARTIFACT_SQL}`, [groupId]);
   return (r.rows[0]?.n ?? 0) + creating > cap;
 }
 
@@ -125,7 +125,7 @@ export async function artifactQuotaExceeded(tokenId: string, creating = 1): Prom
    * The trade is stated in the docs rather than hidden: deleting does not free
    * you to publish another one.
    */
-  const r = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM artifacts WHERE token_id = $1', [tokenId]);
+  const r = await db.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM artifacts WHERE token_id = $1 AND ${COUNTED_ARTIFACT_SQL}`, [tokenId]);
   return (r.rows[0]?.n ?? 0) + creating > cap;
 }
 
