@@ -11,8 +11,21 @@
  *    CDNs an author script may import from — never inline script or eval;
  *  - connections to this origin (its own doors, server/pages-host), this document's doors on the app
  *    origin path-exact, and the same CDNs — never the app's other routes;
- *  - frames: the default players (`FRAME_HOSTS`) and any host the document declares with `csp-frame`;
+ *  - frames: every document's guest embed on the pages host (`<hex>-embed.<pages host>`, `<af-embed>`,
+ *    lib/html-components embed), the default players (`FRAME_HOSTS`) and any host the document declares with `csp-frame`.
+ *    The pages wildcard is on EVERY document, not only those whose source names `af-embed`: a page draws embeds from its
+ *    data at run time (a shared chat's inline pages), which no publish-time reading of the source sees. It admits nothing
+ *    else worth having: CSP cannot name the `-embed` labels alone, but every other pages origin refuses to be framed by a
+ *    document (its own `frame-ancestors`, below), and the guest embed is nobody's read-only view;
+ *  - workers from `blob:`, and MapLibre's worker at its one path (`/basemap/worker.mjs`, the platform's own file a map
+ *    starts), alone (`worker-src`): no author script, nor a file the page publishes, can be registered as a service
+ *    worker, which would see the origin's navigations (server/pages-host also refuses `Service-Worker: script`);
  *  - `frame-ancestors`: the app, and the deployment's trusted embedders (EMBED__TRUSTED_ORIGINS), never anyone else.
+ *
+ * A GUEST EMBED's response (`embedded`, served at the document's `-embed` origin as nobody, server/pages-host) differs in
+ * three places: any document on the pages host may also frame it (`frame-ancestors`), it frames no other document (depth
+ * one: an embed's own `af-embed` is a link card), and it connects to no door on the app (its own origin answers as nobody).
+ * The pages host is the one label under which `self` sits, so the wildcard is `self`'s own parent (lib/http pages-origin).
  *
  * `extensions` are the https origins a document declares in its Helmet (`csp-*` metas, lib/document/csp-extensions)
  * that this reader trusts (lib/trust/document-trust `cspExtensionsFor`), appended per directive — except `connect`: a
@@ -35,6 +48,13 @@ interface DocumentCspInput {
   extensions?: CspExtensions;
   /** Other origins that may frame the document (lib/platform `embedTrustedOrigins`); none by default. */
   framers?: readonly string[];
+  /** A guest embed's response (see the header). */
+  embedded?: boolean;
+}
+
+/** Every document label on the pages host `self` is one label under: `<scheme>//*.<pages host>[:port]`. */
+function pagesWildcard(self: URL): string {
+  return `${self.protocol}//*.${self.hostname.split('.').slice(1).join('.')}${self.port ? `:${self.port}` : ''}`;
 }
 
 
@@ -53,8 +73,8 @@ function httpsOrigins(list: readonly string[]): string[] {
 
 const join = (...parts: ReadonlyArray<string | readonly string[]>): string => parts.flat().filter(Boolean).join(' ');
 
-export function buildDocumentCsp({ self, app, id, assetOrigin = null, extensions = EMPTY_CSP_EXTENSIONS, framers = [] }: DocumentCspInput): string {
-  new URL(self); // a malformed origin is a thrown error, never a policy
+export function buildDocumentCsp({ self, app, id, assetOrigin = null, extensions = EMPTY_CSP_EXTENSIONS, framers = [], embedded = false }: DocumentCspInput): string {
+  const pages = pagesWildcard(new URL(self)); // a malformed origin is a thrown error, never a policy
   const appOrigin = new URL(app).origin;
   const asset = assetOrigin ? [new URL(assetOrigin).origin] : [];
   const ext = {
@@ -63,7 +83,7 @@ export function buildDocumentCsp({ self, app, id, assetOrigin = null, extensions
     frame: httpsOrigins(extensions.frame ?? []), media: httpsOrigins(extensions.media ?? []),
   };
   void ext.connect; // validated like the rest; reached through `/fetch`, never connected to
-  const appDoors = id === undefined ? [] : [eventsPath(id), fetchPath(id), ...(asset.length ? [assetsPath(id)] : [])].map((path) => `${appOrigin}${path}`);
+  const appDoors = id === undefined || embedded ? [] : [eventsPath(id), fetchPath(id), ...(asset.length ? [assetsPath(id)] : [])].map((path) => `${appOrigin}${path}`);
   return [
     "default-src 'none'",
     join('script-src', "'self'", 'blob:', "'wasm-unsafe-eval'", MODULE_CDNS, asset, ext.script),
@@ -76,10 +96,11 @@ export function buildDocumentCsp({ self, app, id, assetOrigin = null, extensions
     join('font-src', "'self'", 'data:', ['/af/fonts/'].map((dir) => `${appOrigin}${dir}`), FONT_FILES, asset, ext.style),
     join('img-src', "'self'", 'https:', 'data:', 'blob:', `${appOrigin}/api/users/`, asset, ext.img),
     join('media-src', "'self'", 'https:', 'blob:', asset, ext.media),
-    // An author `<iframe>` (lib/jsx/validate): the default players, then the hosts the document declares.
-    join('frame-src', FRAME_HOSTS, ext.frame),
+    // Guest embeds (not inside one), then an author `<iframe>` (lib/jsx/validate): the default players, then declared hosts.
+    join('frame-src', embedded ? [] : [pages], FRAME_HOSTS, ext.frame),
+    join('worker-src', 'blob:', `${new URL(self).origin}/basemap/worker.mjs`),
     "form-action 'none'",
     "base-uri 'none'",
-    join('frame-ancestors', appOrigin, framers.map((origin) => new URL(origin).origin)),
+    join('frame-ancestors', appOrigin, embedded ? [pages] : [], framers.map((origin) => new URL(origin).origin)),
   ].join('; ');
 }

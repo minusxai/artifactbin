@@ -6,7 +6,7 @@ import {authorizedDatasetRead,resolveDatasetBinding,datasetBindingCatalog} from 
 import {canRunSql,datasetReadAccess,datasetView,viewCatalog} from '@/lib/dataset-permissions';
 import type {Queryable} from '@artifactbin/contracts/db';
 import {hasuraNames,storedConfiguration} from '@/lib/datasets/graphql-names';
-import {liveAccessFacts,memoAccessFacts,type AccessFacts} from '@/lib/artifact-access';
+import {LEADER_ACCESS_SQL, liveAccessFacts,memoAccessFacts,type AccessFacts} from '@/lib/artifact-access';
 import type {AccessActor} from '@/lib/accounts';
 const unavailable=()=>new Error('dataset_not_found');
 /** Original dataset object store, executor and grants. */
@@ -41,7 +41,7 @@ const freshIdentity=(actor:AccessActor,id:string,options:RetainedReadOptions)=>r
  * `policyIdentity` while nothing the read was authorized on moved; null when the reader no longer reads it.
  */
 export async function readIdentityIn(tx:Queryable,actor:AccessActor,datasetId:string,pageId:string):Promise<string|null>{
- const row=(await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=$1 AND deleted_at IS NULL FOR SHARE',[datasetId])).rows[0];
+ const row=(await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND deleted_at IS NULL FOR SHARE`,[datasetId])).rows[0];
  if(!row||row.format!=='dataset')return null;
  const decision=await datasetReadAccess(row,actor,{throughPage:true,pageId,tx});
  return decision.allowed?JSON.stringify([authorityIdentity(row),decision.identity]):null;

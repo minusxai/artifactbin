@@ -9,7 +9,7 @@ import { tabsInteractionHtml, componentBrowserFixtures, contrastRatio, duplicate
 
 const check = createChecker('html-components');
 const section = createSection(check);
-const families=['Tabs','Button','Switch','Progress','Collapsible','Dialog','Slider','Input','Textarea','Accordion','Select','DatePicker','Segmented','Avatar','Icon','FileUpload','SlideDeck','DataTable'];
+const families=['Tabs','Button','Switch','Progress','Embed','Collapsible','Dialog','Slider','Input','Textarea','Accordion','Select','DatePicker','Segmented','Avatar','Icon','FileUpload','SlideDeck','DataTable'];
 const sourceName=family=>family.replace(/[A-Z]/g,(letter,index)=>(index?'-':'')+letter.toLowerCase());
 const repo = path.resolve(import.meta.dirname,'../..');
 const result = await build({stdin:{contents:families.map(family=>`import './services/app/lib/html-components/${sourceName(family)}.ts';`).join('')+"import {STORY_TABLE_CSS} from './services/app/lib/page-styles/chrome-css.ts';const tableStyle=document.createElement('style');tableStyle.textContent=STORY_TABLE_CSS;document.head.append(tableStyle);document.documentElement.dataset.fixtureReady='yes';",resolveDir:repo,sourcefile:'components-gate.ts'},bundle:true,format:'esm',platform:'browser',write:false});
@@ -223,6 +223,10 @@ try {
           await control.click();await readable('af-switch .af-switch-label',tag);
           await page.evaluate(async()=>{await Promise.allSettled(document.getAnimations().filter(animation=>animation.effect?.getTiming().iterations!==Infinity).map(animation=>animation.finished));});
           await paintContrast('af-switch .af-switch-button','af-switch .af-switch-thumb',tag);
+        } else if(fixture.family==='embed') {
+          const open=page.getByRole('link',{name:'Open page',exact:true});
+          check(await page.locator('af-embed iframe').count()===0&&await open.getAttribute('href')===new URL('/a/Abc123',page.url()).href&&await open.getAttribute('target')==='_blank',`${tag} outside a document's origin an embed is a card linking the page in a new tab`);
+          await readable('af-embed [data-slot=embed-title]',tag);await readable('af-embed [data-slot=embed-note]',`${tag} note`);
         } else if(fixture.family==='progress') {
           const progress=page.getByRole('progressbar',{name:'Upload',exact:true});
           check(await progress.getAttribute('aria-valuenow')==='42' && await progress.getAttribute('aria-valuemin')==='0' && await progress.getAttribute('aria-valuemax')==='100',`${tag} labeled numeric range`);

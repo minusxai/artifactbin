@@ -86,6 +86,7 @@ import {installPageFetch} from ${JSON.stringify(fileURLToPath(new URL('./page-fe
 import {startNativeHtmlTableScroll} from ${JSON.stringify(fileURLToPath(new URL('./table-scroll.ts',import.meta.url)))};
 import {restoreReadingPlace} from ${JSON.stringify(fileURLToPath(new URL('./reading-place.ts',import.meta.url)))};
 import {noticeBlockedModals} from ${JSON.stringify(fileURLToPath(new URL('./modal-notice.ts',import.meta.url)))};
+import {startEmbeddedDocument} from ${JSON.stringify(fileURLToPath(new URL('./embedded-document.ts',import.meta.url)))};
 globalThis[Symbol.for(${JSON.stringify(RUNTIME_BUILD_KEY)})]=${JSON.stringify(buildId)};
 const platformNonce=document.currentScript?.nonce;
 const supplied=document.querySelector('[data-af="runtime"]');
@@ -111,7 +112,9 @@ const apollo=required(portable,'author',at('apollo',${JSON.stringify(apolloPath)
 const state=moduleUrl(document.querySelector('[data-af="state-module"]'),at('state',${JSON.stringify(statePath)}));
 const portableEngine=moduleUrl(document.querySelector('[data-af="portable-engine"]'),at('portableEngine',${JSON.stringify(portableEnginePath)}));
 const chrome=moduleUrl(document.querySelector('[data-af="chrome"]'),at('chrome',${JSON.stringify(chromePath)}));
-const live=config.appOrigin&&!config.offline&&window.parent!==window;
+// A guest embed (./embedded-document) is no live framed page: no frame door, reader commands, morph or reading place.
+const embedded=config.embedded===true&&!config.offline;
+const live=config.appOrigin&&!config.offline&&!embedded&&window.parent!==window;
 const sqlBlock=config.offline?document.querySelector('[data-af="offline-sql"]'):null;
 const collabBlock=document.querySelector('[data-af="collab"]');
 const collab=collabBlock||!config.offline?moduleUrl(collabBlock,at('collab',${JSON.stringify(collabPath)})):null;
@@ -120,6 +123,11 @@ const collab=collabBlock||!config.offline?moduleUrl(collabBlock,at('collab',${JS
 if(live)restoreReadingPlace(window,config.pageId);
 if(live){const keep=()=>{if(document.readyState==='loading')return;document.removeEventListener('readystatechange',keep);window[Symbol.for('afbin.loaded-source')]='<!doctype html>'+document.documentElement.outerHTML;};document.addEventListener('readystatechange',keep);}
 if(!config.publishOrigin&&document.currentScript.src)config.publishOrigin=new URL(document.currentScript.src,location.href).origin;
+// What <af-embed> (lib/html-components embed) may do here: frame a guest embed on a document's (or draft's) own origin,
+// only link inside an embed (depth one) or anywhere else; and the app its links open.
+// A download names the app in its identity (its portable block); a publishing host in platformOrigin.
+{const root=document.documentElement;let app=config.appOrigin||config.platformOrigin;if(!app&&config.offline)try{const own=JSON.parse(document.querySelector('[data-af="portable"]')?.textContent||'null')?.identity?.platformOrigin;if(typeof own==='string'&&own.startsWith('http')&&new URL(own).origin===own)app=own;}catch{}app=app||config.publishOrigin;if(app)root.setAttribute('data-af-embed-app',app);root.setAttribute('data-af-embeds',!embedded&&config.appOrigin&&!config.offline&&!config.localPreview?'frame':'link');}
+if(embedded&&window.parent!==window)startEmbeddedDocument(window,config.appOrigin);
 const sharedBlock=config.offline?document.querySelector('[data-af="offline-modules"]'):null;
 const sharedImports={};if(sharedBlock)for(const [key,source]of Object.entries(JSON.parse(sharedBlock.textContent))){if(!(key.startsWith('@afbin/offline/')&&/^[a-f0-9]{64}$/.test(key.slice(15)))||typeof source!=='string')throw Error('Invalid embedded module table');sharedImports[key]=blob(source);}
 if(Object.keys(sharedImports).length)addEventListener('pagehide',event=>{if(!event.persisted)for(const url of Object.values(sharedImports))URL.revokeObjectURL(url);});

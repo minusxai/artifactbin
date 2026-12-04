@@ -9,6 +9,7 @@
  *    reader's current role view (`rowsNow`). A replay answers the rows' current visible state, not a snapshot: a row
  *    the reader no longer sees (or that is gone) is omitted, hidden columns are absent or null.
  */
+import { LEADER_ACCESS_SQL } from '@/lib/artifact-access';
 import type { Queryable } from '@artifactbin/contracts/db';
 import type { AccessActor } from '@/lib/accounts';
 import type { ArtifactRow } from '@/lib/artifacts';
@@ -35,7 +36,7 @@ export const authorityShape = (authority: { role?: string | null; view?: Catalog
  * sees it, the role through the page (or directly) from facts read on `tx` alone. Null when the reader reads nothing.
  */
 export async function readAuthorityIn(tx: Queryable, actor: AccessActor, datasetId: string, pageId: string | undefined): Promise<ReadAuthority | null> {
-  const row = (await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=$1 AND deleted_at IS NULL', [datasetId])).rows[0];
+  const row = (await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND deleted_at IS NULL`, [datasetId])).rows[0];
   if (!row || row.format !== 'dataset') return null;
   const decision = await datasetReadAccess(row, actor, { throughPage: !!pageId, ...(pageId ? { pageId } : {}), tx });
   if (!decision.allowed) return null;

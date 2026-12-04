@@ -338,7 +338,9 @@ interface ShareFact { artifact_id: string; user_id: string | null; email: string
  * are. A fact about anything outside `rows` falls back to the live query, so a decision is never
  * answered from a partial preload.
  */
-export async function preloadAccessFacts(db: Queryable, actor: AccessActor, rows: ReadonlyArray<{ id: string; user_id: string | null }>): Promise<PreloadedAccessFacts> {
+export async function preloadAccessFacts(db: Queryable, actor: AccessActor, given: ReadonlyArray<{ id: string; user_id: string | null; leader_id?: string | null; leader?: { id: string; user_id: string | null } | null }>): Promise<PreloadedAccessFacts> {
+  // A follower is decided by its leader's facts (./leader): preload the leader's id and owner in its place.
+  const rows = given.map((row) => row.leader_id ? { id: row.leader?.id ?? row.leader_id, user_id: row.leader?.user_id ?? null } : row);
   // A group's sign-in has one membership to read and no share to resolve: its live facts are already few.
   if (actor.principalGroup) return { ...groupPrincipalFacts(actor.principalGroup, async () => db), settle: async () => {} };
   if (actingPerson(actor)) {

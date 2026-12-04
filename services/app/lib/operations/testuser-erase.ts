@@ -26,8 +26,8 @@ interface TestUserErased { erased: boolean; artifacts: number; sessions: number 
  */
 const ERASE_BY_ARTIFACT = TABLES.flatMap((table) => {
   if (table.name === 'artifacts' || table.name === 'users') return [];
-  const key = ['artifact_id', 'dataset_id'].find((c) => table.columns.some((col) => col.name === c));
-  return key ? [{ table: table.name, key }] : [];
+  // Every artifact key a table carries: a dataset's file rows name the dataset and (once migrated) their follower.
+  return ['artifact_id', 'dataset_id'].filter((c) => table.columns.some((col) => col.name === c)).map((key) => ({ table: table.name, key }));
 });
 const ERASE_BY_USER = TABLES.flatMap((table) =>
   (IDENTITY_OWNED_TABLES as readonly string[]).includes(table.name) || !table.columns.some((col) => col.name === 'user_id') ? [] : [table.name],
@@ -67,7 +67,8 @@ export async function eraseTestUser(testUserId: string): Promise<TestUserErased>
     );
     if (!user.rows.length) return { erased: false, artifacts: 0, sessions };
     picture = user.rows[0]!.image_key;
-    const owned = await tx.query<{ id: string }>('SELECT id FROM artifacts WHERE user_id = $1', [testUserId]);
+    // What it stored, and the followers of what it stored (lib/artifact-access leader): theirs through their leader.
+    const owned = await tx.query<{ id: string }>('SELECT id FROM artifacts WHERE user_id = $1 OR leader_id IN (SELECT o.id FROM artifacts o WHERE o.user_id = $1)', [testUserId]);
     const ids = owned.rows.map((row) => row.id);
     await expireCommentImagesFor(tx,testUserId,ids);
     await tx.query('DELETE FROM comment_reactions WHERE user_id=$1 OR comment_id IN (SELECT id FROM annotations WHERE author_user_id=$1 OR artifact_id=ANY($2::text[]))',[testUserId,ids]);

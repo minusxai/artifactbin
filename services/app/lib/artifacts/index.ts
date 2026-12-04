@@ -33,7 +33,7 @@ export { checkpointLiveRegions, saveLiveRegionsInTx } from './store';
 export { editablePage, liveRegionDoc, lockedRegionRows, openPageRegion, recordRegionOpen, recordRegionUpdate, readRegionSnapshot, regionUpdatesAfter } from './regions';
 export { cleanCellRegion, closeCellRegion, commitCellRegions, openCellRegion, reconcileCellRegion, saveIsDue } from './regions';
 export type { RegionRow, SaveDue } from './regions';
-export { assetByteQuotaExceeded, assetByteQuotaLimit } from './asset-quota';
+export { COUNTED_ARTIFACT_SQL, assetByteQuotaExceeded, assetByteQuotaLimit } from './asset-quota';
 /** The web images a page serves on its owner's host (meta.webAssets), derived at every content write. */
 export { CreationReplay, prepareCreation, recoverCreationIds } from './creation-ledger';
 export { reserveIds } from './identities';
@@ -52,7 +52,11 @@ export { MembershipError, changeMembership, invitePeople, membershipState, menti
 export { accountProfile, updateAccountProfile } from './membership/account-profile';
 export { PARENT_REFUSED, isParentRefusal, notifyParent, listedFolderChild, parentOf, resolveParent, selectChildren } from './placement';
 /** The trash's writes, for lib/workspace's delete and restore. */
-export { rerootArtifact, restoreTrashedSubtree, trashSubtree } from './trash';
+export { TRASH_STAMP_SQL, rerootArtifact, restoreTrashedSubtree, trashSubtree } from './trash';
+/** FOLLOWS: the one writer of `leader_id` on an existing row, and the leader's followers (lib/artifact-access leader). */
+export { FollowRefused, FollowsLeader, followersOf, followsLeaderBody, setLeader } from './follows';
+/** FOLLOWS for older work: the operator migrations' row steps (./follows-migration; planned by lib/publish and scripts). */
+export { applyPageFileSplit, followPageFile, pageFiles, pagesForSplit, type PageFile, type SplitCopy } from './follows-migration';
 
 /** Serving: what may be served, and archived versions. */
 export { UnservableDocument, refusingUnservable, servableDocument, unservable } from './servable';

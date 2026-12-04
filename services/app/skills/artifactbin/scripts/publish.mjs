@@ -14,6 +14,8 @@ Flags: --create creates new work; HTML marked for this server instead needs an u
   Omit both for account default. --parent FOLDER accepts an ID or
   same-origin /a/ID URL for new work; conflicting ownership is refused.
   Updates preserve filing/owner and reject destination/parent flags; connections reject parent.
+  --leader ID: new work follows ID (a page or dataset you may edit): private, owned and shared
+  exactly as ID is, listed under it, trashed with it; refuses --visibility/--group/--personal.
   --dry-run: no writes; --strict: refuse autofix; --request FILE: exclusive journal outside project.
   --resume JOURNAL: replay unchanged after exit 5.
   Common: --server ORIGIN, --json, --output FILE, --help.

@@ -16,8 +16,8 @@ import { isDatasetAdmin, type DatasetBoolExp, type DatasetPermissions, type Data
 import type { DatasetGrantContext, DatasetMutationPolicy, DatasetOperation } from '@artifactbin/contracts/dataset-policy';
 import type { Queryable } from '@artifactbin/contracts/db';
 import type { Scalar } from '@artifactbin/contracts/sql';
-import type { AccessActor } from '@/lib/accounts';
-import { liveAccessFacts, lockAuthorization, transactionAccessFacts, writerFor, type AccessFacts, type ArtifactRow } from '@/lib/artifact-access';
+import { identityForUser, type AccessActor } from '@/lib/accounts';
+import { LEADER_ACCESS_SQL, accessOf, liveAccessFacts, lockAuthorization, transactionAccessFacts, type AccessFacts, type ArtifactRow, type Led } from '@/lib/artifact-access';
 import { catalogOf, DatasetError, liveConnectionOf } from '@/lib/datasets';
 import { getDb } from '@/lib/platform';
 import { datasetRole } from './role';
@@ -58,7 +58,8 @@ function tablesOf(row: Pick<ArtifactRow, 'meta'>) {
 
 /** The account that wrote a document's program: its owner's identity, for its dataset role. */
 async function documentOwnerAdmin(dataset: ArtifactRow, owner: { userId: string | null; tokenId: string | null; groupId?: string | null }, db: Queryable): Promise<boolean> {
-  const actor = writerFor({ user_id: owner.userId, token_id: owner.tokenId, group_id: owner.groupId ?? null });
+  // An owner principal, not a row: its identity directly (no leader to resolve).
+  const actor: AccessActor = { ...identityForUser(owner.userId, owner.tokenId), groupId: owner.groupId ?? null };
   const role = await datasetRole(dataset, actor, { facts: liveAccessFacts(actor, db) });
   return isDatasetAdmin(role);
 }
@@ -77,8 +78,9 @@ async function trusted(dataset: ArtifactRow, options: DatasetWriteOptions, db: Q
  * dataset a signed_in or anonymous caller (a page reader without a share) keeps only its `backend_only` entries,
  * which already need a trusted program on a page whose owner administers the dataset.
  */
-function privateCeiling(row: Pick<ArtifactRow, 'visibility'>, role: DatasetRuleRole, policy: DatasetPermissions): DatasetPermissions {
-  if (row.visibility !== 'private' || role === 'viewer') return policy;
+function privateCeiling(row: Pick<ArtifactRow, 'visibility'> & Led, role: DatasetRuleRole, policy: DatasetPermissions): DatasetPermissions {
+  // The effective visibility: a dataset following a private page is private (lib/artifact-access `accessOf`).
+  if (accessOf(row).visibility !== 'private' || role === 'viewer') return policy;
   return {
     version: 3,
     tables: policy.tables.map((table) => {
@@ -163,7 +165,7 @@ const decisionKey = (d: DatasetWriteDecision) => JSON.stringify([d.allowed, d.ro
  */
 export async function assertWriteCommit(tx: Queryable, dataset: ArtifactRow, actor: AccessActor, before: DatasetWriteDecision, options: Omit<DatasetWriteOptions, 'tx'> = {}, plan: { reads?: readonly string[]; documents?: readonly string[] } = {}): Promise<void> {
   await lockAuthorization(tx, { page: options.throughPage && options.pageId ? options.pageId : null, documents: plan.documents ?? [], write: dataset.id, read: plan.reads ?? [] });
-  const current = (await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=$1 AND deleted_at IS NULL', [dataset.id])).rows[0];
+  const current = (await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND deleted_at IS NULL`, [dataset.id])).rows[0];
   if (!current || (current.policy_revision ?? 0) !== before.revision) throw new DatasetError('Mutation permission changed', 403);
   const now = await datasetWriteAccess(current, actor, { ...options, tx });
   if (!now.allowed || decisionKey(now) !== decisionKey(before)) throw new DatasetError('Mutation permission changed', 403);

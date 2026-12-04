@@ -17,6 +17,8 @@ export { writeDatasetPolicy } from './dataset-policy/http';
 /** Dataset files and images (four routes). */
 export { readFileRequest, uploadFileRequest } from './dataset-files/file-upload-http';
 export { readDatasetImage, uploadDatasetImage } from './dataset-files/feedback-images';
+/** The operator migration giving older dataset files their follower artifacts (services/app/scripts). */
+export { migrateDatasetFile } from './dataset-files/followers';
 
 /** Native dataset GraphQL shares the retained write and policy boundary. */
 export {mutateDataset,isMutationRefused,type MutationStep} from './dataset-mutate';

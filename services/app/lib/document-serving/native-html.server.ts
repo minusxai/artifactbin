@@ -37,6 +37,10 @@ export interface NativeHtmlRender {
   platformScriptNonce?: string;
   /** Served on a anonymous owner host: the page reads its data from that host (html-runtime/domain-reads). */
   domainReads?: boolean;
+  /** Served at the document's guest embed origin, as nobody (html-runtime contract `embedded`). */
+  embedded?: boolean;
+  /** The app's origin, for a render with no `appOrigin` (a publishing host): html-runtime contract `platformOrigin`. */
+  platformOrigin?: string;
   /** With `domainReads`: each live dataset link's shared revision for the guest, taken now (html-runtime contract `dataRevisions`). */
   dataRevisions?: Readonly<Record<string, string>>;
   /** The head's live revision (lib/artifacts current-page): the frame orders live states by it within a version. */
@@ -67,7 +71,7 @@ function htmlCore(): Promise<string> {
 export async function nativeHtmlDocument(input: NativeHtmlRender, keepOfflineSql?: (html: string) => boolean): Promise<NativeHtmlDocument> {
   // A stored link of a removed kind (a page function's) is no link.
   const links=((input.row.meta as {htmlLinks?:readonly HtmlPageLink[]}).htmlLinks??[]).filter(link=>(link as {kind:string}).kind!=='backend');
-  const config:HtmlRuntimeConfig={...(hasImportedSourceObservation(input.row)?{annotationObservation:'imported-source-v1' as const}:{}),pageId:input.row.id,revision:String(input.row.version),...(input.live!==undefined?{live:input.live}:{}),backends:links.map(link=>link.name),...(links.some(link=>link.kind==='dataset')?{datasets:links.flatMap(link=>link.kind==='dataset'?[link.name]:[])}:{}),bindings:Object.fromEntries(links.flatMap(link=>link.kind==='dataset'?[[link.name,link.datasetId]]:[])),...(input.appOrigin?{appOrigin:new URL(input.appOrigin).origin}:{}),...(input.domainReads&&!input.offline?{domainReads:true as const,...(input.dataRevisions&&Object.keys(input.dataRevisions).length?{dataRevisions:input.dataRevisions}:{})}:{}),...(input.offline?{}:{libraries:libraryImports((input.row.meta as {htmlLibraries?:unknown}).htmlLibraries)})};
+  const config:HtmlRuntimeConfig={...(hasImportedSourceObservation(input.row)?{annotationObservation:'imported-source-v1' as const}:{}),pageId:input.row.id,revision:String(input.row.version),...(input.live!==undefined?{live:input.live}:{}),backends:links.map(link=>link.name),...(links.some(link=>link.kind==='dataset')?{datasets:links.flatMap(link=>link.kind==='dataset'?[link.name]:[])}:{}),bindings:Object.fromEntries(links.flatMap(link=>link.kind==='dataset'?[[link.name,link.datasetId]]:[])),...(input.appOrigin?{appOrigin:new URL(input.appOrigin).origin}:{}),...(input.embedded&&!input.offline?{embedded:true as const}:{}),...(input.platformOrigin&&!input.appOrigin&&!input.offline?{platformOrigin:new URL(input.platformOrigin).origin}:{}),...(input.domainReads&&!input.offline?{domainReads:true as const,...(input.dataRevisions&&Object.keys(input.dataRevisions).length?{dataRevisions:input.dataRevisions}:{})}:{}),...(input.offline?{}:{libraries:libraryImports((input.row.meta as {htmlLibraries?:unknown}).htmlLibraries)})};
   // A page script's fetch of a file its publication recorded reads it at the page's asset door, on every surface
   // (html-runtime page-fetch); the address is relative, so it resolves on whichever origin serves the page.
   const captureKey=input.offline?null:input.captureKey??null;
@@ -78,7 +82,7 @@ export async function nativeHtmlDocument(input: NativeHtmlRender, keepOfflineSql
   const source=input.row.source??'';
   // The hosts the page declares it connects to: its core sends a GET to one through the page's own fetch door
   // (html-runtime page-fetch), which checks this reader's trust. A download and a publishing host have no door.
-  const connect=input.offline||input.domainReads?[]:declaredCspExtensions(source).connect;
+  const connect=input.offline||input.domainReads||input.embedded?[]:declaredCspExtensions(source).connect;
   if(connect.length)config.connect=connect;
   const stored=(input.row.meta as {htmlScriptFingerprint?:unknown}).htmlScriptFingerprint;
   config.scriptFingerprint=typeof stored==='string'?stored:scriptFingerprint(source);
@@ -116,7 +120,7 @@ export function nativeDraftPolicy(self:string,app:string):string {
   return buildDocumentCsp({self,app,framers:embedTrustedOrigins()}).replace(/script-src ([^;]+)/,"script-src 'unsafe-inline' $1");
 }
 /** Inline author code is confined to the per-page origin, or the opaque /raw sandbox. */
-export function nativeHtmlPolicy(id:string,base:string,pages?:{self:string;app:string},extensions:CspExtensions=EMPTY_CSP_EXTENSIONS,options:{domainReads?:boolean}={}):string {
+export function nativeHtmlPolicy(id:string,base:string,pages?:{self:string;app:string;embedded?:boolean},extensions:CspExtensions=EMPTY_CSP_EXTENSIONS,options:{domainReads?:boolean}={}):string {
   if (!pages){
     // The opaque raw reader may load only this page's admission-checked linked
     // stylesheets, the platform stylesheet and its hosted fonts (an opaque origin has no 'self'); do not grant the application's other paths as style sources.
@@ -125,7 +129,7 @@ export function nativeHtmlPolicy(id:string,base:string,pages?:{self:string;app:s
     const reads=options.domainReads?` ${new URL(`/api/artifacts/${encodeURIComponent(id)}/sql`,base).href}`:'';
     return appendCspExtensions(markupCsp(base,id,ASSETS_ORIGIN??undefined).replace(/style-src ([^;]+)/,`style-src $1 ${assets} ${systems}`).replace(/font-src ([^;]+)/,`font-src $1 ${[PLATFORM_FONTS_PATH].map(dir=>new URL(dir,base).href).join(' ')}`).replace(/connect-src ([^;]+)/,`connect-src $1${reads}`),extensions);
   }
-  return buildDocumentCsp({self:pages.self,app:pages.app,id,assetOrigin:ASSETS_ORIGIN,extensions,framers:embedTrustedOrigins()}).replace(/script-src ([^;]+)/,"script-src 'unsafe-inline' $1");
+  return buildDocumentCsp({self:pages.self,app:pages.app,id,assetOrigin:ASSETS_ORIGIN,extensions,framers:embedTrustedOrigins(),embedded:pages.embedded===true}).replace(/script-src ([^;]+)/,"script-src 'unsafe-inline' $1");
 }
 /** Stored metadata wins; native head text supplies the same first-paint name for older heads. */
 export function nativeHtmlTitle(row:Pick<ArtifactRow,'title'|'source'>):string {

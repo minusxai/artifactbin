@@ -38,6 +38,7 @@ import { effectiveRole, ownsArtifact } from './access';
 import { type ArtifactRow } from './scopes';
 import { isTestAccount, TEST_ACCOUNT_RESTRICTED, type AccessActor, isTestOwned } from '@/lib/accounts';
 import { userKindOf } from '@/lib/user-kinds';
+import { accessOf } from './leader';
 
 /** A user target (follow) rather than a document one. */
 interface UserTarget { userId: string }
@@ -61,7 +62,8 @@ async function kindOfActor(actor: AccessActor): Promise<ActorKind> {
 
 /** Is this artifact INSIDE the sandbox — owned by a test user? */
 async function isSandboxArtifact(row: ArtifactRow): Promise<boolean> {
-  return (await userKindOf(row.user_id)) === 'testuser';
+  // A follower is inside the sandbox when its leader is: its owner is the leader's (./leader).
+  return (await userKindOf(accessOf(row).user_id)) === 'testuser';
 }
 
 /**

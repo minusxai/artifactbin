@@ -1,6 +1,6 @@
 ---
 name: page-apps
-description: "Read for a page that works like an app: screens and routes in $ values with Back and Forward, links to a screen, opening a page with values, where the page runs (seat), confirmations without confirm(), and calling an external API."
+description: "Read for a page that works like an app: screens and routes in $ values with Back and Forward, links to a screen, opening a page with values, where the page runs (seat), confirmations without confirm(), calling an external API, and embedding another page (af-embed, guest-only)."
 ---
 ## Read first
 
@@ -34,6 +34,14 @@ may come back stale: fall back to the default for an unknown value. Keep the scr
 not in `state`, when a link should open it; keep private choices (a draft, a filter) in
 `state`.
 
+## Contents
+
+- [Where the page runs](#where-the-page-runs)
+- [Opening a page with values](#opening-a-page-with-values)
+- [Confirmations and dialogs](#confirmations-and-dialogs)
+- [Calling an external API](#calling-an-external-api)
+- [Embedding another page](#embedding-another-page)
+
 ## Where the page runs
 
 `seat()` returns where this copy runs and what its data doors can do now:
@@ -41,7 +49,8 @@ not in `state`, when a link should open it; keep private choices (a draft, a fil
 ```js
 const {kind,pageId,sql,writes}=seat();
 // kind: 'app' (in the app at /a/ID), 'address' (its own address, or a publishing host),
-// 'raw' (/a/ID/raw), 'offline' (a downloaded copy), 'preview' (scripts/serve.mjs)
+// 'raw' (/a/ID/raw), 'offline' (a downloaded copy), 'preview' (scripts/serve.mjs),
+// 'embed' (inside another page's af-embed: signed out, sql reads only)
 if(!writes)saveButton.disabled=true;
 ```
 
@@ -91,3 +100,19 @@ trusts the host (whoever published it does; anyone else is asked on the bar abov
 the body and its type, up to 5 MB within 10 s; a refusal is a JSON `{error,detail}` with a 4xx or
 5xx status. Request headers, cookies and other methods never pass, and no code of yours runs on
 the server: a POST, a key or a check is not something a page can do.
+
+## Embedding another page
+
+```html
+<af-embed href="/a/ID" title="Q3 revenue"></af-embed>
+<script type="module">import '@afbin/embed';</script>
+```
+
+`af-embed` shows another published page inside this one, GUEST-ONLY: exactly as a signed-out
+visitor sees it, read-only, on that page's own origin. A public or unlisted page shows, sized to
+its content (at most 20000 px) in this page's colour mode; its `sql` reads what its datasets let
+anonymous readers read, nothing inside writes (no comments, uploads or edits), and its links open
+a new tab. A private page, one shared only with people or groups, or a missing one shows a card
+with `title` and an "Open page" link instead: to show a page, make it unlisted. An embedded page's
+own `af-embed`, a download, a publishing host and embeds past 20 on one page show the card too.
+`href` takes `/a/ID` only. Neither page's scripts can reach the other's.

@@ -21,7 +21,7 @@ describe('row lookups', () => {
     expect(header).not.toHaveProperty('source');
     expect(header).not.toHaveProperty('document');
     expect(header).toMatchObject({ id: row.id, edit_id: row.edit_id });
-    expect(Object.keys((await getArtifactAccessById(row.id))!).sort()).toEqual(['format', 'group_id', 'id', 'link_role', 'token_id', 'user_id', 'version', 'visibility']);
+    expect(Object.keys((await getArtifactAccessById(row.id))!).sort()).toEqual(['format', 'group_id', 'id', 'leader', 'leader_id', 'link_role', 'sharing_revision', 'token_id', 'user_id', 'version', 'visibility']);
     const identity = (await readableArtifactIdentity(owner, row.id))!;
     expect(identity.role).toBe('owner');
     expect(identity.row).not.toHaveProperty('meta');

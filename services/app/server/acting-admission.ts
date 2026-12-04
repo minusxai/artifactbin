@@ -22,7 +22,7 @@
 import { ACTING_HEADER, ACTING_REFUSAL_FIELD, actingApplies } from '@artifactbin/contracts/acting';
 import { canRead, rankOf } from '@artifactbin/contracts/sharing';
 import { actingDecisionsOf, withoutActing, type RequestIdentity } from '@/lib/accounts';
-import { effectiveRole, type ArtifactRow } from '@/lib/artifact-access';
+import { effectiveRole, ledColumns, type ArtifactRow } from '@/lib/artifact-access';
 import { actingRoleOn, getGroupRole } from '@/lib/groups';
 import { getDb, runWithRequest } from '@/lib/platform';
 import { actingInvalid, refusesCrossSite, resolveRequestIdentity } from '@/lib/authentication';
@@ -70,7 +70,7 @@ async function actingLowered(request: Request, actor: RequestIdentity): Promise<
   }
   const artifacts = new Set([...noted.artifacts, ...(path.artifact ? [path.artifact] : [])]);
   if (!artifacts.size) return false;
-  const rows = (await db.query<ArtifactRow>('SELECT id,user_id,token_id,group_id,visibility,link_role,format FROM artifacts WHERE id=ANY($1::text[]) AND deleted_at IS NULL', [[...artifacts]])).rows;
+  const rows = (await db.query<ArtifactRow>(`SELECT id,user_id,token_id,group_id,visibility,link_role,format,${ledColumns()} FROM artifacts WHERE id=ANY($1::text[]) AND deleted_at IS NULL`, [[...artifacts]])).rows;
   for (const row of rows) {
     const real = await effectiveRole(row, withoutActing(actor)), acted = await effectiveRole(row, actor);
     if (reading ? canRead(real) && !canRead(acted) : rankOf(real) > rankOf(acted)) return true;

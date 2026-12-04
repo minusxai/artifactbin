@@ -32,6 +32,8 @@ interface DownstreamPath {
 const DOWNSTREAM_SCRIPT_PATHS: DownstreamPath[] = [
   { path: 'services/auth/package.json', repo: SERVER, usedAt: ['scripts/build-source.mjs (workspace manifest)', 'scripts/assemble-release.mjs (groupRoleModelVersion compatibility fence)'] },
   { path: 'services/app/scripts/migrate-legacy-pages.ts', repo: SERVER, usedAt: ['scripts/build-source.mjs (bundles the privileged maintenance CLI into the app image)'] },
+  { path: 'services/app/scripts/migrate-dataset-files.ts', repo: SERVER, usedAt: ['scripts/build-source.mjs (bundles the dataset-files-to-followers migration into the app image)'] },
+  { path: 'services/app/scripts/migrate-page-file-followers.ts', repo: SERVER, usedAt: ['scripts/build-source.mjs (bundles the page-file split and follow backfill into the app image)'] },
   { path: 'scripts/lib/mail-login.mjs', repo: SERVER, exports: ['startMailSink'], usedAt: ['scripts/lib/account-session.mjs (reads the development outbox)'] },
   { path: 'scripts/build/html-core.mjs', repo: SERVER, exports: ['prebuiltPreviewAssets'], usedAt: ['scripts/build-native-core.mjs:38 (imports prebuiltPreviewAssets from toolkit/scripts/build/html-core.mjs)', 'test/native-core.test.mjs:33 (reads it)'] },
   // The server's native build test imports these by name through its bundle. Removing `buildPreviewDatasets` here on
@@ -95,7 +97,7 @@ describe('scripts/ paths other repositories depend on', () => {
   it('lists the server and evals paths once each', () => {
     const paths = DOWNSTREAM_SCRIPT_PATHS.map((row) => row.path);
     expect(new Set(paths).size).toBe(paths.length);
-    expect(DOWNSTREAM_SCRIPT_PATHS.filter((row) => row.repo === SERVER)).toHaveLength(20);
+    expect(DOWNSTREAM_SCRIPT_PATHS.filter((row) => row.repo === SERVER)).toHaveLength(22);
     expect(DOWNSTREAM_SCRIPT_PATHS.filter((row) => row.repo === EVALS)).toHaveLength(4);
   });
 

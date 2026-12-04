@@ -32,6 +32,7 @@ const commands = {
       visibility: flag(),
       group: flag(),
       parent: flag(),
+      leader: flag(),
       personal: flag('boolean'),
       'dry-run': flag('boolean'),
       strict: flag('boolean'),

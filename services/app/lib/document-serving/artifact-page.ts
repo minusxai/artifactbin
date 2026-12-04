@@ -3,8 +3,8 @@ import {htmlAppearance} from '@/lib/html-page';
 import {designSystemChoice} from '@/lib/html-systems';
 import {artifactPwaEnabled} from './artifact-pwa.server';
 import { nativeHtmlTitle } from './native-html.server';
-import { loadDatasetRows } from '@/lib/datasets';
-import { datasetRowsFor, sqlRefusal } from '@/lib/dataset-permissions';
+import { catalogOf, loadDatasetRows, type DatasetCatalog } from '@/lib/datasets';
+import { datasetRowsFor, sqlRefusal, type DatasetReadDecision } from '@/lib/dataset-permissions';
 /**
  * The owner/editor SHELL's props for one document — everything ArtifactDocument
  * used to compute on the server: the ACL (uniform 404), the exporter's signed
@@ -21,7 +21,7 @@ import { datasetRowsFor, sqlRefusal } from '@/lib/dataset-permissions';
  * carries its original sharing/comment shell and a ticketed frame, never its source.
  */
 import { admitRead, readableArtifact, UnservableDocument, getArtifactHeaderById, hasInvitedUsersFor, type ArtifactHeader, type ArtifactRow } from '@/lib/artifacts';
-import { effectiveRole, managesSharing } from '@/lib/artifact-access';
+import { accessOf, effectiveRole, managesSharing } from '@/lib/artifact-access';
 import { folderPageFor, accountWorkspaceFor } from '@/lib/workspace';
 import { resolveStoredStoryDesign } from '@/lib/html-systems';
 import { baseUrl, json, parseCookie, canonicalArtifactPath } from '@/lib/http';
@@ -240,9 +240,11 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
   const servedRevisions = async () => Object.fromEntries((await htmlSharedRevisions(await getDb(), htmlLiveLinks(row.meta), {
     mayReadDataset: async (datasetId) => !!await readableArtifact(actor, datasetId, { admission: 'account', formats: ['dataset'] }),
   })).map((mark) => [mark.name, mark.revision]));
+  // A stored dataset of several tables (a catalog) has no rows of its own: its page previews each table instead.
+  const tables = artifact.format === 'dataset' && !liveConnection && typeof (artifact.meta as { objectKey?: unknown }).objectKey !== 'string' && dataset?.catalog?.tables.length ? await catalogPreview(artifact, datasetDecision, dataset.catalog) : null;
   const [chrome, dataPreview, framedSrc, publishedUrl, cspRequest, dataRevisions] = await Promise.all([
     deferChrome ? null : readDocumentChrome(artifact, actor, role === 'owner', nativeHtml),
-    liveConnection ? '[]' : artifact.format === 'dataset' ? (datasetDecision && !datasetDecision.full ? datasetRowsFor(datasetDecision, artifact) : loadDatasetRows(artifact)).then(rows => JSON.stringify(rows)) : (artifact.format === 'viz' ? artifact.source ?? '' : ''),
+    liveConnection ? '[]' : artifact.format === 'dataset' ? (tables ? JSON.stringify(tables[0]?.rows ?? []) : (datasetDecision && !datasetDecision.full ? datasetRowsFor(datasetDecision, artifact) : loadDatasetRows(artifact)).then(rows => JSON.stringify(rows))) : (artifact.format === 'viz' ? artifact.source ?? '' : ''),
     options.pages && nativeHtml ? (async (site) => {
       // An export key admits the page, never its frame: a keyed capture is framed only for a reader the rule admits.
       if (exporting && !admitted && !(await admitRead(artifact, actor, { facts }))) return null;
@@ -289,7 +291,8 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
     group_id: groupId,
     editId: artifact.edit_id,
     format: artifact.format,
-    visibility: artifact.visibility,
+    // What reaches it: a follower's leader's (lib/artifact-access leader).
+    visibility: accessOf(artifact).visibility,
     user_page_url: publishedUrl,
     ...(chrome?.hasInvitedUsers !== undefined ? { hasInvitedUsers: chrome.hasInvitedUsers } : {}),
     title: documentTitle ?? row.title,
@@ -310,7 +313,8 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
       ...(row.document?.kind==='graph'?{document:row.document}:{}),
     }),
     dataPreview,
-    columns: meta.columns ?? [],
+    columns: tables ? tables[0]?.columns ?? [] : meta.columns ?? [],
+    ...(tables ? { dataTables: tables } : {}),
     ...(liveConnection ? { liveConnection } : {}),
     ...(artifact.format==='dataset' && (artifact.meta as Record<string,unknown>).catalog ? {catalog:dataset?.catalog,
       // May the reader run SQL in the explorer (dataset-permissions `sqlRefusal`, the check its door applies)? A creator holding its token owns it.
@@ -381,4 +385,20 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
 export async function artifactPageResponse(request: Request, id: string): Promise<Response> {
   const answer = await artifactPageAnswer(request, id);
   return answer.status === 200 ? json(answer.body, 200, { 'Cache-Control': NO_STORE }) : json(answer.body, answer.status);
+}
+
+/** How many rows of each table, and how many tables, a catalog dataset's page previews. */
+const PREVIEW_ROWS = 50, PREVIEW_TABLES = 20;
+/**
+ * The first rows of each table of a stored catalog dataset, as the reader's role view shows them (lib/dataset-permissions
+ * `datasetRowsFor`; a reader who sees it whole reads the stored rows), with the columns that view shows.
+ */
+async function catalogPreview(artifact: { meta: unknown }, decision: DatasetReadDecision | null | undefined, viewed: DatasetCatalog): Promise<Array<{ schema: string; name: string; columns: DatasetCatalog['tables'][number]['columns']; rows: Record<string, unknown>[]; truncated: boolean }>> {
+  const stored = catalogOf(artifact);
+  return Promise.all(viewed.tables.slice(0, PREVIEW_TABLES).map(async (table) => {
+    const key = stored?.tables.find((entry) => entry.schema === table.schema && entry.name === table.name)?.objectKey;
+    // No decision is a reader the door admitted whole (the creating token); a refused one previews nothing.
+    const rows = decision && !decision.allowed ? [] : decision && !decision.full ? await datasetRowsFor(decision, artifact, table) : key ? await loadDatasetRows({ meta: { objectKey: key } }) : [];
+    return { schema: table.schema, name: table.name, columns: table.columns, rows: rows.slice(0, PREVIEW_ROWS), truncated: rows.length > PREVIEW_ROWS };
+  }));
 }

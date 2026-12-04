@@ -232,6 +232,6 @@ describe('quotas and state', () => {
     expect((await listArtifactsFor(owner)).map(r => r.id)).toEqual([a.id]);
     expect(await listArtifactsFor(editor)).toEqual([]);
     const header = (await getArtifactHeaderById(a.id))!;
-    expect(Object.keys(header).sort()).toEqual([...ARTIFACT_HEADER_COLUMNS].sort());
+    expect(Object.keys(header).sort()).toEqual([...ARTIFACT_HEADER_COLUMNS, 'leader'].sort());
   });
 });

@@ -17,6 +17,9 @@ const SOURCE_DIRECTIVES = [
   // Same-origin frames only: an author's <iframe> plays on the document's own
   // origin (./document-csp), never in this sandboxed copy.
   "frame-src 'self'",
+  // Workers from blob: alone, as on a document's own origin (./document-csp): an opaque origin registers no service worker
+  // anyway, and no copy starts a worker from a host.
+  "worker-src blob:",
 ] as const;
 
 /** What the document may DO — content-independent. */

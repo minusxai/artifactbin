@@ -59,6 +59,25 @@ ALTER TABLE app.legacy_page_migrations ADD COLUMN IF NOT EXISTS receipt JSONB NO
 
 ALTER TABLE app.legacy_page_migrations ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
+CREATE TABLE IF NOT EXISTS app.page_file_follow_migrations (
+  page_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  copy_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (page_id, file_id, kind)
+);
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS page_id TEXT NOT NULL;
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS file_id TEXT NOT NULL;
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL;
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS copy_id TEXT;
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
 CREATE TABLE IF NOT EXISTS app.identity_settings (
   id TEXT NOT NULL,
   deployment_mode TEXT NOT NULL,
@@ -461,6 +480,7 @@ CREATE TABLE IF NOT EXISTS app.dataset_images (
   sha256 TEXT NOT NULL,
   meta JSONB NOT NULL DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  artifact_id TEXT,
   PRIMARY KEY (id)
 );
 
@@ -480,9 +500,29 @@ ALTER TABLE app.dataset_images ADD COLUMN IF NOT EXISTS meta JSONB NOT NULL DEFA
 
 ALTER TABLE app.dataset_images ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
+ALTER TABLE app.dataset_images ADD COLUMN IF NOT EXISTS artifact_id TEXT;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_dataset_images_operation ON app.dataset_images (dataset_id, actor_id, operation_key);
 
 CREATE INDEX IF NOT EXISTS idx_dataset_images_dataset ON app.dataset_images (dataset_id, created_at);
+
+CREATE INDEX IF NOT EXISTS idx_dataset_images_artifact ON app.dataset_images (artifact_id) WHERE artifact_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS app.dataset_file_migrations (
+  image_id TEXT NOT NULL,
+  artifact_id TEXT NOT NULL,
+  dataset_id TEXT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (image_id)
+);
+
+ALTER TABLE app.dataset_file_migrations ADD COLUMN IF NOT EXISTS image_id TEXT NOT NULL;
+
+ALTER TABLE app.dataset_file_migrations ADD COLUMN IF NOT EXISTS artifact_id TEXT NOT NULL;
+
+ALTER TABLE app.dataset_file_migrations ADD COLUMN IF NOT EXISTS dataset_id TEXT NOT NULL;
+
+ALTER TABLE app.dataset_file_migrations ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
 CREATE TABLE IF NOT EXISTS app.object_writes (
   key TEXT NOT NULL,
@@ -771,6 +811,7 @@ CREATE TABLE IF NOT EXISTS app.artifacts (
   forked_from TEXT,
   deleted_at TIMESTAMPTZ,
   actor_group_id TEXT,
+  leader_id TEXT,
   PRIMARY KEY (id)
 );
 
@@ -832,6 +873,8 @@ ALTER TABLE app.artifacts ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 
 ALTER TABLE app.artifacts ADD COLUMN IF NOT EXISTS actor_group_id TEXT;
 
+ALTER TABLE app.artifacts ADD COLUMN IF NOT EXISTS leader_id TEXT;
+
 DO $$
 BEGIN
   IF EXISTS (
@@ -866,6 +909,8 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_user_slug ON app.artifacts ((rtrim(left
 CREATE INDEX IF NOT EXISTS idx_artifacts_group_slug ON app.artifacts ((rtrim(left(btrim(regexp_replace(lower(coalesce(title, '')), '[^a-z0-9]+', '-', 'g'), '-'), 60), '-')), group_id, created_at) WHERE deleted_at IS NULL AND group_id IS NOT NULL AND title IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_artifacts_site_siblings ON app.artifacts (ancestor_ids, (rtrim(left(btrim(regexp_replace(lower(coalesce(title, '')), '[^a-z0-9]+', '-', 'g'), '-'), 60), '-')), user_id, group_id) WHERE deleted_at IS NULL AND visibility='public' AND format IN ('html','folder') AND title IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_leader ON app.artifacts (leader_id) WHERE leader_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_artifacts_web_assets ON app.artifacts USING gin ((meta->'webAssets'));
 

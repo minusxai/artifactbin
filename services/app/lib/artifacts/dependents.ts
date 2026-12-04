@@ -10,7 +10,7 @@ import { storedMediaReferences } from '../datasets';
 import { getDb } from '../platform';
 import { artifactQuery } from './document';
 import { getArtifactById } from './rows';
-import { ownerScope, type ArtifactRow, type Scope } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, ownerScope, type ArtifactRow, type Scope } from '@/lib/artifact-access';
 
 /** Current stored dataset cells participate in the same owner-scoped deletion graph.
  * No persisted index: existing datasets and every write path are immediately covered.
@@ -20,7 +20,7 @@ async function findDependentsScoped(scope: Scope, refId: string): Promise<Artifa
   const db = await getDb();
   const image=(await getArtifactById(refId))?.format==='image';
   const res = await artifactQuery<ArtifactRow>(db,
-    `SELECT * FROM artifacts WHERE ${scope.where('$1')} AND ${image ? "format IN ('html','dataset')" : "format='html' AND meta::text LIKE $2"}`,
+    `SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE ${scope.where('$1')} AND ${image ? "format IN ('html','dataset')" : "format='html' AND meta::text LIKE $2"}`,
     image ? [scope.val] : [scope.val,`%"${refId}"%`],
   );
   const rows=res.rows as unknown as ArtifactRow[];

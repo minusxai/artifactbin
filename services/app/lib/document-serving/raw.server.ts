@@ -23,7 +23,7 @@ import {storedCspExtensions} from '@/lib/document';
 import {cspExtensionsFor} from '@/lib/trust';
 import { requestOrSessionActor } from '@/lib/authentication';
 import { baseUrl, pagesRequestOf, etagOf, matchingTag, notModified } from '@/lib/http';
-import { ID_RE, getDb } from '@/lib/platform';
+import { ID_RE, PUBLIC_BASE_URL, getDb } from '@/lib/platform';
 import { htmlLiveLinks, htmlSharedRevisions } from '@/lib/html-publication';
 import { LIVE_DATASET_REFUSAL, serveInlinePdf, serveStoredFile } from '@/lib/datasets';
 import { ObjectUnavailable, imageObject, objectResponse, objectStore, pdfFilename, pdfMetaOf } from '@/lib/object-store';
@@ -131,7 +131,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
    */
   const capture = byExportKey && !pages, directReads = !!domain || capture;
   // Declarations belong to each immutable version; current viewer grants remain dynamic.
-  const policyFor=async(row:Pick<ArtifactRow,'id'|'version'|'meta'>)=>nativeHtmlPolicy(id,base,pages?{self:pages.self,app:pages.site.app}:undefined,await cspExtensionsFor({artifact:{id:row.id,version:row.version,declared:storedCspExtensions(row.meta.htmlCsp)},viewer:actor,request,carried:pages?.carried}),{domainReads:directReads});
+  const policyFor=async(row:Pick<ArtifactRow,'id'|'version'|'meta'>)=>nativeHtmlPolicy(id,base,pages?{self:pages.self,app:pages.site.app,embedded:pages.embedded===true}:undefined,await cspExtensionsFor({artifact:{id:row.id,version:row.version,declared:storedCspExtensions(row.meta.htmlCsp)},viewer:actor,request,carried:pages?.carried}),{domainReads:directReads});
   let policy=await policyFor(header);
   // The canonical address (its owner's live handle and the title path): one owner read per request, for the validator,
   // the render key and the presentation alike, unless the row read for the render names another title or owner.
@@ -171,7 +171,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
   // runtime; on a publishing host also whose host it is and the canonical address its presentation writes (its footer,
   // its direct reads and its connect-src are in the host, the policy and the base).
   const frameKey = async (row: ArtifactHeader) => renderKey({
-    kind: 'frame', base, self: pages?.self ?? null, app: pages?.site.app ?? null, search: new URL(request.url).search,
+    kind: 'frame', base, self: pages?.self ?? null, app: pages?.site.app ?? null, embedded: pages?.embedded === true, search: new URL(request.url).search,
     id: row.id, version: row.version, edit: row.edit_id, updated: row.updated_at, title: row.title, description: row.description, meta: row.meta,
     live, policy, runtime: await nativeHtmlRuntimeIdentity(), embeds: await embeds(row),
     ...(host ? { domain: host, directReads, canonical: await canonicalFor(row) } : {}),
@@ -214,7 +214,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
         mayReadDataset: async (datasetId) => !!await readableArtifact(actor, datasetId, { admission: 'account', formats: ['dataset'] }),
       })).map((mark) => [mark.name, mark.revision])) : undefined;
       // The owner's design-system choice is page metadata, current for every version shown (not part of the source).
-      const rendered = await nativeHtmlDocument({ row: renderRow, current: !at, presentation: canonicalFor(renderRow).then(canonical => nativeHtmlPresentation(renderRow, domain, canonical)), designSystem: designSystemChoice(artifact.meta), ...(page ? { live: page.live, unsavedIds: page.unsavedIds } : {}), ...(pages ? { appOrigin: pages.site.app } : {}), ...(directReads ? { domainReads: true, dataRevisions } : {}), ...(capture && key ? { captureKey: key } : {}), ...(retained ? { platformScriptNonce: NONCE_PLACEHOLDER } : {}) });
+      const rendered = await nativeHtmlDocument({ row: renderRow, current: !at, presentation: canonicalFor(renderRow).then(canonical => nativeHtmlPresentation(renderRow, domain, canonical)), designSystem: designSystemChoice(artifact.meta), ...(page ? { live: page.live, unsavedIds: page.unsavedIds } : {}), ...(pages ? { appOrigin: pages.site.app, ...(pages.embedded ? { embedded: true } : {}) } : {}), ...(directReads ? { domainReads: true, dataRevisions } : {}), ...(domain ? { platformOrigin: PUBLIC_BASE_URL } : {}), ...(capture && key ? { captureKey: key } : {}), ...(retained ? { platformScriptNonce: NONCE_PLACEHOLDER } : {}) });
       counted();
       const { html } = rendered;
       if (!retained) return new Response(html, { headers: responseHeaders(etag) });

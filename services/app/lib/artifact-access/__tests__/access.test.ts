@@ -23,18 +23,18 @@ describe('ownership and the creating token', () => {
     const owner = await account('owner@example.test');
     const loose = await mintToken('loose', null);
     const anon: AccessActor = identityForUser(null, null);
-    expect(holdsCreatingToken({ token_id: null }, anon)).toBe(false);
-    expect(holdsCreatingToken({ token_id: loose.id }, identityForUser(null, loose.id))).toBe(true);
-    expect(holdsCreatingToken({ token_id: loose.id }, anon)).toBe(false);
+    expect(holdsCreatingToken({ token_id: null, leader_id: null }, anon)).toBe(false);
+    expect(holdsCreatingToken({ token_id: loose.id, leader_id: null }, identityForUser(null, loose.id))).toBe(true);
+    expect(holdsCreatingToken({ token_id: loose.id, leader_id: null }, anon)).toBe(false);
     // Acting at a lower role, the creating token is no shortcut: the role's access rule decides (contracts acting).
     const acting = { ...identityForUser(owner.userId, loose.id), acting: { groupId: 'grp', role: 'member' as const } };
-    expect(holdsCreatingToken({ token_id: loose.id }, acting)).toBe(false);
-    expect(ownsArtifact({ user_id: null, token_id: loose.id }, acting)).toBe(false);
-    expect(ownsArtifact({ user_id: null, token_id: null }, anon)).toBe(false);
-    expect(ownsArtifact({ user_id: owner.userId, token_id: loose.id }, identityForUser(null, loose.id))).toBe(false);
-    expect(ownsArtifact({ user_id: owner.userId, token_id: null }, owner)).toBe(true);
-    expect(ownsArtifact({ user_id: owner.userId, token_id: null, group_id: 'g1' }, owner)).toBe(false);
-    expect(ownsArtifact({ user_id: null, token_id: null, group_id: 'g1' }, { ...owner, groupId: 'g1' })).toBe(true);
+    expect(holdsCreatingToken({ token_id: loose.id, leader_id: null }, acting)).toBe(false);
+    expect(ownsArtifact({ user_id: null, token_id: loose.id, leader_id: null }, acting)).toBe(false);
+    expect(ownsArtifact({ user_id: null, token_id: null, leader_id: null }, anon)).toBe(false);
+    expect(ownsArtifact({ user_id: owner.userId, token_id: loose.id, leader_id: null }, identityForUser(null, loose.id))).toBe(false);
+    expect(ownsArtifact({ user_id: owner.userId, token_id: null, leader_id: null }, owner)).toBe(true);
+    expect(ownsArtifact({ user_id: owner.userId, token_id: null, group_id: 'g1', leader_id: null }, owner)).toBe(false);
+    expect(ownsArtifact({ user_id: null, token_id: null, group_id: 'g1', leader_id: null }, { ...owner, groupId: 'g1' })).toBe(true);
   });
 });
 
@@ -135,7 +135,7 @@ describe('the rule\'s parts', () => {
     const owner = await account('owner@example.test');
     const viewer = await account('viewer@example.test');
     const stranger = await account('stranger@example.test');
-    expect([linkRoleOf({ visibility: 'private', link_role: 'editor' }), linkRoleOf({ visibility: 'unlisted', link_role: null }), linkRoleOf({ visibility: 'public', link_role: 'commenter' })]).toEqual(['none', 'viewer', 'commenter']);
+    expect([linkRoleOf({ visibility: 'private', link_role: 'editor', leader_id: null }), linkRoleOf({ visibility: 'unlisted', link_role: null, leader_id: null }), linkRoleOf({ visibility: 'public', link_role: 'commenter', leader_id: null })]).toEqual(['none', 'viewer', 'commenter']);
     const row = await mine(owner);
     await updateSharingFor(owner, row.id, { visibility: 'unlisted', linkRole: 'editor', shares: [{ email: 'viewer@example.test', role: 'viewer' }] });
     const open = await head(row.id);

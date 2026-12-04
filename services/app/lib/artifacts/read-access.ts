@@ -4,7 +4,7 @@
  * snapshot a reader is answered with, and the route gate for a capability. Decided by the access rule
  * (@/lib/artifact-access) over the rows this module reads.
  */
-import { can, refusalFor, effectiveRole, linkRoleOf, type AccessFacts, type ArtifactRow } from '@/lib/artifact-access';
+import { accessOf, can, refusalFor, effectiveRole, linkRoleOf, type AccessFacts, type ArtifactRow, type Led } from '@/lib/artifact-access';
 import type { Capability } from '@artifactbin/contracts/testusers';
 import type { Reply } from '@/lib/http';
 import type { AccessActor } from '@/lib/accounts';
@@ -17,7 +17,7 @@ import {datasetExportable,datasetReadAccess,datasetRole} from '@/lib/dataset-per
 import {ANONYMOUS_CEILING, canRead, canEdit, canAnnotate, capRole, type ArtifactRole} from '@artifactbin/contracts/sharing';
 
 type ReadSubject = Pick<ArtifactRow, 'id' | 'visibility' | 'user_id' | 'link_role'>
-  & Partial<Pick<ArtifactRow, 'format' | 'group_id' | 'token_id' | 'meta' | 'dataset_policy' | 'policy_revision'>>;
+  & Partial<Pick<ArtifactRow, 'format' | 'group_id' | 'token_id' | 'meta' | 'dataset_policy' | 'policy_revision'>> & Led;
 
 /** A live dataset's sharing admits its connection summary. Stored datasets require a select rule. */
 async function datasetAdmits(row: Parameters<typeof datasetReadAccess>[0], reader: AccessActor): Promise<boolean> {
@@ -39,11 +39,26 @@ export async function canReadArtifact(
   // Bare-token ownership is not consulted here — sound because `private` requires an account to anchor its
   // ACL (getSharingFor's canPrivate), so a token-owned document is never private. The reader is the account.
   const reader: AccessActor = { ...actor, tokenId: null };
+  // FOLLOWS: a follower of a DATASET (its files) is read exactly as the dataset is, by the dataset's own read rule. A
+  // dataset following a page keeps its own rules over the page's audience (lib/dataset-permissions, through `accessOf`).
+  if (row.leader_id && row.format === undefined) {
+    const header = await getArtifactHeaderById(row.id);
+    return !!header && header.format !== undefined && canReadArtifact(header, actor, facts);
+  }
+  if (row.leader_id && row.format !== 'dataset') {
+    const effective = accessOf(row);
+    if (row.leader?.format === 'dataset') {
+      const leader = await getArtifactHeaderById(row.leader_id);
+      return !!leader && leader.format === 'dataset' && canReadArtifact(leader, actor, facts);
+    }
+    if (canRead(capRole(linkRoleOf(effective), ANONYMOUS_CEILING))) return true;
+    return canRead(await effectiveRole({ ...effective, token_id: '' }, reader, facts));
+  }
   if (row.format === 'dataset' || row.format === undefined) {
     // The account rule ignores the creating token. A projection without
     // dataset metadata or policy still needs a header to decide.
     const dataset = row.format === 'dataset' && row.meta !== undefined && row.dataset_policy !== undefined
-      ? { ...row, format: row.format, meta: row.meta, token_id: null }
+      ? { ...row, format: row.format, meta: row.meta, token_id: null, leader: row.leader }
       : await getArtifactHeaderById(row.id);
     if (!dataset) return false;
     if (dataset.format === 'dataset') return datasetAdmits(dataset, reader);

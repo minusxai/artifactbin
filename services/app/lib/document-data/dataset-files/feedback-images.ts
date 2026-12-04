@@ -1,6 +1,6 @@
 import { getDb, generateInternalId, ID_RE, MAX_FILE_BYTES, MAX_IMAGE_BYTES } from '@/lib/platform';
 import { type ArtifactRow, getArtifactById } from '@/lib/artifacts';
-import { uploadGrantContext, attestSavedHtmlUpload, readThrough } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, uploadGrantContext, attestSavedHtmlUpload, readThrough } from '@/lib/artifact-access';
 import { canInsert, datasetReadAccess, datasetWriteAccess } from '@/lib/dataset-permissions';
 import type { AccessActor } from '@/lib/accounts';
 import { artifactQuery } from '@/lib/artifacts/table';
@@ -10,6 +10,7 @@ import { objectStore, IMAGE_CONTENT_TYPES } from '@/lib/object-store';
 import { Reply } from '@/lib/http';
 import { assetFormatOf, fileContentType } from '@artifactbin/contracts/file-types';
 import type { DatasetUploadResult } from '@artifactbin/contracts/dataset-upload';
+import { createDatasetFileFollower } from './followers';
 
 const MAX_DATASET_FILES = 1000;
 const MAX_DATASET_FILE_BYTES = 500_000_000;
@@ -58,7 +59,7 @@ async function authorizeInsert(dataset:ArtifactRow,document:ArtifactRow,actor:Ac
   const db=tx??await getDb();
   const authority={id:document.id,editId:document.edit_id,version:document.version,datasetId:dataset.id};
   const uploadProof=attestSavedHtmlUpload(authority,async transaction=>{
-    const rows=(await artifactQuery<ArtifactRow>(transaction,'SELECT * FROM artifacts WHERE id=ANY($1::text[]) AND deleted_at IS NULL',[[document.id,dataset.id]])).rows;
+    const rows=(await artifactQuery<ArtifactRow>(transaction,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=ANY($1::text[]) AND deleted_at IS NULL`,[[document.id,dataset.id]])).rows;
     const currentDoc=liveRow(rows,document.id,'html'),currentDataset=liveRow(rows,dataset.id,'dataset');
     if(currentDoc.edit_id!==authority.editId||currentDoc.version!==authority.version||catalogOf(currentDataset)?.kind!=='stored'||!await declaredDataset(currentDoc,dataset.id))throw new DatasetError('Dataset file is unavailable',404);
   });
@@ -95,7 +96,7 @@ async function uploadContent(input:UploadInput&{filename?:string},generic=false)
   };
   const authorizeCurrent=async(tx:import('@/lib/platform').Queryable,lock:'UPDATE'|'SHARE')=>{
     await tx.query(`SELECT id FROM artifacts WHERE id=ANY($1::text[]) ORDER BY id FOR ${lock}`,[[datasetId,documentId]]);
-    const rows=(await artifactQuery<ArtifactRow>(tx,'SELECT * FROM artifacts WHERE id=ANY($1::text[]) AND deleted_at IS NULL',[ [datasetId,documentId] ])).rows;
+    const rows=(await artifactQuery<ArtifactRow>(tx,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=ANY($1::text[]) AND deleted_at IS NULL`,[ [datasetId,documentId] ])).rows;
     const currentDataset=liveRow(rows,datasetId,'dataset'),currentDoc=liveRow(rows,documentId,'html');
     if(currentDoc.edit_id!==editId||catalogOf(currentDataset)?.kind!=='stored'||!await declaredDataset(currentDoc,datasetId)||!await readThrough(tx,currentDoc,actor))throw new DatasetError('Dataset file is unavailable',404);
     await authorizeInsert(currentDataset,currentDoc,actor,tx);
@@ -115,6 +116,8 @@ async function uploadContent(input:UploadInput&{filename?:string},generic=false)
     const usage=(await tx.query<{count:string;bytes:string}>("SELECT count(*)::text AS count,coalesce(sum((meta->>'bytes')::bigint),0)::text AS bytes FROM dataset_images WHERE dataset_id=$1",[datasetId])).rows[0];
     if(Number(usage?.count??0)>=MAX_DATASET_FILES||Number(usage?.bytes??0)+Number(meta.bytes??0)>MAX_DATASET_FILE_BYTES)throw new DatasetError('This dataset has reached its file storage limit',409);
     await tx.query('INSERT INTO dataset_images (id,dataset_id,document_id,actor_id,operation_key,sha256,meta) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb)',[currentImageId,datasetId,documentId,actorId,operationKey,sha256,JSON.stringify(meta)]);
+    // Its follower, in this transaction (./followers): the dataset's file, read as the dataset is.
+    await createDatasetFileFollower(tx,{userId:actor.userId,tokenId:actor.tokenId},datasetId,currentImageId,meta);
     return receipt({id:currentImageId,dataset_id:datasetId,document_id:documentId,actor_id:actorId,operation_key:operationKey,sha256,meta});
   });
 }
@@ -136,7 +139,7 @@ async function readContent(input:{actor:AccessActor;documentId:string;datasetId:
    */
   const found=await db.transaction(async tx=>{
     await tx.query('SELECT id FROM artifacts WHERE id=ANY($1::text[]) ORDER BY id FOR SHARE',[[datasetId,documentId]]);
-    const rows=(await artifactQuery<ArtifactRow>(tx,'SELECT * FROM artifacts WHERE id=ANY($1::text[]) AND deleted_at IS NULL',[ [datasetId,documentId] ])).rows;
+    const rows=(await artifactQuery<ArtifactRow>(tx,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=ANY($1::text[]) AND deleted_at IS NULL`,[ [datasetId,documentId] ])).rows;
     let dataset:ArtifactRow,doc:ArtifactRow;
     try { dataset=liveRow(rows,datasetId,'dataset');doc=liveRow(rows,documentId,'html'); } catch { return null; }
     if(doc.edit_id!==initialDoc.edit_id||!await declaredDataset(doc,datasetId)||catalogOf(dataset)?.kind!=='stored'||!(await datasetReadable(dataset,doc,actor,tx)))return null;

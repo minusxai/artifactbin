@@ -13,8 +13,9 @@ import {assertOwnerPlacement,assertDestination,newArtifactDestination,permitsMem
 import { identityForUser, type AccessActor, type PublicationActor } from '@/lib/accounts';
 import { groupAdminSql, subtreeSql } from '@/lib/groups';
 import type {ArtifactDestination} from '@artifactbin/contracts/groups';
-import { LIVE_ARTIFACT_SQL, SHARE_PREDICATE, actingAudiencePredicate, actingReader, actingSharePredicate, groupMemberPredicate, editorScope, lockOrder, ownerPredicate, ownerScope, replaceNamedShares, sharingScope, writerFor, type ArtifactRow, type Scope } from '@/lib/artifact-access';
-import { headBumpSql } from './table';
+import { LEADER_ACCESS_SQL, LIVE_ARTIFACT_SQL, leaderAccessSql, ownedListingPredicate, SHARE_PREDICATE, actingAudiencePredicate, actingReader, actingSharePredicate, groupMemberPredicate, editorScope, lockOrder, ownerScope, replaceNamedShares, sharingScope, writerFor, type ArtifactRow, type Scope } from '@/lib/artifact-access';
+import { headBumpSql, notifyArtifactSql } from './table';
+import { adoptFollowers, leaderForCreation, refuseAudienceChangeWhileFollowing } from './follows';
 import type { DatasetPermissions } from '@artifactbin/contracts/dataset-permissions';
 import type { DocumentGraph } from '@artifactbin/contracts/document-update';
 import { artifactChannel } from '@artifactbin/contracts/live-channels';
@@ -32,7 +33,7 @@ import { reserveCreation, completeCreation, type CreationOperation } from './cre
 import { artifactState, observedChange, versionConflict, type ConflictChange } from './state';
 import { trackEvent } from '../analytics';
 import { ALLOW_PUBLIC_VISIBILITY, getDb, retryOnConflict, type Queryable, actorSubject, emit, generateFileId } from '../platform';
-import { assetByteQuotaExceeded, groupAssetByteQuotaExceeded } from './asset-quota';
+import { COUNTED_ARTIFACT_SQL, assetByteQuotaExceeded, groupAssetByteQuotaExceeded } from './asset-quota';
 import { closeLiveRegions, installMigratedRegion, liveRevisionOf, pageLedger, planRegionMerge, planRegionSave, type RegionPlan, type SaveDue } from './regions';
 import { docTitleAfterSave } from './doc-title';
 import { withWebAssets } from './web-assets';
@@ -87,7 +88,7 @@ export interface ArtifactInput {
   link_role?: ShareRole;
 }
 
-const SUMMARY_COLS = 'id, user_id, group_id, title, description, format, meta, version, visibility, access, ancestor_ids, created_at, updated_at';
+const SUMMARY_COLS = 'id, user_id, group_id, title, description, format, meta, version, visibility, access, ancestor_ids, created_at, updated_at, leader_id';
 
 // ── Per-token quota ──────────────────────────────────────────────────────────
 
@@ -107,7 +108,7 @@ const SUMMARY_COLS = 'id, user_id, group_id, title, description, format, meta, v
 async function groupArtifactQuotaExceeded(groupId: string, creating = 1): Promise<boolean> {
   const cap = artifactQuotaLimit();
   if (!cap) return false;
-  const r = await (await getDb()).query<{ n: number }>('SELECT COUNT(*)::int AS n FROM artifacts WHERE token_id IN (SELECT id FROM tokens WHERE group_id = $1)', [groupId]);
+  const r = await (await getDb()).query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM artifacts WHERE token_id IN (SELECT id FROM tokens WHERE group_id = $1) AND ${COUNTED_ARTIFACT_SQL}`, [groupId]);
   return (r.rows[0]?.n ?? 0) + creating > cap;
 }
 
@@ -124,7 +125,7 @@ export async function artifactQuotaExceeded(tokenId: string, creating = 1): Prom
    * The trade is stated in the docs rather than hidden: deleting does not free
    * you to publish another one.
    */
-  const r = await db.query<{ n: number }>('SELECT COUNT(*)::int AS n FROM artifacts WHERE token_id = $1', [tokenId]);
+  const r = await db.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM artifacts WHERE token_id = $1 AND ${COUNTED_ARTIFACT_SQL}`, [tokenId]);
   return (r.rows[0]?.n ?? 0) + creating > cap;
 }
 
@@ -141,7 +142,7 @@ async function bindCurrentUserScopes(tx:Queryable,document:ArtifactRow,memberPub
  const refs=document.format==='html'?bindings.filter((link):link is HtmlDatasetLink=>link.kind==='dataset'&&link.mode==='live').map(link=>({id:link.datasetId})):(document.meta.refs as Array<{id:string}>|undefined)??[];
  // The one multi-artifact lock order (lib/artifact-access lockOrder): the page is held; its datasets by id.
  for(const ref of [...refs].sort((a,b)=>lockOrder(a.id,b.id))) {
-  const dataset=(await artifactQuery<ArtifactRow>(tx,"SELECT * FROM artifacts WHERE id=$1 AND format='dataset' AND deleted_at IS NULL FOR UPDATE",[ref.id])).rows[0];
+  const dataset=(await artifactQuery<ArtifactRow>(tx,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND format='dataset' AND deleted_at IS NULL FOR UPDATE`,[ref.id])).rows[0];
   if (!dataset) continue;
   const ownsDataset = document.group_id ? dataset.group_id===document.group_id
     : !dataset.group_id && (document.user_id ? dataset.user_id===document.user_id : dataset.token_id===document.token_id);
@@ -186,7 +187,15 @@ export async function createArtifact(
     pagePublication?: {explicitGroup:boolean;hasShares:boolean;asGroupOwner:boolean;bundleDependency?:boolean};
     principalActor?: AccessActor;
     /** A person creating while acting as a Member of one group (contracts acting): every decision here is that Member's. */
-    acting?: AccessActor['acting'] } = {},
+    acting?: AccessActor['acting'];
+    /**
+     * FOLLOWS: create the row as a follower of `id` (./follows `leaderForCreation`: held until commit, a follower's
+     * leader taken in its place), PRIVATE by its own settings (rule 5) and stored under the leader's owner, its
+     * creator kept as `creator_user_id` and the head's writer. `may`: who decided the creator may (see the seam).
+     */
+    leader?: { id: string; may: 'edit' | 'door' };
+    /** FOLLOWS: rows this new artifact's bundle wrote for it before it existed, made its private followers (./follows `adoptFollowers`). */
+    adopt?: readonly string[] } = {},
 ): Promise<ArtifactRow> {
   if (!userId && !tokenId) throw new Error("Artifact creation requires a user or token");
   const destination=atCreation.tx ? (input.destination??{type:'personal'} as const) : await newArtifactDestination(atCreation.principalActor??{...identityForUser(userId,tokenId),acting:atCreation.acting??null},input.destination,input.ancestor_ids?.at(-1),memberPagePublication(input,atCreation));
@@ -280,6 +289,8 @@ async function insertArtifact(
     : input.visibility ??
       (!userId && !actorGroupId ? (ALLOW_PUBLIC_VISIBILITY ? 'public' : 'unlisted')
         : input.format === 'image' || input.format === 'dataset' || input.format === 'pdf' || input.format === 'file' ? 'unlisted' : 'private');
+  // A follower is born private under its leader's owner (rule 5): a path that misses the leader fails closed.
+  const leader = atCreation.leader ? await leaderForCreation(tx, creator, atCreation.leader.id, atCreation.leader.may) : null;
   const datasetSettings = datasetCreationDefaults(input,atCreation);
   if(input.format==='html'&&input.htmlDatasets)input={...input,meta:{...input.meta,htmlLinks:[...input.htmlDatasets]}};
   if (!!atCreation.liveConnection !== !!liveConnectionOf(input.meta) || (atCreation.liveConnection && input.format !== 'dataset')) throw new Error('A live dataset is created with its connection, and only it');
@@ -289,8 +300,9 @@ async function insertArtifact(
   // ordinary (if empty) base, not an unknown one. Data-modifying CTEs
   // always execute, so the log row lands even though nothing reads it.
   `WITH created AS (
-     INSERT INTO artifacts (id, token_id, user_id, group_id, creator_user_id, title, description, format, source, meta, visibility, link_role, ancestor_ids, edit_id, access, forked_from, actor_user_id, actor_token_id, actor_group_id, dataset_policy, policy_revision, document)
-     VALUES ($1, $2, CASE WHEN $19::text IS NULL THEN $3 ELSE NULL END, $19, $3, $4, $5, $6, CASE WHEN $18::jsonb IS NULL THEN $7::text ELSE NULL END, $8, $9, $10, $11, $12, $13, $14, $3, $2, $20::text, $16::jsonb, $17::int, $18::jsonb) RETURNING *
+     INSERT INTO artifacts (id, token_id, user_id, group_id, creator_user_id, title, description, format, source, meta, visibility, link_role, ancestor_ids, edit_id, access, forked_from, actor_user_id, actor_token_id, actor_group_id, dataset_policy, policy_revision, document, leader_id)
+     VALUES ($1, CASE WHEN $21::text IS NULL THEN $2 ELSE $22::text END, CASE WHEN $21::text IS NULL THEN (CASE WHEN $19::text IS NULL THEN $3 ELSE NULL END) ELSE $23::text END,
+       CASE WHEN $21::text IS NULL THEN $19 ELSE $24::text END, $3, $4, $5, $6, CASE WHEN $18::jsonb IS NULL THEN $7::text ELSE NULL END, $8, $9, $10, $11, $12, $13, $14, $3, $2, $20::text, $16::jsonb, $17::int, $18::jsonb, $21::text) RETURNING *
    ), genesis AS (
      INSERT INTO artifact_edits (artifact_id, edit_id, splice_start, removed, inserted, span_start, span_end, actor_user_id, actor_token_id, actor_group_id, document_state)
      SELECT id, edit_id, 0, '', COALESCE($7::text, ''), 0, 0, $3, $2, $20::text, jsonb_build_object('epoch',COALESCE(document->>'epoch',document#>>'{prose,epoch}'),'version',version) FROM created
@@ -301,7 +313,7 @@ async function insertArtifact(
      INSERT INTO dataset_policy_audit (dataset_id, revision, policy, actor_user_id, actor_token_id, actor_group_id)
      SELECT $1, $17::int, $16::jsonb, $3, $2, $20::text WHERE $16::jsonb IS NOT NULL
    )
-   SELECT * FROM created`,
+   SELECT created.*, ${leaderAccessSql('created')} FROM created`,
   [
     id,
     tokenId,
@@ -316,10 +328,10 @@ async function insertArtifact(
     // born-private ref bakes a 404 into every shared document that uses
     // it. Routes validate an explicit ask upstream. Decided above, because a
     // test user's ceiling is part of the same one decision.
-    visibility,
+    leader ? 'private' : visibility,
     // NULL reads as 'viewer' (linkRoleOf), which is what every ordinary
     // creation grants whoever holds the link.
-    atCreation.linkRole ?? null,
+    leader ? null : atCreation.linkRole ?? null,
     input.ancestor_ids ?? [],
     newEditId(),
     datasetSettings.access,
@@ -332,10 +344,15 @@ async function insertArtifact(
     sourceStorage(input.format,input.source,!atCreation.forkedFrom).document,
     input.destination?.type==='group'?input.destination.id:null,
     actorGroupId,
+    leader?.id ?? null,
+    leader?.token_id ?? null,
+    leader?.group_id ? null : leader?.user_id ?? null,
+    leader?.group_id ?? null,
   ],
   );
   Object.assign(created.rows[0],await writeShares(tx,id,atCreation.shares??[],created.rows[0].sharing_revision??0));
   await bindCurrentUserScopes(tx,created.rows[0],memberPublication);
+  if (atCreation.adopt?.length && !leader) await adoptFollowers(tx, { id, user_id: created.rows[0].user_id, group_id: created.rows[0].group_id ?? null }, atCreation.adopt);
   // A live dataset's connection is born with it, in this transaction: its secret fields sealed to this dataset's ID.
   if (atCreation.liveConnection) await tx.query('INSERT INTO dataset_connections (dataset_id, config, sealed) VALUES ($1, $2::jsonb, $3)', [id, JSON.stringify(atCreation.liveConnection.config), atCreation.liveConnection.seal(id)]);
   if(atCreation.seedOwnerParticipation!==false&&input.format==='html'&&userId)await seedOwnerJoin(tx,id,userId);
@@ -347,7 +364,7 @@ async function insertArtifact(
 async function listArtifactsScoped(scope: Scope): Promise<ArtifactSummary[]> {
   const db = await getDb();
   const r = await db.query<ArtifactSummary>(
-    `SELECT ${SUMMARY_COLS} FROM artifacts WHERE ${scope.where('$1')} ORDER BY updated_at DESC LIMIT 100`,
+    `SELECT ${SUMMARY_COLS} FROM artifacts WHERE artifacts.leader_id IS NULL AND ${scope.where('$1')} ORDER BY updated_at DESC LIMIT 100`,
     [scope.val],
   );
   return r.rows;
@@ -389,6 +406,8 @@ export async function writeShares(tx:Queryable,id:string,shares:ShareEntry[],bas
  if(await sharesChange(tx,id,normalized)){
   await replaceNamedShares(tx,id,normalized);
   await tx.query('UPDATE artifacts SET sharing_revision=$2 WHERE id=$1',[id,base+1]);
+  // Followers share their leader's audience (lib/artifact-access leader): wake their readers at commit.
+  await tx.query(`SELECT ${notifyArtifactSql('id','edit_id')} FROM artifacts WHERE leader_id=$1 AND deleted_at IS NULL`,[id]);
  }
  const row=(await tx.query<{sharing_revision:number}>('SELECT sharing_revision FROM artifacts WHERE id=$1',[id])).rows[0];
  return {shares:normalized,sharing_revision:row.sharing_revision};
@@ -416,6 +435,11 @@ async function maySetSharing(tx: Queryable, actor: AccessActor, current: Artifac
     || (change.policy !== undefined && !isDeepStrictEqual(change.policy, current.dataset_policy ?? null))
     || (change.shares !== undefined && await sharesChange(tx, current.id, normalizeShares(change.shares)));
   if (!changed) return true;
+  // A follower's audience is its leader's: refused by name (a dataset's own access and policy are its own).
+  const audience = (change.visibility !== undefined && change.visibility !== current.visibility)
+    || (change.link_role !== undefined && change.link_role !== (current.link_role ?? 'viewer'))
+    || (change.shares !== undefined && await sharesChange(tx, current.id, normalizeShares(change.shares)));
+  if (audience) refuseAudienceChangeWhileFollowing(current);
   const scope = sharingScope(actor);
   return (await tx.query('SELECT 1 FROM artifacts WHERE id=$1 AND ' + scope.where('$2'), [current.id, scope.val])).rows.length > 0;
 }
@@ -446,7 +470,7 @@ async function logWholeDocumentWrite(tx: Queryable, before: ArtifactRow, after: 
 async function lockArtifactWrite(tx: Queryable, actor: AccessActor, id: string, maintenance = false) {
   const scope = maintenance ? {where: (parameter:string) => `${parameter}::text IS NULL`,val:null} : editorScope(actor);
   const current = (await artifactQuery<ArtifactRow>(tx,
-    `SELECT * FROM artifacts WHERE id = $1 AND ${scope.where('$2')} FOR UPDATE`, [id, scope.val],
+    `SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id = $1 AND ${scope.where('$2')} FOR UPDATE`, [id, scope.val],
   )).rows[0];
   if (!current) return null;
   return {
@@ -460,13 +484,15 @@ async function lockArtifactWrite(tx: Queryable, actor: AccessActor, id: string, 
              ancestor_ids=COALESCE($10::text[],ancestor_ids), access=COALESCE($11,access), link_role=COALESCE($14,link_role),
              sharing_revision=sharing_revision+CASE WHEN (COALESCE($9,visibility),COALESCE($11,access),COALESCE($14,link_role)) IS DISTINCT FROM (visibility,access,link_role) THEN 1 ELSE 0 END,
              ${headBumpSql('$8', '$12', '$13', '$16')}
-         WHERE id=$1 AND ${scope.where('$2')} RETURNING *`,
+         WHERE id=$1 AND ${scope.where('$2')} RETURNING *, ${LEADER_ACCESS_SQL}`,
         [id, scope.val, content.format, content.source, JSON.stringify(withWebAssets(content.format, htmlShape??content.source, content.meta)),
           content.title !== undefined ? content.title : current.title,
           content.description !== undefined ? content.description : current.description,
           newEditId(), content.visibility ?? null, content.ancestor_ids ?? null, content.access ?? null,
           ...actorStamp(actor), content.link_role ?? null, sourceStorage(content.format, content.source).document, groupStamp(actor)],
       )).rows[0];
+      // Its followers' audience moved with it (lib/artifact-access leader): wake their readers at commit.
+      if (updated.sharing_revision !== current.sharing_revision) await tx.query(`SELECT ${notifyArtifactSql('id','edit_id')} FROM artifacts WHERE leader_id=$1 AND deleted_at IS NULL`,[id]);
       if (content.ancestor_ids && current.format === 'folder') {
         const swap = ancestorsForMove(current, content.ancestor_ids);
         await tx.query(swap.sql, swap.params);
@@ -620,7 +646,7 @@ const policyLocked = (detail: string): Reply => reply({error:'policy_locked',det
 async function revertScoped(actor: AccessActor, id: string, version: number, opts: ReplaceOpts = {}): Promise<ArtifactRow | null | VersionNotArchived> {
   const db = await getDb();
   const scope = editorScope(actor);
-  const initial = (await artifactQuery<ArtifactRow>(db,`SELECT * FROM artifacts WHERE id=$1 AND ${scope.where('$2')}`, [id,scope.val])).rows[0];
+  const initial = (await artifactQuery<ArtifactRow>(db,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND ${scope.where('$2')}`, [id,scope.val])).rows[0];
   if (!initial) return null;
   // A governed dataset is not revertible: restoring an archived table would
   // drop the rows viewers have written under the policy since. The GUARD is
@@ -893,7 +919,8 @@ export function publisherByteQuota(actor: AccessActor, owner?: Pick<AccessActor,
 /** Stable keyset pagination; creation timestamps never move when content is edited. */
 interface ArtifactCollectionFilters {group_id?:string;type?:'artifact'|'folder'|'dataset'|'file';visibility?:'private'|'unlisted'|'public';relationship?:'all'|'owned'|'shared';search?:string;parent_id?:string}
 export async function listArtifactPageFor(actor: AccessActor, limit: number, cursor?: {created: string; id: string}, filters:ArtifactCollectionFilters={}): Promise<{rows: ArtifactSummary[]; next?: {created: string; id: string}}> {
-  const owner=ownerPredicate(actor);const values:unknown[]=[owner.val,limit+1];
+  // A listing names followers only under their leader (lib/artifact-access leader): the rows here follow nothing.
+  const owner=ownedListingPredicate(actor);const values:unknown[]=[owner.val,limit+1];
   const bind=(value:unknown)=>{values.push(value);return '$'+values.length;};
   // Membership is a discovery relationship even when it grants read access only. Acting in one group (lib/accounts
   // `ActingGrant`), that group's (lib/artifact-access acting predicates), over the owner's `<user id> <group id>` at $1.
@@ -902,7 +929,7 @@ export async function listArtifactPageFor(actor: AccessActor, limit: number, cur
     :actor.userId?`(${SHARE_PREDICATE(['viewer','commenter','editor'],'$1')} OR ${groupMemberPredicate('$1')})`:'FALSE';
   const relationship=filters.relationship??'all';
   const reach=relationship==='owned'?owner.where('$1'):relationship==='shared'?`(${shared} AND NOT (${owner.where('$1')}))`:`(${owner.where('$1')} OR ${shared})`;
-  const predicates=[LIVE_ARTIFACT_SQL,`(${reach})`];
+  const predicates=[LIVE_ARTIFACT_SQL,'artifacts.leader_id IS NULL',`(${reach})`];
   if(filters.group_id){const group=bind(filters.group_id);
     // Acting, the reader's seat is the acting one; otherwise their own (bound only then: PostgreSQL refuses an unused parameter).
     predicates.push(acting?(acting.role==='admin'?`${group} IN (${subtreeSql(acting.group)})`:`${group}=${acting.group}`):(user=>`(EXISTS (SELECT 1 FROM group_members gm JOIN groups g ON g.id=gm.group_id WHERE gm.group_id=${group} AND gm.user_id=${user} AND g.deleted_at IS NULL) OR ${groupAdminSql(user,group)})`)(bind(actor.userId)));predicates.push(`(artifacts.group_id=${group} OR EXISTS (SELECT 1 FROM artifact_group_shares gs WHERE gs.artifact_id=artifacts.id AND gs.group_id=${group}))`);}
@@ -929,7 +956,7 @@ export async function listVersionPageFor(actor: AccessActor, id: string, limit: 
   const db = await getDb();
   // Keep authorization and the head/history snapshot in one statement.
   const result = await db.query<VersionSummary & {visible: boolean}>(`
-    WITH head AS (SELECT * FROM artifacts WHERE id=$1 AND ${scope.where('$2')}),
+    WITH head AS (SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND ${scope.where('$2')}),
     history AS (
       SELECT version,title,description,format,actor_user_id,actor_group_id,updated_at AS created_at FROM head
       UNION ALL
@@ -970,7 +997,7 @@ export function getVersionFor(actor: AccessActor, id: string, version: number): 
  *
  * Only a caller that has verified an export key for THIS row may use it.
  */
-export function versionForCapture(row: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id'> & Partial<Pick<ArtifactRow,'group_id'>>, version: number): Promise<VersionContent | null> {
+export function versionForCapture(row: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id' | 'leader_id'> & Partial<Pick<ArtifactRow,'group_id' | 'leader'>>, version: number): Promise<VersionContent | null> {
   return getVersionScoped(editorScope(writerFor(row)), row.id, version);
 }
 
@@ -1001,7 +1028,7 @@ export async function setMetadataFor(actor: AccessActor, id: string, patch: Meta
   const scope = opts.allowEditor?editorScope(actor):ownerScope(actor);
   let moved: {from: string | null; to: string | null} | null = null;
   const result = await db.transaction<ArtifactRow | VersionConflict | null>(async tx => {
-    const current = (await artifactQuery<ArtifactRow>(tx,`SELECT * FROM artifacts WHERE id=$1 AND ${scope.where('$2')} FOR UPDATE`, [id,scope.val])).rows[0];
+    const current = (await artifactQuery<ArtifactRow>(tx,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND ${scope.where('$2')} FOR UPDATE`, [id,scope.val])).rows[0];
     if (!current) return null;
     if(current.format==='markup')return null;
     if(!await maySetSharing(tx,actor,current,patch))return null;
@@ -1020,7 +1047,7 @@ export async function setMetadataFor(actor: AccessActor, id: string, patch: Meta
     const updated = (await artifactQuery<ArtifactRow>(tx,`UPDATE artifacts SET title=$3,description=$4,meta=$5::jsonb,
       visibility=$6,access=$7,ancestor_ids=$8::text[],link_role=$9,updated_at=now(),actor_user_id=$10,actor_token_id=$11,actor_group_id=$12::text,
       sharing_revision=sharing_revision+CASE WHEN ($6,$7,$9) IS DISTINCT FROM (visibility,access,link_role) THEN 1 ELSE 0 END
-      WHERE id=$1 AND ${scope.where('$2')} RETURNING *,${openAnnotationsSql('artifacts.id')} AS open_annotations`, [id,scope.val,
+      WHERE id=$1 AND ${scope.where('$2')} RETURNING *,${LEADER_ACCESS_SQL},${openAnnotationsSql('artifacts.id')} AS open_annotations`, [id,scope.val,
       patch.title === undefined ? current.title : patch.title?.trim() ?? null,
       patch.description === undefined ? current.description : patch.description,
       JSON.stringify(meta),patch.visibility ?? current.visibility,patch.access ?? current.access,
@@ -1030,7 +1057,7 @@ export async function setMetadataFor(actor: AccessActor, id: string, patch: Meta
     else updated.shares=(await tx.query<ShareEntry>('SELECT email,role FROM artifact_shares WHERE artifact_id=$1 ORDER BY email',[id])).rows;
     if(policy!==undefined){
      const changed=await tx.query<{dataset_policy:DatasetPermissions|null;policy_revision:number}>(`WITH changed AS (
-      UPDATE artifacts SET dataset_policy=$2::jsonb,policy_revision=policy_revision+1 WHERE id=$1 RETURNING *
+      UPDATE artifacts SET dataset_policy=$2::jsonb,policy_revision=policy_revision+1 WHERE id=$1 RETURNING *, ${LEADER_ACCESS_SQL}
      ), audit AS (
       INSERT INTO dataset_policy_audit(dataset_id,revision,policy,actor_user_id,actor_token_id,actor_group_id)
       SELECT id,policy_revision,dataset_policy,$3,$4,$5::text FROM changed
@@ -1048,8 +1075,28 @@ export async function setMetadataFor(actor: AccessActor, id: string, patch: Meta
     if (moved) {await wakeParents(moved);sayMoved(actor,id,moved);}
     else await notifyParent(parentOf(result));
     if (patch.access || patch.visibility || patch.link_role || patch.shares || patch.policy!==undefined) await db.query('SELECT pg_notify($1,$2)',[artifactChannel(id),result.edit_id]);
+    // A leader's audience is its followers' (lib/artifact-access leader): their readers re-decide too.
+    if (patch.visibility || patch.link_role || patch.shares) await db.query(`SELECT ${notifyArtifactSql('id','edit_id')} FROM artifacts WHERE leader_id=$1 AND deleted_at IS NULL`,[id]);
   }
   return result;
+}
+
+/**
+ * A PAGE HELD FOR AN OPERATOR MIGRATION (./follows-migration): the head locked as a maintenance write, and the one change
+ * it may make, a new head with the same document re-pointed at other files (`source`, `receipts`), archived and logged
+ * as any whole-document write. Never expose this through a public route.
+ */
+export async function lockPageForMaintenance(tx: Queryable, id: string) {
+  const write = await lockArtifactWrite(tx, identityForUser(null), id, true);
+  if (!write) return null;
+  return {
+    current: write.current,
+    async republish(source: string, receipts: unknown[]): Promise<ArtifactRow> {
+      const updated = await write.publish({ format: 'html', source, meta: { ...write.current.meta, htmlPublicationDependencies: receipts } });
+      await logWholeDocumentWrite(tx, write.current, updated);
+      return updated;
+    },
+  };
 }
 
 /** Privileged local maintenance door. Never expose this function through a public route. */

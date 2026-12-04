@@ -25,7 +25,7 @@ import { useSession } from '../lib/session';
 import { apiFetch } from '../lib/api';
 import { dateTime } from '../lib/format';
 
-interface TrashFile { id: string; title: string | null; format: string; version: number; deleted_at: string }
+interface TrashFile { id: string; title: string | null; format: string; version: number; deleted_at: string; followers?: number }
 
 const ROWS_PER_PAGE = 10;
 const FORMAT_ORDER = ['folder', 'markup', 'dataset', 'viz', 'image', 'pdf'];
@@ -134,6 +134,9 @@ export function TrashPage(): JSX.Element {
                     <TableRow class="reveal" style={{ 'animation-delay': `${index() * 40}ms` }}>
                       <TableCell class="w-full max-w-0">
                         <span class="block truncate font-semibold text-fg">{name()}</span>
+                        <Show when={(file.followers ?? 0) > 0}>
+                          <span aria-label={`${file.followers} followers restore with ${name()}`} class="mt-1 block font-mono text-micro text-faint">+{file.followers} follower{file.followers === 1 ? '' : 's'}</span>
+                        </Show>
                         <span class="mt-1 flex items-center gap-1.5 font-mono text-micro leading-none text-faint sm:hidden">
                           <span>{formatLabel(file.format)}</span>
                           <span aria-hidden="true">·</span>

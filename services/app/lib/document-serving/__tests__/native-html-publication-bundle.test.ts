@@ -163,10 +163,12 @@ it('delegates private dependencies when the page is shared later and revokes wit
  const created=await POST(request('/api/artifacts',{method:'POST',token:owner.token,headers:{'Idempotency-Key':'bundle_late_share_create'},json:{visibility:'private',html:'<img src="./logo.svg">',publicationBundle:{entryPath:'index.html',files:[file('logo.svg','<svg/>','image/svg+xml')]}}}));const saved=await created.json();expect(created.status).toBe(201);const child=saved.dependencyReceipts[0];const params=routeParams(saved.id);const url=`/a/${saved.id}/assets?dependency=${child.id}&revision=1&version=1`;
  const read=(actor:typeof readerActor)=>assetGet(request(url,{actor}),params);
  expect((await read(readerActor)).status).toBe(404);await updateSharingFor(ownerIdentity,saved.id,{shares:[{email:reader.email!,role:'viewer'}]});expect((await read(readerActor)).status).toBe(200);
- expect((await rawGet(request('/a/'+child.id+'/raw',{actor:readerActor}),routeParams(child.id))).status).toBe(404);
+ // The child is the page's follower (lib/artifact-access leader): its own address reads exactly as the page does.
+ expect((await rawGet(request('/a/'+child.id+'/raw',{actor:readerActor}),routeParams(child.id))).status).toBe(200);
  await updateSharingFor(ownerIdentity,saved.id,{shares:[]});expect((await read(readerActor)).status).toBe(404);expect((await read(ownerActor)).status).toBe(200);
- const group=await createGroup(user.id,{handle:'bundle_new_owner',name:'New owner'});await transferArtifact(ownerIdentity,saved.id,{type:'group',id:group.id});expect((await read(ownerActor)).status).toBe(404);
- await transferArtifact(ownerIdentity,child.id,{type:'group',id:group.id});expect((await read(ownerActor)).status).toBe(200);
+ // Transferring the page carries its follower (its owner is the page's), and a follower is never transferred alone.
+ const group=await createGroup(user.id,{handle:'bundle_new_owner',name:'New owner'});await transferArtifact(ownerIdentity,saved.id,{type:'group',id:group.id});expect((await read(ownerActor)).status).toBe(200);
+ await expect(transferArtifact(ownerIdentity,child.id,{type:'personal'})).rejects.toMatchObject({status:409});
  await trashRow(child.id);expect((await read(ownerActor)).status).toBe(404);
 });
 it('supports group membership granted after private bundle publication without broadening direct child URLs',async()=>{
@@ -232,7 +234,8 @@ it('repairs a failed middle dependency with returned mappings without reassignin
  const failed=await send(sources);const partial=await failed.json();expect(failed.status).toBe(409);expect(partial.dependencyReceipts.map((entry:{path:string})=>entry.path)).toEqual(['first.svg','last.svg']);
  const mappings=Object.fromEntries(partial.dependencyReceipts.map(({path,...entry}:{path:string})=>[path,entry]));
  const repaired=await send(sources.map(source=>source.path==='middle.exe'?{...source,path:'middle.txt',contentType:'text/plain'}:source),mappings);const saved=await repaired.json();expect(repaired.status,JSON.stringify(saved)).toBe(201);
- expect(saved.dependencyReceipts.filter((entry:{path:string})=>entry.path!=='middle.txt')).toEqual(partial.dependencyReceipts);
+ // The same files (no id reassigned), now recorded as this page's own (`page`): they are written for it and follow it.
+ expect(saved.dependencyReceipts.filter((entry:{path:string})=>entry.path!=='middle.txt')).toEqual(partial.dependencyReceipts.map((entry:object)=>({...entry,page:saved.id})));
  const db=await harness.db();expect((await db.query<{n:number}>('SELECT count(*)::int n FROM artifacts')).rows[0]?.n).toBe(4);
 });
 
@@ -290,8 +293,9 @@ describe('editor bundle saves',()=>{
   expect(await version(receipt('main.css').id)).toBe(2);expect(await version(receipt('logo.svg').id)).toBe(1);expect(await version(saved.id)).toBe(2);
  });
  it('refuses a changed file the editor cannot edit, naming it, before writing anything',async()=>{
-  const {editor,saved,receipt,save,revoke,version,count}=await setup('refused');
-  await revoke(receipt('main.css').id);const before=await count();
+  const {editor,saved,receipt,save,revoke,version,count,db}=await setup('refused');
+  // A page's file follows it, so its own shares decide nothing until it stops following: then they do.
+  await db.query('UPDATE artifacts SET leader_id=NULL WHERE id=$1',[receipt('main.css').id]);await revoke(receipt('main.css').id);const before=await count();
   const result=await save(editor.token,'bundle_editor_refused_01',[file('main.css','body{color:blue}','text/css'),sources[1]!,file('extra.svg','<svg>extra</svg>','image/svg+xml')],html.replace('One','<img src="./extra.svg">'));
   expect(result.status).toBe(403);expect(result.body).toMatchObject({error:'bundle_file_not_editable',path:'main.css'});
   expect(await count()).toBe(before);expect(await version(receipt('main.css').id)).toBe(1);expect(await version(saved.id)).toBe(1);

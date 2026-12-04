@@ -17,7 +17,7 @@ import type { AccessActor } from '@/lib/accounts';
 import { roleWithoutLink, type ArtifactRow } from '@/lib/artifact-access';
 import { getDb, TITLE_SLUG_SQL } from '@/lib/platform';
 
-type Candidate = Pick<ArtifactRow, 'id' | 'user_id' | 'group_id' | 'visibility' | 'link_role' | 'format' | 'token_id'>;
+type Candidate = Pick<ArtifactRow, 'id' | 'user_id' | 'group_id' | 'visibility' | 'link_role' | 'format' | 'token_id' | 'leader_id'>;
 
 const decoded = (segment: string): string => { try { return decodeURIComponent(segment); } catch { return segment; } };
 
@@ -32,10 +32,11 @@ export function slugAddress(pathname: string): { handle: string; slug: string } 
 
 async function resolve(handle: string, slug: string, actor: AccessActor): Promise<string | null> {
   const db = await getDb();
-  const columns = 'id, user_id, group_id, visibility, link_role, format, token_id, created_at';
+  const columns = 'id, user_id, group_id, visibility, link_role, format, token_id, created_at, leader_id';
   const parts = slug.split('/');
   const root = parts.length > 1 ? "AND ancestor_ids='{}' AND format='folder'" : '';
-  const matches = `deleted_at IS NULL AND title IS NOT NULL AND ${TITLE_SLUG_SQL}=$2`;
+  // A follower has no address of its own: it is reached through its leader (lib/artifact-access leader), never a slug.
+  const matches = `deleted_at IS NULL AND leader_id IS NULL AND title IS NOT NULL AND ${TITLE_SLUG_SQL}=$2`;
   const first = await db.query<Candidate>(
     `(SELECT ${columns} FROM artifacts WHERE user_id=(SELECT id FROM users WHERE username=$1)
        AND group_id IS NULL AND ${matches} ${root} ORDER BY created_at,id LIMIT 1)

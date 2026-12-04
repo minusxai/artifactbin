@@ -118,7 +118,7 @@ it('does not render or package retired JSX rows through a document door', async 
 
 
 it('admits only native public posts owned by the typed owner', () => {
- const post={user_id:'owner',visibility:'public' as const,format:'html' as const};
+ const post={user_id:'owner',visibility:'public' as const,format:'html' as const,leader_id:null};
  expect(servesDocument({kind:'user',id:'owner',handle:'owner'},post)).toBe(true);
  expect(servesDocument({kind:'user',id:'stranger',handle:'stranger'},post)).toBe(false);
  expect(servesDocument({kind:'user',id:'owner',handle:'owner'},{...post,visibility:'private'})).toBe(false);

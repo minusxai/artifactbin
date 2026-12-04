@@ -1,13 +1,14 @@
 /**
  * ONE ROW, read: the unscoped lookup the public serving paths decide on, the scoped reads an actor's
  * reach, ownership or the link admits, and the head an editor edits. Every read carries the trash gate
- * (./table). Below access and the write path, so both can read a row without a cycle.
+ * (./table), and every row it returns carries its leader (FOLLOWS: lib/artifact-access `LEADER_ACCESS_SQL`), so a
+ * decision on a follower is its leader's. Below access and the write path, so both can read a row without a cycle.
  */
 import type { AccessActor } from '@/lib/accounts';
 import { getDb } from '../platform';
 import { loadArtifactDocument } from './document';
 import { servableDocument } from './servable';
-import { LIVE_ARTIFACT_SQL, editorScope, ownerScope, sharingScope, type ArtifactRow, type Scope } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, LIVE_ARTIFACT_SQL, accessOf, editorScope, ownerScope, sharingScope, type ArtifactRow, type Scope } from '@/lib/artifact-access';
 
 /** A row without its content: every column but the two that carry it, `document` and `source`. */
 export type ArtifactHeader = Omit<ArtifactRow, 'document' | 'source'>;
@@ -20,9 +21,9 @@ export const ARTIFACT_HEADER_COLUMNS = [
   'id', 'token_id', 'user_id', 'group_id', 'creator_user_id', 'visibility', 'dataset_policy', 'sharing_revision', 'policy_revision',
   'link_role', 'access', 'ancestor_ids', 'title', 'description', 'format', 'document_archived_at', 'meta', 'version', 'edit_id',
   'actor_user_id', 'actor_token_id', 'content_publisher_user_id', 'created_at', 'updated_at', 'forked_from', 'deleted_at',
-  'actor_group_id',
+  'actor_group_id', 'leader_id',
 ] as const;
-const HEADER_SELECT = ARTIFACT_HEADER_COLUMNS.join(', ');
+const HEADER_SELECT = `${ARTIFACT_HEADER_COLUMNS.join(', ')}, ${LEADER_ACCESS_SQL}`;
 
 /**
  * Unscoped read for the public serving paths (/a/<id> and its sub-routes).
@@ -31,7 +32,7 @@ const HEADER_SELECT = ARTIFACT_HEADER_COLUMNS.join(', ');
  */
 export async function getArtifactById(id: string): Promise<ArtifactRow | null> {
   const db = await getDb();
-  return loadArtifactDocument<ArtifactRow>(db,`SELECT * FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [id]);
+  return loadArtifactDocument<ArtifactRow>(db,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [id]);
 }
 
 /**
@@ -59,24 +60,30 @@ export async function getArtifactVersionsByIds(ids: readonly string[]): Promise<
 }
 
 /** The columns a read-access decision consults (./read-access canReadArtifact) plus the revision: no content, no metadata. */
-const ARTIFACT_ACCESS_COLUMNS = ['id', 'token_id', 'user_id', 'group_id', 'visibility', 'link_role', 'format', 'version'] as const satisfies readonly (keyof ArtifactHeader)[];
-export type ArtifactAccessRow = Pick<ArtifactHeader, typeof ARTIFACT_ACCESS_COLUMNS[number]>;
+const ARTIFACT_ACCESS_COLUMNS = ['id', 'token_id', 'user_id', 'group_id', 'visibility', 'link_role', 'format', 'version', 'sharing_revision', 'leader_id'] as const satisfies readonly (keyof ArtifactHeader)[];
+export type ArtifactAccessRow = Pick<ArtifactHeader, typeof ARTIFACT_ACCESS_COLUMNS[number] | 'leader'>;
 /**
  * The cheapest row a hot path can decide read access on — a presence heartbeat, a live stream's re-authorization —
  * without shipping the document or metadata. Same trash gate and same row as {@link getArtifactById}.
  */
 export async function getArtifactAccessById(id: string): Promise<ArtifactAccessRow | null> {
   const db = await getDb();
-  return (await db.query<ArtifactAccessRow>(`SELECT ${ARTIFACT_ACCESS_COLUMNS.join(', ')} FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [id])).rows[0] ?? null;
+  return (await db.query<ArtifactAccessRow>(`SELECT ${ARTIFACT_ACCESS_COLUMNS.join(', ')}, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [id])).rows[0] ?? null;
 }
 
 /**
  * Did the row's ACCESS change between the header an admission decided on and the whole row read after it? Then the
- * admission is asked again of the row that is served.
+ * admission is asked again of the row that is served. A follower's access is its leader's: its leader, and that
+ * leader's access columns and sharing revision, are compared too.
  */
 export const accessMoved = (decided: ArtifactHeader, loaded: ArtifactHeader): boolean =>
   decided.visibility !== loaded.visibility || decided.link_role !== loaded.link_role || decided.user_id !== loaded.user_id
-  || (decided.group_id ?? null) !== (loaded.group_id ?? null) || decided.token_id !== loaded.token_id || (decided.sharing_revision ?? 0) !== (loaded.sharing_revision ?? 0);
+  || (decided.group_id ?? null) !== (loaded.group_id ?? null) || decided.token_id !== loaded.token_id || (decided.sharing_revision ?? 0) !== (loaded.sharing_revision ?? 0)
+  || (decided.leader_id ?? null) !== (loaded.leader_id ?? null) || leaderKey(decided) !== leaderKey(loaded);
+const leaderKey = (row: ArtifactHeader): string => {
+  const leader = row.leader;
+  return leader ? JSON.stringify([leader.id, leader.visibility, leader.link_role, leader.user_id, leader.group_id ?? null, leader.token_id, leader.sharing_revision ?? 0]) : '';
+};
 
 /**
  * Does the actor's reach (the same editor scope as {@link getArtifactFor}) include this row, and is it shared with
@@ -98,7 +105,7 @@ const SHARES_PROJECTION="COALESCE((SELECT jsonb_agg(jsonb_build_object('email',s
 
 async function getArtifactScoped(scope: Scope, id: string): Promise<ArtifactRow | null> {
   const db = await getDb();
-  return loadArtifactDocument<ArtifactRow>(db,`SELECT artifacts.*, ${SHARES_PROJECTION} FROM artifacts WHERE id = $1 AND ${scope.where('$2')}`, [id, scope.val]);
+  return loadArtifactDocument<ArtifactRow>(db,`SELECT artifacts.*, ${SHARES_PROJECTION}, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id = $1 AND ${scope.where('$2')}`, [id, scope.val]);
 }
 
 /**
@@ -123,7 +130,8 @@ export async function getEditableArtifactFor(actor: AccessActor, id: string): Pr
  */
 export async function getLinkReadableArtifact(id: string): Promise<ArtifactRow | null> {
   const row = await getArtifactById(id);
-  return row && row.visibility !== 'private' ? row : null;
+  // A follower is link-readable when its leader is (lib/artifact-access `accessOf`); its own visibility grants nothing.
+  return row && accessOf(row).visibility !== 'private' ? row : null;
 }
 
 /** The actor's REACH: what they own, and what they are named editor on. */

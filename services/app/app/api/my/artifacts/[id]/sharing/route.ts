@@ -4,7 +4,7 @@ import {userPageUrl} from '@/lib/user-pages';
  * Ownership is independent of the share list. Deletion/restoration retain their
  * owner-only routes. The domain transaction rechecks authorization under a lock.
  */
-import { capabilityGuard, getArtifactFor, getSharingArtifactFor, getSharingFor, updateSharingFor } from '@/lib/artifacts';
+import { FollowsLeader, capabilityGuard, followsLeaderBody, getArtifactFor, getSharingArtifactFor, getSharingFor, updateSharingFor } from '@/lib/artifacts';
 import { parseAccessValue, parseLinkRoleValue, parseShareEntries, parseVisibilityValue } from '@/lib/artifact-wire';
 import type { SharingPatch } from '@artifactbin/contracts/sharing';
 import { browserActor } from '@/lib/authentication';
@@ -65,7 +65,9 @@ export async function PUT(request: Request, ctx: { params: Promise<{ id: string 
   if (boxed) return json({ error: TEST_ACCOUNT_RESTRICTED, detail: boxed }, 403);
   if (shares) patch.shares = shares;
 
-  const state = await updateSharingFor(actor, id, patch);
+  let state;
+  try { state = await updateSharingFor(actor, id, patch); }
+  catch (error) { if (error instanceof FollowsLeader) return json(followsLeaderBody(error.leader), 409); throw error; }
   if (!state) return json({ error: 'not_found' }, 404);
   const row=await getArtifactFor(actor,id);
   return json({...state,user_page_url:row?await userPageUrl(row):null});

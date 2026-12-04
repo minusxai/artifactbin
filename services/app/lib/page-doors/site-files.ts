@@ -29,7 +29,8 @@ interface FileHeader {
 export function siteFiles(scope: SiteFilesScope) {
   function eligible(alias: string) {
     const owner = scope.owner.kind === 'group' ? `${alias}.group_id=$1` : `${alias}.user_id=$1 AND ${alias}.group_id IS NULL`;
-    return `${owner} AND ${alias}.deleted_at IS NULL AND ${alias}.visibility='public'`;
+    // A follower is never a site file of its own: it is reached through its leader (lib/artifact-access leader).
+    return `${owner} AND ${alias}.deleted_at IS NULL AND ${alias}.leader_id IS NULL AND ${alias}.visibility='public'`;
   }
 
   // Check the entire placement, including folders above the selected root. Each folder must

@@ -21,6 +21,7 @@ const summary = (format: 'html' | 'dataset' | 'viz' | 'image', meta: Record<stri
   created_at: '2026-08-01T00:00:00.000Z',
   updated_at: '2026-08-30T00:00:00.000Z',
   views: 12,
+  leader_id: null,
   meta,
 });
 

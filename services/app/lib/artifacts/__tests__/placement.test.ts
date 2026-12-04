@@ -80,10 +80,10 @@ describe('the trash', () => {
     expect(first.map(r => [r.id, r.newly_deleted]).sort()).toEqual([[box.id, true], [child.id, true]].sort());
     const again = await trashSubtree(db, owner, box.id);
     expect(again.map(r => [r.id, r.newly_deleted]).sort()).toEqual([[box.id, false], [child.id, false]].sort());
-    const stamp = (await head(box.id)).deleted_at!;
-    await db.transaction(tx => restoreTrashedSubtree(tx, stranger, box.id, stamp));
+    // The stamp is the deletion's own, read in SQL (./trash `TRASH_STAMP_SQL`), never passed in.
+    await db.transaction(tx => restoreTrashedSubtree(tx, stranger, box.id));
     expect((await head(box.id)).deleted_at).not.toBeNull();
-    await db.transaction(tx => restoreTrashedSubtree(tx, owner, box.id, stamp));
+    await db.transaction(tx => restoreTrashedSubtree(tx, owner, box.id));
     expect([(await head(box.id)).deleted_at, (await head(child.id)).deleted_at]).toEqual([null, null]);
     expect((await head(earlier.id)).deleted_at).not.toBeNull();
     await db.transaction(tx => rerootArtifact(tx, { id: box.id, ancestor_ids: [] }));

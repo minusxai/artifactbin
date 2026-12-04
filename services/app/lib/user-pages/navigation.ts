@@ -19,7 +19,7 @@ export async function siteDestination(owner: UserPagesOwner, path: string): Prom
     if (stable) {
       const ownership = owner.kind === 'group' ? 'group_id=$1' : 'user_id=$1 AND group_id IS NULL';
       const folder = (await (await getDb()).query<{visibility:string}>(`SELECT visibility FROM artifacts a
-        WHERE id=$2 AND ${ownership} AND format='folder' AND deleted_at IS NULL AND visibility IN ('public','unlisted')
+        WHERE id=$2 AND ${ownership} AND format='folder' AND deleted_at IS NULL AND leader_id IS NULL AND visibility IN ('public','unlisted')
           AND ($3::text IS NULL OR $3=ANY(ancestor_ids)) AND ${publicSiteAncestors('a',owner.kind)}`,
         [owner.id,stable,owner.folderId??null])).rows[0];
       if (!folder) return null;

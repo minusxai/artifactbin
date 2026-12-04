@@ -55,8 +55,9 @@ export default {
         // dependency, hoisted; listing it here too would change the lock, and every pr fast runner would miss its install.
         'acorn',
       ],
-      // The CI runner's own package database, read by scripts/ci/system-debs.mjs.
-      ignoreBinaries: ['dpkg-query'],
+      // The CI runner's own package database, read by scripts/ci/system-debs.mjs; the gate container's openssl, which
+      // makes scripts/gates/gate-guest-embeds.mjs its self-signed certificate.
+      ignoreBinaries: ['dpkg-query', 'openssl'],
     },
     'services/app': {
       entry: [

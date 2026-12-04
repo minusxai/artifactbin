@@ -14,7 +14,7 @@
  *    following typing share one composition per live revision.
  */
 import { getDb, type Queryable } from '../platform';
-import { LIVE_ARTIFACT_SQL, type ArtifactRow } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, LIVE_ARTIFACT_SQL, type ArtifactRow } from '@/lib/artifact-access';
 import { composeLiveRegions, liveRevisionOf, revisionOf, type LiveRevision } from './regions';
 import { artifactQuery } from './document';
 import { ARTIFACT_HEADER_COLUMNS, type ArtifactHeader } from './rows';
@@ -71,10 +71,10 @@ export interface PageRead { row: ArtifactRow; revision: LiveRevision; personalOw
 export async function readPageRow(id: string, { includePersonalOwner = false } = {}): Promise<PageRead | null> {
   const owner = includePersonalOwner ? `, (
     SELECT json_build_object('handle', username, 'canPublish', kind = 'account' AND merged_into_user_id IS NULL)
-    FROM users WHERE users.id = artifacts.user_id
+    FROM users WHERE users.id = CASE WHEN artifacts.leader_id IS NULL THEN artifacts.user_id ELSE (SELECT l.user_id FROM artifacts l WHERE l.id = artifacts.leader_id) END
   ) AS af_personal_owner` : '';
   const found = (await artifactQuery<ArtifactRow & { af_live_regions: unknown; af_personal_owner?: PageOwner | null }>(await getDb(),
-    `SELECT artifacts.*, ${LIVE_REGIONS_SQL} AS af_live_regions${owner} FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [id])).rows[0];
+    `SELECT artifacts.*, ${LEADER_ACCESS_SQL}, ${LIVE_REGIONS_SQL} AS af_live_regions${owner} FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [id])).rows[0];
   if (!found) return null;
   const { af_live_regions: regions, af_personal_owner: personalOwner, ...row } = found;
   return { row: row as ArtifactRow, revision: storedRevision(regions), ...(includePersonalOwner ? { personalOwner } : {}) };
@@ -82,7 +82,7 @@ export async function readPageRow(id: string, { includePersonalOwner = false } =
 
 /** One metadata-only snapshot for admission, validators and cached frames. */
 export async function readPageHeader(id: string): Promise<{ row: ArtifactHeader; live: number } | null> {
-  const columns = ARTIFACT_HEADER_COLUMNS.join(', ');
+  const columns = `${ARTIFACT_HEADER_COLUMNS.join(', ')}, ${LEADER_ACCESS_SQL}`;
   const found = (await (await getDb()).query<ArtifactHeader & { af_live_regions: unknown }>(
     `SELECT ${columns}, CASE WHEN format = 'html' THEN ${LIVE_REGIONS_SQL} END AS af_live_regions FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [id])).rows[0];
   if (!found) return null;
@@ -97,7 +97,7 @@ function storedRevision(regions: unknown): LiveRevision {
 
 /** The header without its metadata body: the identity and access columns, and a digest standing for `meta`. */
 export type ArtifactIdentity = Omit<ArtifactHeader, 'meta'> & { meta_digest: string };
-const IDENTITY_SELECT = ARTIFACT_HEADER_COLUMNS.filter((column) => column !== 'meta').join(', ') + ', md5(meta::text) AS meta_digest';
+const IDENTITY_SELECT = ARTIFACT_HEADER_COLUMNS.filter((column) => column !== 'meta').join(', ') + `, md5(meta::text) AS meta_digest, ${LEADER_ACCESS_SQL}`;
 
 /** A cached shell admits the identity and keys the render by its live revision from the same snapshot. */
 export async function readPageIdentity(id: string): Promise<{ row: ArtifactIdentity; live: number } | null> {

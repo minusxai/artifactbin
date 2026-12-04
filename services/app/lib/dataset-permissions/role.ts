@@ -5,11 +5,11 @@
 import { datasetRoleFrom, type DatasetRole } from '@artifactbin/contracts/dataset-permissions';
 import { maxRole } from '@artifactbin/contracts/sharing';
 import type { AccessActor } from '@/lib/accounts';
-import { documentEditorReaches, linkRoleOf, liveAccessFacts, reachesAsAccount, roleWithoutLink, type AccessFacts, type ArtifactRow } from '@/lib/artifact-access';
+import { accessOf, documentEditorReaches, linkRoleOf, liveAccessFacts, reachesAsAccount, roleWithoutLink, type AccessFacts, type ArtifactRow, type Led } from '@/lib/artifact-access';
 import { liveConnectionOf } from '@/lib/datasets';
 
 /** The dataset columns a role decision reads; `meta` says whether it is a live dataset (its stored connection). */
-export type DatasetRoleRow = Pick<ArtifactRow, 'id' | 'user_id' | 'token_id' | 'visibility' | 'link_role' | 'meta'> & Partial<Pick<ArtifactRow, 'group_id' | 'format'>>;
+export type DatasetRoleRow = Pick<ArtifactRow, 'id' | 'user_id' | 'token_id' | 'visibility' | 'link_role' | 'meta'> & Partial<Pick<ArtifactRow, 'group_id' | 'format'>> & Led;
 
 export interface DatasetRoleOptions {
   /** Where the facts are read: inside a commit transaction, its facts (`liveAccessFacts(actor, tx)`). */
@@ -22,7 +22,9 @@ export interface DatasetRoleOptions {
 }
 
 /** Exactly one role, or null (answer the uniform 404). A page link never raises it. */
-export async function datasetRole(row: DatasetRoleRow, actor: AccessActor, options: DatasetRoleOptions = {}): Promise<DatasetRole | null> {
+export async function datasetRole(given: DatasetRoleRow, actor: AccessActor, options: DatasetRoleOptions = {}): Promise<DatasetRole | null> {
+  // A dataset following a page takes the page's audience and owner; its own rules and live connection stay its own.
+  const row = accessOf(given);
   const facts = options.facts ?? liveAccessFacts(actor);
   const held = await roleWithoutLink(row, actor, facts);
   // A group's sign-in is a member of its group, as an account is (lib/artifact-access `groupPrincipalFacts`).

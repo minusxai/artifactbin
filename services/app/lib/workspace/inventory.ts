@@ -11,14 +11,15 @@ export interface AssetSelection { page: number; query: string; formats: string[]
 const ASSETS_PAGE_SIZE = 50;
 type InventoryRow = Pick<ArtifactSummary, 'id' | 'title' | 'format' | 'version' | 'visibility' | 'ancestor_ids' | 'updated_at'>;
 const COLS = 'id, title, format, version, visibility, ancestor_ids, updated_at';
-const OWNED = `group_id IS NULL AND user_id = $1 AND ${LIVE_ARTIFACT_SQL}`;
+// An inventory lists followers only under their leader (lib/artifact-access leader): every listing here follows nothing.
+const OWNED = `group_id IS NULL AND user_id = $1 AND leader_id IS NULL AND ${LIVE_ARTIFACT_SQL}`;
 const ASSETS = `${OWNED} AND format NOT IN ('html', 'folder')`;
 const project = (row: InventoryRow) => ({ ...row, url: `/a/${row.id}` });
 
 export async function workspaceDocumentsFor(userId: string, groupId?:string) {
   const db = await getDb();
   const result = await db.query<InventoryRow>(`SELECT ${COLS}
-    FROM artifacts WHERE ${groupId ? 'group_id = $1 AND '+LIVE_ARTIFACT_SQL : OWNED} AND format IN ('html', 'folder')
+    FROM artifacts WHERE ${groupId ? 'group_id = $1 AND leader_id IS NULL AND '+LIVE_ARTIFACT_SQL : OWNED} AND format IN ('html', 'folder')
     ORDER BY updated_at DESC, id DESC LIMIT 1000`, [groupId??userId]);
   return result.rows;
 }
@@ -51,7 +52,7 @@ export async function workspaceCountsFor(userId: string): Promise<{ stats: Works
     COUNT(*) FILTER (WHERE group_id IS NULL AND format NOT IN ('html', 'folder'))::int AS assets,
     COALESCE(array_agg(id) FILTER (WHERE format = 'html'), '{}') AS documents,
     COALESCE(array_agg(id) FILTER (WHERE format = 'folder'), '{}') AS folders
-    FROM artifacts WHERE user_id = $1 AND ${LIVE_ARTIFACT_SQL}`, [userId]);
+    FROM artifacts WHERE user_id = $1 AND leader_id IS NULL AND ${LIVE_ARTIFACT_SQL}`, [userId]);
   const { artifacts, assets, documents, folders } = result.rows[0];
   const totals = await viewTotalsFor([...documents, ...folders]);
   return {
@@ -92,7 +93,7 @@ export async function workspaceSharedFor(userId: string, email: string): Promise
   const db = await getDb();
   const result = await db.query<WorkspaceSharedItem>(`SELECT a.id, a.title, a.description, a.format, a.version, a.visibility, a.updated_at, u.username AS owner_username, CASE WHEN u.username IS NOT NULL THEN u.name END AS owner_name, s.role
     FROM artifacts a JOIN artifact_shares s ON s.artifact_id = a.id LEFT JOIN users u ON u.id = a.user_id
-    WHERE s.email = $1 AND a.user_id IS DISTINCT FROM $2::text AND a.${LIVE_ARTIFACT_SQL}
+    WHERE s.email = $1 AND a.user_id IS DISTINCT FROM $2::text AND a.leader_id IS NULL AND a.${LIVE_ARTIFACT_SQL}
     ORDER BY a.updated_at DESC, a.id DESC`, [email.toLowerCase().trim(), userId]);
   return result.rows;
 }

@@ -32,8 +32,9 @@ async function memberIds(db:Queryable, refs:string[],lock=false):Promise<string[
  if(!ids.length)return [];
  // Code-unit order, as every multi-artifact lock (lib/artifact-access lockOrder); the commit locked these first.
  if(lock)await db.query('SELECT id FROM artifacts WHERE id=ANY($1::text[]) ORDER BY id COLLATE "C" FOR SHARE',[ids]);
- const result=await db.query<{id:string}>(`SELECT DISTINCT u.id FROM users u JOIN artifacts a ON
-   (a.user_id=u.id OR EXISTS (SELECT 1 FROM ${JOIN_RELATIONS} m WHERE m.artifact_id=a.id AND m.user_id=u.id AND m.status='accepted') OR EXISTS (SELECT 1 FROM artifact_shares s WHERE s.artifact_id=a.id AND (s.user_id=u.id OR (s.user_id IS NULL AND s.email=u.email))))
+ // A document that follows a leader has its leader's owner and shares (lib/artifact-access leader): `e` is that row.
+ const result=await db.query<{id:string}>(`SELECT DISTINCT u.id FROM artifacts a JOIN artifacts e ON e.id=COALESCE(a.leader_id,a.id) JOIN users u ON
+   (e.user_id=u.id OR EXISTS (SELECT 1 FROM ${JOIN_RELATIONS} m WHERE m.artifact_id=a.id AND m.user_id=u.id AND m.status='accepted') OR EXISTS (SELECT 1 FROM artifact_shares s WHERE s.artifact_id=e.id AND (s.user_id=u.id OR (s.user_id IS NULL AND s.email=u.email))))
    WHERE a.id=ANY($1::text[]) AND a.deleted_at IS NULL`,[ids]);
  return result.rows.map(row=>row.id);
 }

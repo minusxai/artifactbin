@@ -1,7 +1,7 @@
 import { assertWriteCommit, datasetWriteAccess, tableMutationPolicy, type DatasetWriteOptions } from '@/lib/dataset-permissions';
 import { artifactState, completeMutationReceipt, type MutationReceipt, commitDatasetWrite, type ArtifactRow, mutationInvocation } from '@/lib/artifacts';
 import { artifactQuery } from '@/lib/artifacts/table';
-import { LIVE_ARTIFACT_SQL } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, LIVE_ARTIFACT_SQL } from '@/lib/artifact-access';
 import {validateUserWrites, memberOfDocumentIds, DatasetError, throttlePublicMutation, catalogOf, loadDatasetRows, storeDatasetRows} from '@/lib/datasets';
 import { recheckMutation } from './dataset-policy';
 import {SIGN_IN_REQUIRED} from '@artifactbin/contracts/sign-in-required';
@@ -160,7 +160,7 @@ export async function mutateDataset(
     // CAS miss means someone else's rows are now the base for ours.
     const current = attempt === 0
       ? dataset
-      : (await artifactQuery<ArtifactRow>(db,`SELECT * FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [dataset.id])).rows[0];
+      : (await artifactQuery<ArtifactRow>(db,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}`, [dataset.id])).rows[0];
     // Deleted under us — the write has nothing to apply to. Reported as a
     // refusal rather than thrown: the caller answers the uniform 404 anyway.
     if (!current) return { reason: 'invalid_sql', detail: 'the dataset no longer exists' };
@@ -253,7 +253,7 @@ export async function mutateDataset(
      if(guard.commitCheck&&!await guard.commitCheck(tx))return undefined;
      await validateUserWrites(tx,columns,out.userWrites??[],actor.userId);
      if(guard.expectedState||guard.expectedPolicyRevision!==undefined){
-      const locked=(await artifactQuery<ArtifactRow>(tx,`SELECT * FROM artifacts WHERE id=$1 AND ${LIVE_ARTIFACT_SQL} FOR UPDATE`,[dataset.id])).rows[0];
+      const locked=(await artifactQuery<ArtifactRow>(tx,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND ${LIVE_ARTIFACT_SQL} FOR UPDATE`,[dataset.id])).rows[0];
       if(!locked||prepareMoved(locked))return undefined;
      }
      const committed=await commitDatasetWrite(tx,{current,actor,meta,

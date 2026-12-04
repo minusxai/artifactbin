@@ -3,7 +3,7 @@ import { JOIN_RELATIONS, setRelationState } from '@/lib/social';
 import {artifactQuery} from '../document';
 import {recordEvent, getDb, lockSubjects} from '@/lib/platform';
 import {DatasetError} from '@/lib/datasets';
-import { grantNamedViewer, readThrough } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, grantNamedViewer, readThrough } from '@/lib/artifact-access';
 import { assertAudienceChange } from '@/lib/query-approvals';
 import type { ArtifactMember, MembershipInput, MembershipState, MembershipDirection, MembershipStatus } from '@artifactbin/contracts/membership';
 import type { Queryable } from '@artifactbin/contracts/db';
@@ -93,12 +93,14 @@ export async function changeMembership(actor: AccessActor, id: string, input: Me
     }
   }
   await db.transaction(async tx=>{
-    const current=(await artifactQuery<ArtifactRow>(tx,'SELECT * FROM artifacts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE',[id])).rows[0];
+    const current=(await artifactQuery<ArtifactRow>(tx,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`,[id])).rows[0];
     if(!current||current.user_id!==artifact.user_id||current.token_id!==artifact.token_id||(current.sharing_revision??0)!==(artifact.sharing_revision??0))fail('Artifact access changed; try again',409);
     await lockSubjects(tx,'artifact-membership',[userId,...targets]);
     for(const target of targets) {
       if(input.action==='invite'){
         if(input.includeAccess&&!(await readThrough(tx,current,identityForUser(target)))){
+          // A follower's audience is its leader's (lib/artifact-access leader): access is given on the leader.
+          if(current.leader_id)fail(`Its access follows ${current.leader?.title??current.leader_id}: give access there`,409);
           // A page with a live approved query: only an Admin of its group gives a person access (lib/query-approvals).
           await assertAudienceChange(tx,actor,current,{grant:true});
           const recipient=(await tx.query<{email:string|null}>("SELECT email FROM users WHERE id=$1 AND kind='account'",[target])).rows[0];

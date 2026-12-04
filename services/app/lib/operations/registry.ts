@@ -2,7 +2,7 @@ import { liveConnectionDetails, liveSchema, testLiveConnection, updateLiveConnec
 import { connectionTestRateLimited } from '@/lib/allowances';
 import {documentOwner} from '@/lib/user-pages';
 import { artifactSummaryToWire, createdArtifactWire, parseExpectedVersion, parseParentField, parseVisibilityValue, updateMetadataFromBody, versionToWire } from '@/lib/artifact-wire';
-import { admitRead, canReadArtifact, capabilityGuard, findDependentsFor, getArtifactById, getVersionFor, isParentRefusal, isVersionNotArchived, listArtifactPageFor, listVersionPageFor, type MutationReceipt, resolveParent, revertArtifactFor, parseArtifactDestination, transferArtifact, TransferConflict } from '@/lib/artifacts';
+import { FollowsLeader, admitRead, canReadArtifact, followsLeaderBody, capabilityGuard, findDependentsFor, getArtifactById, getVersionFor, isParentRefusal, isVersionNotArchived, listArtifactPageFor, listVersionPageFor, type MutationReceipt, resolveParent, revertArtifactFor, parseArtifactDestination, transferArtifact, TransferConflict } from '@/lib/artifacts';
 import { effectiveRole, holdsCreatingToken } from '@/lib/artifact-access';
 import { respondToMutate } from '@/lib/document-data';
 import {GROUP_OPERATIONS} from './groups';
@@ -495,7 +495,9 @@ const restoreArtifactOp: Operation = {
     NOT_FOUND,
   ],
   async run(ctx, input) {
-    const restored = await restoreArtifactFor(ctx.actor, String(input.id));
+    let restored;
+    try { restored = await restoreArtifactFor(ctx.actor, String(input.id)); }
+    catch (error) { if (error instanceof FollowsLeader) return reply(followsLeaderBody(error.leader, 'restore'), 409); throw error; }
     if (!restored) return reply({ error: 'not_found' }, 404);
     return reply({ id: restored.id, url: `${ctx.base}/a/${restored.id}`, parent_id: restored.ancestor_ids.at(-1) ?? null, ancestor_ids: restored.ancestor_ids });
   },

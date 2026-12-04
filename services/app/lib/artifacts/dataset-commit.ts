@@ -16,7 +16,7 @@ import type { AccessActor } from '@/lib/accounts';
 import type { Queryable } from '@artifactbin/contracts/db';
 import { newEditId } from '../document';
 import { artifactQuery } from './document';
-import { LIVE_ARTIFACT_SQL, editorScope, policyReaderSql, reactionScope, sharingScope, type ArtifactRow } from '@/lib/artifact-access';
+import { leaderAccessSql, LIVE_ARTIFACT_SQL, editorScope, policyReaderSql, reactionScope, sharingScope, type ArtifactRow } from '@/lib/artifact-access';
 import { headBumpSql, notifyArtifactSql } from './table';
 
 /** How long after the last archived version a write reuses that snapshot (matches the edit protocol). */
@@ -62,7 +62,7 @@ export async function commitDatasetWrite(q: Queryable, commit: DatasetCommit): P
           )
        ON CONFLICT DO NOTHING
      )
-     SELECT u.*, ${notifyArtifactSql('u.id', 'u.edit_id')} FROM updated u`,
+     SELECT u.*, ${notifyArtifactSql('u.id', 'u.edit_id')}, ${leaderAccessSql('u')} FROM updated u`,
     [
       current.id, current.edit_id, JSON.stringify(meta), newEditId(),
       current.version, current.title, current.description, current.format, current.source,

@@ -25,11 +25,13 @@ export async function groupQuota(tx:Queryable,userId:string,action:'create'|'inv
 export async function groupAttempt(userId:string,action:'create'|'invite'):Promise<void>{await (await getDb()).transaction(tx=>groupQuota(tx,userId,action));}
 /**
  * Wake the live readers (artifact and annotation channels) of every artifact whose audience this group's change
- * can move: those owned by or shared with the group or any of its ancestors, which reach its members too.
+ * can move: those owned by or shared with the group or any of its ancestors, which reach its members too, and their
+ * followers (lib/artifact-access leader), whose audience is theirs.
  */
 async function notifyAudienceArtifacts(tx:Queryable,groupId:string):Promise<void>{
  const chain=`WITH RECURSIVE up(id) AS (SELECT id FROM groups WHERE id=$1 UNION SELECT g.parent_id FROM up JOIN groups g ON g.id=up.id WHERE g.parent_id IS NOT NULL) SELECT id FROM up`;
- const affected=(await tx.query<{id:string;edit_id:string}>(`SELECT id,edit_id FROM artifacts WHERE deleted_at IS NULL AND (group_id IN (${chain}) OR id IN (SELECT artifact_id FROM artifact_group_shares WHERE group_id IN (${chain})))`,[groupId])).rows;
+ const affected=(await tx.query<{id:string;edit_id:string}>(`SELECT id,edit_id FROM artifacts WHERE deleted_at IS NULL AND (group_id IN (${chain}) OR id IN (SELECT artifact_id FROM artifact_group_shares WHERE group_id IN (${chain}))
+   OR leader_id IN (SELECT l.id FROM artifacts l WHERE l.group_id IN (${chain}) OR l.id IN (SELECT artifact_id FROM artifact_group_shares WHERE group_id IN (${chain}))))`,[groupId])).rows;
  for(const row of affected){await tx.query('SELECT pg_notify($1,$2),pg_notify($3,$2)',[artifactChannel(row.id),row.edit_id,annotationsChannel(row.id)]);}
 }
 /** The audit row and the event of one change, in the caller's transaction. */

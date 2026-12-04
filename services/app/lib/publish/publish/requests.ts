@@ -2,7 +2,7 @@ import {ArtifactParentRefusal,PARENT_REFUSED} from '@/lib/artifacts';
 import {LiveRegionRefusal} from '@/lib/live-regions';
 import {documentOwner,type UserPagesOwner} from '@/lib/user-pages';
 import {preparePublicationBundle,type CreationKeys} from './bundle';
-import { getSharingFor, durableMutation, type MutationReceipt, type MutationReply, parseArtifactDestination, newArtifactDestination, permitsMemberPage, type ArtifactInput, publicationCountQuotaExceeded, publisherByteQuota, GroupPersonalDestination, type ArtifactRow, canReadArtifact, createArtifact, prepareCreation, CreationReplay, findDependentsFor, getArtifactById, getArtifactFor, getOwnedArtifactFor, isVersionConflict, versionConflictFor, refLoaderForActor, replaceArtifactFor, setMetadataFor } from '@/lib/artifacts';
+import { FollowRefused, FollowsLeader, followsLeaderBody, getSharingFor, durableMutation, type MutationReceipt, type MutationReply, parseArtifactDestination, newArtifactDestination, permitsMemberPage, type ArtifactInput, publicationCountQuotaExceeded, publisherByteQuota, GroupPersonalDestination, type ArtifactRow, canReadArtifact, createArtifact, prepareCreation, CreationReplay, findDependentsFor, getArtifactById, getArtifactFor, getOwnedArtifactFor, isVersionConflict, versionConflictFor, refLoaderForActor, replaceArtifactFor, setMetadataFor } from '@/lib/artifacts';
 import { ownsArtifact, writerFor } from '@/lib/artifact-access';
 import { committedOpenAnnotations, createdArtifactWire, parseAccessValue, parseExpectedVersion, parseLinkRoleValue, parseParentField, parseShareEntries, parseSharingRevision, parseVisibilityValue, placementFor, replacedArtifactWire } from '@/lib/artifact-wire';
 import {htmlAssetLinks} from '@/lib/html-page';
@@ -298,7 +298,7 @@ export async function replaceArtifactWithBody(
       ...(placement ? { ancestor_ids: placement.ancestor_ids } : {}),
     }, {...expected,expectedSharingRevision})
     : await replaceArtifactFor(actor, id, input, {...expected,expectedSharingRevision,shares,persistPrepared,...(options.mutationReceipt?{mutationReceipt:options.mutationReceipt,mutationReply:async(saved:ArtifactRow):Promise<MutationReply>=>({status:200,body:responseBody(saved,receiptAffected)})}:{})}));
-  } catch(error) {if(error instanceof DatasetError)return reply({error:"dataset_error",details:[error.message]},error.status);throw error;}
+  } catch(error) {if(error instanceof DatasetError)return reply({error:"dataset_error",details:[error.message]},error.status);if(error instanceof FollowsLeader)return reply(followsLeaderBody(error.leader),409);throw error;}
   // A refusal the replace composed for itself — `policy_locked` (409) or
   // `policy_mismatch` (400). It exists so this door stops answering the
   // uniform 404 below for a governed dataset the caller is looking straight
@@ -331,7 +331,10 @@ export async function createArtifactFromBody(body:Record<string,unknown>,actor:P
  const bundled=await preparePublicationBundle(body,actor,base,keys,(dependency,dependencyKeys)=>createArtifactFromBodyPrepared(dependency,actor,base,dependencyKeys,{bundleDependency:memberBundle}),(dependencyId,input,key)=>updateBundleDependency(actor,base,dependencyId,input,key),undefined,options.page);
  if(bundled instanceof Reply)return bundled;
 
- const created=await createArtifactFromBodyPrepared(bundled.body,actor,base,keys,{...options,page:bundled.authored,bundleReceipts:bundled.receipts,bundleEntryPath:bundled.entryPath});
+ // The files this bundle wrote for the new page (its receipts name it) become the page's private followers as it is created.
+ const pageId=bundled.body.reserved_id;
+ const adopt=(bundled.receipts as Array<{id?:unknown;page?:unknown}>).flatMap(receipt=>typeof receipt.id==='string'&&receipt.page===pageId?[receipt.id]:[]);
+ const created=await createArtifactFromBodyPrepared(bundled.body,actor,base,keys,{...options,page:bundled.authored,bundleReceipts:bundled.receipts,bundleEntryPath:bundled.entryPath,adopt});
  if(!bundled.receipts.length)return created;
  return reply({...created.body,dependencyReceipts:bundled.receipts},created.status);
 }
@@ -341,8 +344,13 @@ async function createArtifactFromBodyPrepared(
   actor: PublicationActor,
   base: string,
   keys: CreationKeys = {},
-  options: {dryRun?:boolean;bundleReceipts?:unknown[];bundleEntryPath?:string;bundleDependency?:boolean;page?:ParsedHtml} = {},
+  options: {dryRun?:boolean;bundleReceipts?:unknown[];bundleEntryPath?:string;bundleDependency?:boolean;page?:ParsedHtml;adopt?:string[]} = {},
 ): Promise<Reply> {
+  // FOLLOWS: `leader_id` creates the artifact as a private follower of an artifact the caller may edit, stored under
+  // that artifact's owner (lib/artifacts follows). Its access is the leader's, so none of its own may be asked for.
+  const leaderId=body.leader_id;
+  if(leaderId!==undefined&&leaderId!==null&&(typeof leaderId!=='string'||!ID_RE.test(leaderId)))return reply({error:'invalid_leader',hint:'leader_id is the id of an artifact you may edit.'},400);
+  if(typeof leaderId==='string'&&['visibility','shares','linkRole','destination'].some(key=>body[key]!==undefined))return reply({error:'leader_owns_access',hint:'A follower takes its access and owner from its leader: drop visibility, shares, linkRole and destination.'},400);
   let destination;
   try{destination=parseArtifactDestination(body.destination);}catch(error){if(error instanceof DatasetError)return reply({error:'invalid_destination',details:[error.message]},error.status);throw error;}
   if(body.reserved_id!==undefined&&(typeof body.reserved_id!=='string'||!ID_RE.test(body.reserved_id)))return reply({error:'invalid_reserved_id'},400);
@@ -424,7 +432,7 @@ async function createArtifactFromBodyPrepared(
     ...(access ? { access } : {}),
     ancestor_ids: placement.ancestor_ids,
     destination,
-  }, {persistPrepared,pagePublication,...(actor.principalGroup?{principalActor:actor}:{}),...(actor.acting?{acting:actor.acting}:{}),...(live?{liveConnection:live.connection}:{}),reservedId:body.reserved_id as string|undefined,operation,shares,...(link?{linkRole:link}:{}),...(forkedFrom?{forkedFrom}:{})}));}catch(error){if(error instanceof LiveRegionRefusal)return reply({error:error.code,details:error.details},409);if(error instanceof CreationReplay)return reply(error.reply.body,error.reply.status);if(error instanceof DatasetError)return reply({error:'dataset_error',details:[error.message]},error.status);throw error;}
+  }, {persistPrepared,pagePublication,...(actor.principalGroup?{principalActor:actor}:{}),...(actor.acting?{acting:actor.acting}:{}),...(live?{liveConnection:live.connection}:{}),reservedId:body.reserved_id as string|undefined,operation,shares,...(link?{linkRole:link}:{}),...(forkedFrom?{forkedFrom}:{}),...(typeof leaderId==='string'?{leader:{id:leaderId,may:'edit' as const}}:{}),...(options.adopt?.length?{adopt:options.adopt}:{})}));}catch(error){if(error instanceof FollowRefused)return reply({error:'leader_not_found',hint:'leader_id must name a live artifact you may edit.'},404);if(error instanceof LiveRegionRefusal)return reply({error:error.code,details:error.details},409);if(error instanceof CreationReplay)return reply(error.reply.body,error.reply.status);if(error instanceof DatasetError)return reply({error:'dataset_error',details:[error.message]},error.status);throw error;}
   return reply(responseBody(row), 201);
 }
 
