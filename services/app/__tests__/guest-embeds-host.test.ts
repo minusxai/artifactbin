@@ -133,7 +133,7 @@ describe('the guest embed origin', () => {
     // A private document's door, with its owner's session cookie sent: nobody's all the same.
     const cookie = await sessionAt(app, w.actor, w.secret);
     expect((await app.request(`${pagesEmbedOriginFor(w.secret, site)}/a/${w.secret}/events/frame`, { headers: { cookie: `${COOKIE}=${cookie}` } })).status).toBe(404);
-    for (const [method, path] of [['POST', `/a/${w.open}/datasets/Attach01/files`], ['POST', `/a/${w.open}/datasets/Attach01/images`], ['OPTIONS', `/a/${w.open}/events/frame`], ['GET', `/a/${w.open}/fetch?url=https%3A%2F%2Fexample.org`], ['GET', '/login'], ['GET', `/a/${w.open}/raw`], ['POST', '/']] as const)
+    for (const [method, path] of [['POST', `/a/${w.open}/datasets/Attach01/files`], ['POST', `/a/${w.open}/datasets/Attach01/images`], ['OPTIONS', `/a/${w.open}/events/frame`], ['GET', `/a/${w.open}/fetch?url=https%3A%2F%2Fexample.org`], ['GET', '/login'], ['GET', `/a/${w.open}/raw`], ['POST', '/'], ['GET', `/a/${w.open}/events/frame?key=1.2.3`]] as const)
       expect((await app.request(`${self}${path}`, { method, headers: { origin: self } })).status, `${method} ${path}`).toBe(404);
   });
 

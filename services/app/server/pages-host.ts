@@ -277,6 +277,8 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
     const embedded = /^\/a\/([^/]+)\/raw$/.exec(pathname)?.[1];
     if (request.method !== 'GET' && request.method !== 'HEAD') return notFound();
     if (!door && !(embedded && embedded !== address.id)) return notFound();
+    // An export capture's key names its requester (lib/export read-key): no request here is anyone's.
+    if (url.searchParams.has('key')) return notFound();
     // Its own read doors, and another artifact's bytes it embeds, as nobody: the request the handlers see carries nothing.
     // The attached nobody decides (lib/authentication reads an attached actor before any credential); the headers go too.
     try { for (const name of CREDENTIAL_HEADERS) request.headers.delete(name); } catch { /* immutable: the attached actor holds */ }
