@@ -217,8 +217,9 @@ this reader should see lives in `state`: set it back on the element (switch `che
 collapsible `open`, the rest `value`) and unsubscribe when the view goes away. A value others should
 see is a dataset cell bound with `collab`. `af-button` fires
 the native click, `af-data-table` fires `af-sort-change` and `af-edit-intent`, `af-user` fires
-`af-user-state`; avatar, icon, progress, markdown and isometric emit nothing. Elements use light
-DOM and the page's design-system tokens and carry no credentials. Decks use `examples/deck.html`.
+`af-user-state`; avatar, icon, progress, markdown, isometric and embed emit nothing. Elements use
+light DOM and the page's design-system tokens and carry no credentials. Decks use
+`examples/deck.html`.
 
 | Purpose | Elements (`af-NAME`: `components/NAME.ts`) |
 |---|---|
@@ -228,6 +229,8 @@ DOM and the page's design-system tokens and carry no credentials. Decks use `exa
 | Overlays | `af-dialog`, `af-popover`, `af-tooltip` |
 | Identity/status | `af-avatar`, `af-user`, `af-icon`, `af-progress` |
 | Prose/diagrams | `af-markdown`, `af-isometric` |
+| Other pages | `af-embed`, signed out only
+  ([page apps](references/page-apps.md#embedding-another-page)) |
 | Data/media | `af-chart`, `af-data-table`, `af-file-upload`; shared dataset cells: `@afbin/collab`
   ([datasets](references/datasets.md#shared-values-collabvalue)) |
 

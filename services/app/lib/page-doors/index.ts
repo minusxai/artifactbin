@@ -114,16 +114,30 @@ async function opaqueSqlRead(request:Request,pageId:string,admission:Admission):
  * admission and again after the canonical verifier. No body field or credential chooses the actor or write mode.
  * This is separate from pageSqlDoor: canonical opaque requests still require an export capture key.
  */
-export async function ownerHostSqlRead(request:Request,pageId:string,hostHolds:()=>Promise<boolean>,site?:SiteFilesScope):Promise<Response>{
+export function ownerHostSqlRead(request:Request,pageId:string,hostHolds:()=>Promise<boolean>,site?:SiteFilesScope):Promise<Response>{
+ return anonymousRead(request,pageId,{hostHolds,site,anyOrigin:true});
+}
+/**
+ * A GUEST EMBED's read (server/pages-host, POST `/a/<page>/sql` on the page's own `-embed` origin, where every request is
+ * nobody's): the same anonymous, read-only execution as a publishing host's, chosen by the host the request addressed and
+ * never by a body field or a credential, all of which are dropped. It reads only what the page's datasets let an anonymous
+ * reader read, which anyone with the page's link may already read through the app; it never writes, whatever the
+ * dataset lets an anonymous reader do. Same-origin only: no CORS header is added.
+ */
+export function guestEmbedSqlRead(request:Request,pageId:string):Promise<Response>{
+ return anonymousRead(request,pageId,{anyOrigin:false});
+}
+async function anonymousRead(request:Request,pageId:string,options:{hostHolds?:()=>Promise<boolean>;site?:SiteFilesScope;anyOrigin:boolean}):Promise<Response>{
  const admitted=admission(request);
  try{
- if(!await admitted.step(hostHolds()))return unreadable();
+ if(options.hostHolds&&!await admitted.step(options.hostHolds()))return unreadable();
  const headers=new Headers(request.headers);
  for(const name of [...CREDENTIAL_HEADERS,'idempotency-key'])headers.delete(name);
  const guest=new Request(request.url,{method:'POST',headers,body:await admitted.step(readBody(request)),signal:request.signal});
- const answered=await runWithRequest(guest,()=>answerSql(guest,pageId,admitted,ANONYMOUS_ACTOR,hostHolds,site));
+ const answered=await runWithRequest(guest,()=>answerSql(guest,pageId,admitted,ANONYMOUS_ACTOR,options.hostHolds,options.site));
  const out=new Headers(answered.headers);
- out.set('access-control-allow-origin','*');out.delete('access-control-allow-credentials');
+ out.delete('access-control-allow-origin');out.delete('access-control-allow-credentials');
+ if(options.anyOrigin)out.set('access-control-allow-origin','*');
  return new Response(answered.body,{status:answered.status,statusText:answered.statusText,headers:out});
  }catch{return unreadable();}finally{admitted.close();}
 }

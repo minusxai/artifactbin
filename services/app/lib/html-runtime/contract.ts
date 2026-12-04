@@ -36,6 +36,17 @@ export interface HtmlRuntimeConfig {
   /** Served on a anonymous owner host, unframed: reads go to this page's own host as a signed-out viewer (domain-reads). */
   domainReads?: true;
   /**
+   * Served at the document's guest embed origin (`<af-embed>` in another document, server/pages-host), as nobody: no
+   * frame door, reader commands, uploads or writes; `sql` reads at its own origin's guest door (./domain-reads), and the
+   * core reports the document's height to the embedding page (./embedded-document).
+   */
+  embedded?: true;
+  /**
+   * The app's origin where no `appOrigin` is given (a publishing host): where a link to another page opens (an
+   * `<af-embed>` card, lib/html-components embed). Never a credential.
+   */
+  platformOrigin?: string;
+  /**
    * With `domainReads`, on a publishing host: each live dataset link's shared revision for this page's guest, taken
    * before the page was sent, so before any of its reads (lib/html-publication `htmlSharedRevisions`). The guest event
    * stream opens with a `data` frame naming every link's revision; only a link whose revision differs from this reads

@@ -13,6 +13,7 @@ const components: Record<string, { style?: string; tags: string[] }> = {
   collapsible: { style: 'af-collapsible-styles', tags: ['af-collapsible', 'af-collapsible-trigger', 'af-collapsible-content'] },
   'data-table': { style: 'af-data-table-styles', tags: ['af-data-table'] },
   'date-picker': { style: 'af-date-picker-styles', tags: ['af-date-picker'] },
+  embed: { style: 'af-embed-styles', tags: ['af-embed'] },
   dialog: { style: 'af-dialog-styles', tags: ['af-dialog', 'af-dialog-trigger', 'af-dialog-content', 'af-dialog-header', 'af-dialog-footer', 'af-dialog-title', 'af-dialog-description', 'af-dialog-close'] },
   'file-upload': { style: 'af-file-upload-styles', tags: ['af-file-upload'] },
   icon: { style: 'af-icon-styles', tags: ['af-icon'] },
@@ -36,7 +37,7 @@ const helpers = ['accordion-model', 'date-calendar', 'file-upload-model', 'float
   // Parts split out of their components to keep each source under 200 lines.
   'isometric-geometry', 'isometric-mesh', 'isometric-scene', 'isometric-visibility',
   'markdown-editor-source', 'markdown-editor-paste', 'markdown-editor-table-commands', 'markdown-editor-menus', 'markdown-editor-images',
-  'markdown-styles', 'markdown-editor-commands', 'markdown-editor-model', 'markdown-editor-styles', 'row-identity', 'table-comparison', 'table-values', 'avatar-model', 'chart-data', 'chart-frame', 'chart-model', 'chart-render', 'chart-styles', 'data-source-label', 'data-table-cells', 'data-table-compare', 'data-table-frame', 'data-table-grid', 'data-table-measure', 'data-table-sql', 'page-sql', 'date-picker-styles', 'dialog-model', 'popover-model', 'segmented-model', 'slide-deck-parts', 'tooltip-model', 'user-model'];
+  'markdown-styles', 'markdown-editor-commands', 'markdown-editor-model', 'markdown-editor-styles', 'row-identity', 'table-comparison', 'table-values', 'avatar-model', 'chart-data', 'chart-frame', 'chart-model', 'chart-render', 'chart-styles', 'data-source-label', 'data-table-cells', 'data-table-compare', 'data-table-frame', 'data-table-grid', 'data-table-measure', 'data-table-sql', 'page-sql', 'date-picker-styles', 'dialog-model', 'embed-model', 'popover-model', 'segmented-model', 'slide-deck-parts', 'tooltip-model', 'user-model'];
 const load = (name: string): Promise<Record<string, unknown>> => import(`./${name}.ts`);
 const define = vi.spyOn(customElements, 'define');
 const baselineStyles = document.querySelectorAll('style').length;

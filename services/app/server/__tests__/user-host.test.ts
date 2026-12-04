@@ -7,7 +7,7 @@ import {overrideConfig} from '@/lib/platform/config';
 import {mintToken} from '@/lib/accounts';
 import { createUser, setUsername } from '@/lib/accounts/testing';
 import {mintExportKey} from '@/lib/export';
-import {getDb,services,EVENTS_SCHEMA} from '@/lib/platform';
+import {getDb,services,EVENTS_SCHEMA,PUBLIC_BASE_URL} from '@/lib/platform';
 import {flushViews} from '@/lib/analytics';
 import {POST as publish} from '@/app/api/artifacts/route';
 import {createAppServer} from '../app';
@@ -254,6 +254,13 @@ it('a publishing-host page stamps a dataset its guest may not read as the stream
  const hidden=await served({authorization:`Bearer ${f.owner.token}`,cookie:'session=secret'});
  expect(hidden?.staff).toBe('unavailable');
  expect(hidden).toEqual(await opening());
+});
+it('a publishing-host page names the app, where a link to another page opens (an af-embed card), never itself',async()=>{
+ const f=await fixture();await setUsername(f.owner.userId!,'alice');await setArtifact((await getDb()),f.page,{visibility:'unlisted'});
+ const html=await (await app().request(`${base}/${f.page}`)).text();
+ const config=JSON.parse(/<script[^>]*data-af="runtime"[^>]*>([\s\S]*?)<\/script>/.exec(html)![1]!) as {platformOrigin?:string;appOrigin?:string;domainReads?:boolean};
+ expect(config).toMatchObject({domainReads:true,platformOrigin:new URL(PUBLIC_BASE_URL).origin});
+ expect(config.appOrigin).toBeUndefined();
 });
 it('owner-host SQL ignores valid capture authority, while canonical opaque capture reads keep working',async()=>{
  const f=await fixture();await setUsername(f.owner.userId!,'alice');const server=app();

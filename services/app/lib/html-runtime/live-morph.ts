@@ -113,7 +113,7 @@ export function planVersion(loaded:Document,next:Document,scripts:string|null,ol
 
 /** `live` takes the attribute changes `before`→`after` made in the source; attributes a script set are kept. */
 /** <html> attributes the platform owns (lib/html-page/design-system): the core sets them, the source never decides them. */
-const PLATFORM_ROOT=new Set(['data-af-dark','data-af-design-system']);
+const PLATFORM_ROOT=new Set(['data-af-dark','data-af-design-system','data-af-embeds','data-af-embed-app']);
 function applyAttributes(live:Element,before:Element|undefined,after:Element):void{
  // A script that ran is not changed by its attributes; equal fingerprints say its code did not change.
  if(live.localName==='script')return;

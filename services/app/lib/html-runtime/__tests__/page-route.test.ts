@@ -31,6 +31,8 @@ describe('seat()',()=>{
   const online=()=>false;
   expect(pageSeat(pageWindow('https://abc.pages.test/',{framed:true}).win,{pageId:'p1',appOrigin:APP,online})).toEqual({kind:'app',pageId:'p1',sql:true,writes:true});
   expect(pageSeat(pageWindow('https://abc.pages.test/').win,{pageId:'p1',appOrigin:APP,online})).toEqual({kind:'address',pageId:'p1',sql:false,writes:false});
+  // A guest embed, framed by another page: its own guest reads, never a write.
+  expect(pageSeat(pageWindow('https://abc-embed.pages.test/',{framed:true}).win,{pageId:'p1',appOrigin:APP,embedded:true,online})).toEqual({kind:'embed',pageId:'p1',sql:true,writes:false});
   expect(pageSeat(pageWindow('https://me.u.test/report').win,{pageId:'p1',appOrigin:APP,domainReads:true,online})).toEqual({kind:'address',pageId:'p1',sql:true,writes:false});
   expect(pageSeat(pageWindow('https://app.test/a/p1/raw',{origin:'null'}).win,{pageId:'p1',appOrigin:APP,online})).toEqual({kind:'raw',pageId:'p1',sql:false,writes:false});
   expect(pageSeat(pageWindow('file:///tmp/copy.html',{origin:'null'}).win,{pageId:'p1',offline:true,online})).toEqual({kind:'offline',pageId:'p1',sql:true,writes:false});

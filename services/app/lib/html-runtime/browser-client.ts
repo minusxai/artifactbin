@@ -16,7 +16,8 @@ export {startFrameBridge,remoteReadOnly,uploadFile,watchUploadContext,bindFileUp
  * owner host or requires the capture's export key on the canonical host (./domain-reads `createDomainSql`). A downloaded copy
  * answers from the rows it carries, in the engine only an export embeds (`@afbin/offline-sql`, ./offline-sql), never
  * through the app, even when the copy is connected: without that module (no data in the copy) it refuses, and says so
- * where the reader sees it (offlineSqlNoData).
+ * where the reader sees it (offlineSqlNoData). A guest embed (`config.embedded`) reads at its own origin's guest door,
+ * as nobody and read-only (./domain-reads), and asks nothing to write.
  */
 const offlineSql=(request:{sql?:string;query?:string;params:Record<string,string|number|boolean|null>})=>{
   // A declared query reads a live dataset, whose rows no copy carries.
@@ -46,7 +47,8 @@ const hostListeners=new Set<ChangeListener>();
 let stopHost:(()=>void)|undefined;
 export function onResolverChange(listener:ChangeListener):{unsubscribe():void}{
   const frame=onFrameChange(listener);
-  if(!config.domainReads||window.parent!==window||typeof EventSource!=='function')return frame;
+  // A guest embed follows its own origin's event stream too, as nobody (server/pages-host): it has no app frame either.
+  if(!(config.embedded||config.domainReads&&window.parent===window)||typeof EventSource!=='function')return frame;
   hostListeners.add(listener);
   stopHost??=followDomainEvents(config.pageId,location,EventSource,(names)=>{for(const each of [...hostListeners])try{each(names,'data');}catch{/* Independent subscriptions. */}},config.dataRevisions);
   return {unsubscribe(){frame.unsubscribe();if(hostListeners.delete(listener)&&!hostListeners.size){stopHost?.();stopHost=undefined;}}};
@@ -55,13 +57,14 @@ export const sql=Object.assign(createSql({
   run:(request)=>config.localPreview?Promise.reject(new SqlError('unavailable','sql runs in a page the app frames'))
    :config.draft?draftSql(request) as never
    :config.offline?offlineSql(request) as never
+   :config.embedded?createDomainSql(config,location,fetch.bind(window),'embed')(request).then((reply)=>reply as never,(error:unknown)=>{throw error instanceof RemoteUnreachable?new SqlError('unavailable','this embedded page could not reach its data'):error;})
    :(config.domainReads&&window.parent===window?createDomainSql(config,location,fetch.bind(window))(request):remote.execute(request)).then((reply)=>reply as never,(error:unknown)=>{throw error instanceof RemoteUnreachable?new SqlError('unavailable','sql runs in a page the app frames'):error;}),
   subscribe:(listener)=>{const subscription=onResolverChange((names,reason)=>listener(reason==='authority'?undefined:names));return()=>subscription.unsubscribe();},
 }),{writeAccess:async (link:string, request:Omit<SqlWriteAccessRequest,'link'>={}):Promise<SqlWriteAccess>=>{
   const ids=request.ids??[];
   if(ids.length>SQL_WRITE_ACCESS_LIMIT)throw new TypeError(`writeAccess takes at most ${SQL_WRITE_ACCESS_LIMIT} row IDs`);
   const denied:SqlWriteAccess={insert:'denied',rows:ids.map(()=>({update:'denied',delete:false}))};
-  if(config.localPreview||config.draft||config.offline||!remote.online())return denied;
+  if(config.localPreview||config.draft||config.offline||config.embedded||!remote.online())return denied;
   const reply=await remote.execute({params:{},writeAccess:{...request,link}}).catch(()=>null) as {writeAccess?:SqlWriteAccess}|null;
   const hints=reply?.writeAccess;
   const status=(value:unknown):value is SqlWriteAccessStatus=>value==='denied'||value==='allowed'||value==='conditional';

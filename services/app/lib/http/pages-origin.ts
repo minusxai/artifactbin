@@ -11,6 +11,11 @@
  * (`pagesActingKey`). Every origin holds its own host-only pages cookie, so two mounts of one document at different access
  * in one browser never share, replace or read through each other's session (server/pages-host checks the key too).
  *
+ * A document shown as a GUEST EMBED (`<af-embed>` in another document, lib/html-components embed) is served at an origin of
+ * its own too, `<hex(id)>-embed.<pages host>`: the guest access. No session is ever minted, read or cleared there and
+ * every request on it is nobody's (server/pages-host), so the embed shows what anyone with the link sees, and no cookie
+ * the browser holds for the document's own origin is ever sent to it, read by it or ended by it.
+ *
  * The scheme and port are the public URL's, so development (`http://app.lvh.me:11001`) gets
  * `http://<hex>.lvh.me:11001` and production gets `https://<hex>.pages.example.com`. Hosts are matched
  * by hostname alone: behind a proxy the port the process sees is not the one the browser addressed.
@@ -57,12 +62,24 @@ export function pagesActingKey(acting: { groupId: string; role: string } | null 
   return acting ? createHash('sha256').update(`${acting.groupId} ${acting.role}`).digest('hex').slice(0, 16) : null;
 }
 
-/** What a document origin names: the document, and the access it is shown at (`key`, null for the reader's own). */
-export interface PagesAddress { id: string; key: string | null }
+/**
+ * What a document origin names: the document, and the access it is shown at (`key`, null for the reader's own; `embed`,
+ * the guest embed's origin, which carries no key).
+ */
+export interface PagesAddress { id: string; key: string | null; embed?: true }
+
+/** The label suffix of a guest embed's origin: `m` is no hex digit, so it never reads as an acting key. */
+const EMBED_SUFFIX = 'embed';
 
 /** The origin of a document at an access (`pagesAddressOf…` reads it back). */
 export function pagesAddressOrigin(address: PagesAddress, site: PagesSite): string {
-  return `${site.scheme}//${pagesLabel(address.id)}${address.key ? `-${address.key}` : ''}.${site.host}${suffix(site)}`;
+  const tail = address.embed ? `-${EMBED_SUFFIX}` : address.key ? `-${address.key}` : '';
+  return `${site.scheme}//${pagesLabel(address.id)}${tail}.${site.host}${suffix(site)}`;
+}
+
+/** The guest embed's origin of a document, `<hex(id)>-embed.<pages host>` (see the header). */
+export function pagesEmbedOriginFor(id: string, site: PagesSite): string {
+  return pagesAddressOrigin({ id, key: null, embed: true }, site);
 }
 
 /** `https://<hex(id)>.<pages host>` (with the public URL's port when it names one), or the acting access's own origin. */
@@ -83,9 +100,10 @@ export function pagesAddressOfHost(host: string | null | undefined, site: PagesS
   const name = hostnameOf(host);
   const tail = `.${site.host}`;
   if (!name.endsWith(tail)) return null;
-  const label = /^([0-9a-f]+)(?:-([0-9a-f]{16}))?$/.exec(name.slice(0, -tail.length));
+  const label = /^([0-9a-f]+)(?:-([0-9a-f]{16})|-(embed))?$/.exec(name.slice(0, -tail.length));
   const id = label ? idFromPagesLabel(label[1]!) : null;
-  return id ? { id, key: label![2] ?? null } : null;
+  if (!id) return null;
+  return label![3] === EMBED_SUFFIX ? { id, key: null, embed: true } : { id, key: label![2] ?? null };
 }
 
 /** The document id a `Host` names, at whatever access, or null for any other host. */
@@ -185,6 +203,8 @@ interface PagesRequest {
    * it applies the header, and checks it again (lib/authentication request-identity).
    */
   acting?: { groupId: string; role: ActingRole } | null;
+  /** Served at the document's guest embed origin (`self`), as nobody: its policy and runtime are an embed's. */
+  embedded?: true;
 }
 /** The mark rides ON the Request object (as `attachActor` does), so no header can forge it. */
 const pagesRequests = new WeakMap<Request, PagesRequest>();
