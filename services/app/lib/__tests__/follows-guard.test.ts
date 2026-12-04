@@ -62,7 +62,7 @@ const REVIEWED:Record<string,{uses:Uses;why:string}>={
  'lib/artifacts/store.ts':{uses:{visibility:41,link_role:29,artifactsSql:26,writerFor:3,leader_id:8},why:'creation stores a follower under its leader\'s owner, private; listings exclude followers; audience writes refuse a follower and wake followers'},
  'lib/artifacts/transfer-dependencies.ts':{uses:{artifactsSql:4},why:'transfer closures by stored owner, read with their leaders'},
  'lib/artifacts/transfer.ts':{uses:{visibility:2,link_role:2,artifactsSql:5,leader_id:2},why:'a follower is not transferred alone; a leader carries its followers\' stored owner'},
- 'lib/artifacts/trash.ts':{uses:{artifactsSql:7,leader_id:2},why:'the trash cascade takes and restores followers at their leader\'s stamp'},
+ 'lib/artifacts/trash.ts':{uses:{artifactsSql:8,leader_id:2},why:'the trash cascade takes and restores followers at their leader\'s stamp, compared in SQL (TRASH_STAMP_SQL)'},
  'lib/dataset-access/authority.ts':{uses:{writerFor:1},why:'archived reads as the dataset\'s owner (writerFor through accessOf) of a seam row'},
  'lib/dataset-access/policy.ts':{uses:{visibility:2},why:'reads a policy back at the effective visibility'},
  'lib/dataset-access/retained.ts':{uses:{artifactsSql:1},why:'reads the dataset with its leader'},

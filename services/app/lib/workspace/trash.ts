@@ -24,7 +24,7 @@ import { artifactQuery } from '@/lib/artifacts/table';
 import { LIVE_ARTIFACT_SQL, ownerPredicate } from '@/lib/artifact-access';
 import type { AccessActor } from '@/lib/accounts';
 import { getDb, actorSubject, emit } from '@/lib/platform';
-import { FollowsLeader, rerootArtifact, restoreTrashedSubtree, servableDocument, trashSubtree } from '@/lib/artifacts';
+import { FollowsLeader, TRASH_STAMP_SQL, rerootArtifact, restoreTrashedSubtree, servableDocument, trashSubtree } from '@/lib/artifacts';
 import { notifyParent, parentOf } from '@/lib/artifacts';
 import { endQueryApprovals } from '@/lib/query-approvals';
 import { dropKeptReads } from '@/lib/query-results';
@@ -114,15 +114,15 @@ export async function restoreArtifactFor(actor: AccessActor, id: string): Promis
     if (row.leader_id && row.leader_trashed) throw new FollowsLeader({ id: row.leader_id, title: row.leader_title });
     const documents = await artifactQuery<{ format: string; version: number; meta: unknown; source: string | null; document: unknown }>(tx,
       `SELECT format, version, meta, source, document FROM artifacts
-        WHERE (id = $1 OR ((ancestor_ids @> ARRAY[$1] OR leader_id IN (SELECT st.id FROM artifacts st WHERE st.id = $1 OR st.ancestor_ids @> ARRAY[$1])) AND deleted_at = $3))
+        WHERE (id = $1 OR ((ancestor_ids @> ARRAY[$1] OR leader_id IN (SELECT st.id FROM artifacts st WHERE st.id = $1 OR st.ancestor_ids @> ARRAY[$1])) AND deleted_at = ${TRASH_STAMP_SQL}))
           AND format = 'html' AND deleted_at IS NOT NULL AND (${scope.where('$2')})`,
-      [id, scope.val, row.deleted_at],
+      [id, scope.val],
     );
     documents.rows.forEach((document) => servableDocument(document));
     // A deleted owning group cannot be resurrected by trash restore (its liveness, read at decision time).
     const groups=(await tx.query<{group_id:string}>('SELECT DISTINCT group_id FROM artifacts WHERE (id=$1 OR ancestor_ids @> ARRAY[$1]) AND group_id IS NOT NULL ORDER BY group_id',[id])).rows;
     for(const group of groups)if(!(await tx.query('SELECT id FROM groups WHERE id=$1 AND deleted_at IS NULL',[group.group_id])).rows.length)return null;
-    await restoreTrashedSubtree(tx, actor, id, row.deleted_at);
+    await restoreTrashedSubtree(tx, actor, id);
     const trail = row.ancestor_ids ?? [];
     if (!trail.length) return trail;
     // A trail is only a placement while every id in it is still there to hold

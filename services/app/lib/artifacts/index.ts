@@ -52,7 +52,7 @@ export { MembershipError, changeMembership, invitePeople, membershipState, menti
 export { accountProfile, updateAccountProfile } from './membership/account-profile';
 export { PARENT_REFUSED, isParentRefusal, notifyParent, listedFolderChild, parentOf, resolveParent, selectChildren } from './placement';
 /** The trash's writes, for lib/workspace's delete and restore. */
-export { rerootArtifact, restoreTrashedSubtree, trashSubtree } from './trash';
+export { TRASH_STAMP_SQL, rerootArtifact, restoreTrashedSubtree, trashSubtree } from './trash';
 /** FOLLOWS: the one writer of `leader_id` on an existing row, and the leader's followers (lib/artifact-access leader). */
 export { FollowRefused, FollowsLeader, followersOf, followsLeaderBody, setLeader } from './follows';
 /** FOLLOWS for older work: the operator migrations' row steps (./follows-migration; planned by lib/publish and scripts). */
