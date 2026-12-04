@@ -484,7 +484,7 @@ async function lockArtifactWrite(tx: Queryable, actor: AccessActor, id: string, 
              ancestor_ids=COALESCE($10::text[],ancestor_ids), access=COALESCE($11,access), link_role=COALESCE($14,link_role),
              sharing_revision=sharing_revision+CASE WHEN (COALESCE($9,visibility),COALESCE($11,access),COALESCE($14,link_role)) IS DISTINCT FROM (visibility,access,link_role) THEN 1 ELSE 0 END,
              ${headBumpSql('$8', '$12', '$13', '$16')}
-         WHERE id=$1 AND ${scope.where('$2')} RETURNING *`,
+         WHERE id=$1 AND ${scope.where('$2')} RETURNING *, ${LEADER_ACCESS_SQL}`,
         [id, scope.val, content.format, content.source, JSON.stringify(withWebAssets(content.format, htmlShape??content.source, content.meta)),
           content.title !== undefined ? content.title : current.title,
           content.description !== undefined ? content.description : current.description,
@@ -1047,7 +1047,7 @@ export async function setMetadataFor(actor: AccessActor, id: string, patch: Meta
     const updated = (await artifactQuery<ArtifactRow>(tx,`UPDATE artifacts SET title=$3,description=$4,meta=$5::jsonb,
       visibility=$6,access=$7,ancestor_ids=$8::text[],link_role=$9,updated_at=now(),actor_user_id=$10,actor_token_id=$11,actor_group_id=$12::text,
       sharing_revision=sharing_revision+CASE WHEN ($6,$7,$9) IS DISTINCT FROM (visibility,access,link_role) THEN 1 ELSE 0 END
-      WHERE id=$1 AND ${scope.where('$2')} RETURNING *,${openAnnotationsSql('artifacts.id')} AS open_annotations`, [id,scope.val,
+      WHERE id=$1 AND ${scope.where('$2')} RETURNING *,${LEADER_ACCESS_SQL},${openAnnotationsSql('artifacts.id')} AS open_annotations`, [id,scope.val,
       patch.title === undefined ? current.title : patch.title?.trim() ?? null,
       patch.description === undefined ? current.description : patch.description,
       JSON.stringify(meta),patch.visibility ?? current.visibility,patch.access ?? current.access,
@@ -1057,7 +1057,7 @@ export async function setMetadataFor(actor: AccessActor, id: string, patch: Meta
     else updated.shares=(await tx.query<ShareEntry>('SELECT email,role FROM artifact_shares WHERE artifact_id=$1 ORDER BY email',[id])).rows;
     if(policy!==undefined){
      const changed=await tx.query<{dataset_policy:DatasetPermissions|null;policy_revision:number}>(`WITH changed AS (
-      UPDATE artifacts SET dataset_policy=$2::jsonb,policy_revision=policy_revision+1 WHERE id=$1 RETURNING *
+      UPDATE artifacts SET dataset_policy=$2::jsonb,policy_revision=policy_revision+1 WHERE id=$1 RETURNING *, ${LEADER_ACCESS_SQL}
      ), audit AS (
       INSERT INTO dataset_policy_audit(dataset_id,revision,policy,actor_user_id,actor_token_id,actor_group_id)
       SELECT id,policy_revision,dataset_policy,$3,$4,$5::text FROM changed

@@ -52,14 +52,14 @@ export async function transferArtifact(actor:AccessActor,id:string,destination:A
    updated.push(...(await tx.query<ArtifactRow>(`UPDATE artifacts SET group_id=$2,user_id=$3,
     creator_user_id=COALESCE(creator_user_id,user_id),ancestor_ids=ancestor_ids[$4:cardinality(ancestor_ids)],updated_at=now(),
     sharing_revision=sharing_revision+1,policy_revision=policy_revision+1
-    WHERE id=ANY($1::text[]) RETURNING *`,[subtree,groupId,userId,root.ancestor_ids.length+1])).rows);
+    WHERE id=ANY($1::text[]) RETURNING *, ${LEADER_ACCESS_SQL}`,[subtree,groupId,userId,root.ancestor_ids.length+1])).rows);
   }
   // A moved leader carries its followers (rule 0: their owner is its owner): their stored owner moves too, so stopping
   // following later never hands one back to the previous owner. Placement stays their own.
   const movedIds=updated.map(row=>row.id);
   updated.push(...(await tx.query<ArtifactRow>(`UPDATE artifacts SET group_id=$2,user_id=$3,creator_user_id=COALESCE(creator_user_id,user_id),updated_at=now(),
     sharing_revision=sharing_revision+1,policy_revision=policy_revision+1
-    WHERE leader_id=ANY($1::text[]) AND NOT (id=ANY($1::text[])) RETURNING *`,[movedIds,groupId,userId])).rows);
+    WHERE leader_id=ANY($1::text[]) AND NOT (id=ANY($1::text[])) RETURNING *, ${LEADER_ACCESS_SQL}`,[movedIds,groupId,userId])).rows);
   changed=updated;
   // An approved query runs as the group that owned the page when it was approved: another owner ends it.
   await endQueryApprovals(tx,actor,updated.filter(row=>row.format==='html').map(row=>row.id),'moved');

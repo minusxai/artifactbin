@@ -111,14 +111,14 @@ export async function forkArtifact(
   const retired = unservable(source);
   if (retired) return reply({ error: retired.code, message: retired.message }, retired.status);
   const publicationOwner:TokenHoldingActor=destination.type==='group'?{...identityForUser(null,creator.tokenId),groupId:destination.id}:creator;
-  const copied = textFilesOf(source);
+  const copied = filesOf(source);
   if(await artifactQuotaExceeded(actor.tokenId,1+copied.length))return reply({error:'quota_exceeded'},403);
   let input = await forkInput(publicationOwner, source, overrides);
   if (input instanceof Reply) return input;
-  let reservedId: string | undefined;
-  if (input.format === 'html' && receiptsOf(source.meta).some((receipt) => receipt.kind === 'asset')) ({ input, reservedId } = await forkPublication(creator, source, input, copied));
+  let reservedId: string | undefined, adopt: string[] = [];
+  if (input.format === 'html' && receiptsOf(source.meta).some((receipt) => receipt.kind === 'asset')) ({ input, reservedId, adopt } = await forkPublication(creator, source, input, copied));
   let row: ArtifactRow;
-  try { row = await createArtifact(creator.tokenId, creator.userId, input, { acting: creator.acting, forkedFrom: source.id, linkRole: source.link_role, ...(reservedId ? { reservedId } : {}), ...(source.format==='dataset'?{datasetPolicy:{policy:source.dataset_policy??null,revision:source.policy_revision??0}}:{}) }); }
+  try { row = await createArtifact(creator.tokenId, creator.userId, input, { acting: creator.acting, forkedFrom: source.id, linkRole: source.link_role, ...(reservedId ? { reservedId } : {}), ...(adopt.length ? { adopt } : {}), ...(source.format==='dataset'?{datasetPolicy:{policy:source.dataset_policy??null,revision:source.policy_revision??0}}:{}) }); }
   catch (error) { if(error instanceof LiveRegionRefusal)return reply({error:error.code,details:error.details},409); throw error; }
   // Against the SOURCE: "this was forked" is a fact about the original, and the
   // forker is who did it. Never inside a transaction (PGLite deadlock).
@@ -130,46 +130,56 @@ const receiptsOf = (meta: unknown): BundleReceipt[] => {
   const receipts = (meta as { htmlPublicationDependencies?: unknown } | null)?.htmlPublicationDependencies;
   return Array.isArray(receipts) ? receipts as BundleReceipt[] : [];
 };
-/** A published page's text files (CSS, JS), which name their page's door and so are copied for a fork. */
-const textFilesOf = (source: ArtifactRow): BundleReceipt[] => source.format === 'html'
-  ? receiptsOf(source.meta).filter((receipt) => receipt.kind === 'asset' && /^\d+$/.test(receipt.revision) && REWRITTEN_TYPES.includes(fileContentType(receipt.path) ?? ''))
+/** A published page's files (images, PDFs, CSS, JS, any file), each copied for a fork as the copy's own follower. */
+const filesOf = (source: ArtifactRow): BundleReceipt[] => source.format === 'html'
+  ? receiptsOf(source.meta).filter((receipt) => receipt.kind === 'asset' && /^\d+$/.test(receipt.revision))
   : [];
 
 /**
  * A FORK'S FILES, ITS OWN. A published page names its files at its own door (`/a/<page>/assets?dependency=&revision=`),
  * and its text files (CSS, JS) name their siblings there too, so the copy would load everything through the original's
- * door, which its readers may not reach. The copy gets an id now, and:
- *  - each text file the original's owner may still read is stored again, owned like the copy, its links pointed at the
- *    copy (lib/html-publication-bundle readdressPublicationLinks), recorded as the copy's own (`page`);
- *  - every other file (an image, a PDF) is still the original's, read through the copy's door (which asks that the
- *    copy's owner may read it);
+ * door, which its readers may not reach. The copy gets an id now, and every file the original's owner may still read
+ * is copied, owned like the copy, recorded as the copy's own (`page`), and made the copy's private FOLLOWER as the copy
+ * is created (lib/artifacts follows: rule 6, a second page that needs the same bytes gets its own follower):
+ *  - a text file is stored again with its links pointed at the copy (lib/html-publication-bundle readdressPublicationLinks);
+ *  - any other file (an image, a PDF) is a new row naming the SAME stored object (no put: the sweep keeps an object
+ *    while any row names its key, lib/object-store);
  *  - the page's own links are pointed at the copy.
  * The copies are written before the page: a page that then fails to write leaves them, owned by the forker.
  */
-async function forkPublication(creator: TokenHoldingActor, source: ArtifactRow, input: ArtifactInput, texts: readonly BundleReceipt[]): Promise<{ input: ArtifactInput; reservedId: string }> {
+async function forkPublication(creator: TokenHoldingActor, source: ArtifactRow, input: ArtifactInput, files: readonly BundleReceipt[]): Promise<{ input: ArtifactInput; reservedId: string; adopt: string[] }> {
   const reserved = await reserveIds(creator, createHash('sha256').update('fork_' + randomUUID()).digest('hex'));
   const forkId = reserved[99]!;
   const owner = writerFor(source);
-  const stored = new Map<string, { receipt: BundleReceipt; text: string; contentType: string }>();
-  for (const receipt of texts) {
+  const stored = new Map<string, { receipt: BundleReceipt; format: ArtifactRow['format']; meta: Record<string, unknown>; text: string | null; contentType: string | null }>();
+  for (const receipt of files) {
+    if (stored.has(receipt.id + '@' + receipt.revision)) continue;
     const file = await getArtifactById(receipt.id);
     if (!file || !['file', 'image', 'pdf'].includes(file.format) || !(ownsArtifact(file, owner) || await canReadArtifact(file, owner))) continue;
     const meta = String(file.version) === receipt.revision ? file.meta
       : (await (await getDb()).query<{ meta: Record<string, unknown> }>('SELECT meta FROM artifact_versions WHERE artifact_id = $1 AND version = $2', [file.id, Number(receipt.revision)])).rows[0]?.meta;
     const key = (meta as { objectKey?: unknown } | undefined)?.objectKey;
-    if (typeof key !== 'string') continue;
-    stored.set(receipt.id + '@' + receipt.revision, { receipt, text: (await objectStore().get(key)).toString('utf8'), contentType: fileContentType(receipt.path)! });
+    if (typeof key !== 'string' || !meta) continue;
+    const contentType = fileContentType(receipt.path) ?? null;
+    const text = contentType && REWRITTEN_TYPES.includes(contentType) ? (await objectStore().get(key)).toString('utf8') : null;
+    stored.set(receipt.id + '@' + receipt.revision, { receipt, format: file.format, meta, text, contentType });
   }
-  const renames = new Map([...stored.keys()].map((key, index) => [key, { id: reserved[index]!, revision: '1' }]));
-  for (const [key, { receipt, text, contentType }] of stored) {
+  // One reservation is 100 ids (the last is the copy's own): a page with more files reserves again.
+  const ids = reserved.slice(0, 99);
+  for (let batch = 1; ids.length < stored.size; batch++) ids.push(...await reserveIds(creator, createHash('sha256').update(`fork_${forkId}_${batch}`).digest('hex')));
+  const renames = new Map([...stored.keys()].map((key, index) => [key, { id: ids[index]!, revision: '1' }]));
+  for (const [key, { receipt, format, meta, text, contentType }] of stored) {
     const name = receipt.path.split('/').at(-1)!;
-    const content = await storeFileContent(Buffer.from(readdressPublicationLinks(text, forkId, contentType, renames)), contentType, name);
-    if (content instanceof Reply) throw new Error(`fork file ${receipt.path}: ${JSON.stringify(content.body)}`);
-    const { derivedTitle: _title, ...file } = content;
-    await createArtifact(creator.tokenId, creator.userId, {
-      ...file, title: name, description: null, visibility: input.visibility,
-      ...(input.destination ? { destination: input.destination } : {}), ...(input.ancestor_ids ? { ancestor_ids: input.ancestor_ids } : {}),
-    }, { reservedId: renames.get(key)!.id, acting: creator.acting });
+    const placed = { description: null, title: name, visibility: input.visibility, ...(input.destination ? { destination: input.destination } : {}), ...(input.ancestor_ids ? { ancestor_ids: input.ancestor_ids } : {}) };
+    if (text !== null && contentType) {
+      const content = await storeFileContent(Buffer.from(readdressPublicationLinks(text, forkId, contentType, renames)), contentType, name);
+      if (content instanceof Reply) throw new Error(`fork file ${receipt.path}: ${JSON.stringify(content.body)}`);
+      const { derivedTitle: _title, ...file } = content;
+      await createArtifact(creator.tokenId, creator.userId, { ...file, ...placed }, { reservedId: renames.get(key)!.id, acting: creator.acting });
+    } else {
+      // The same bytes, a row of the copy's own naming them (rule 6).
+      await createArtifact(creator.tokenId, creator.userId, { format, source: null, meta: { ...meta }, ...placed }, { reservedId: renames.get(key)!.id, acting: creator.acting });
+    }
   }
   const receipts = receiptsOf(input.meta).map(({ page: _page, ...receipt }) => {
     const renamed = renames.get(receipt.id + '@' + receipt.revision);
@@ -177,6 +187,7 @@ async function forkPublication(creator: TokenHoldingActor, source: ArtifactRow, 
   });
   return {
     reservedId: forkId,
+    adopt: [...renames.values()].map((renamed) => renamed.id),
     input: { ...input, source: readdressPublicationLinks(input.source ?? '', forkId, 'text/html', renames), meta: { ...input.meta, htmlPublicationDependencies: receipts } },
   };
 }

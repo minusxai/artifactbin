@@ -110,7 +110,10 @@ describe('text stored for another page',()=>{
   const receipts=(await db.query<{meta:{htmlPublicationDependencies:Receipt[]}}>('SELECT meta FROM artifacts WHERE id=$1',[copy.id])).rows[0]!.meta.htmlPublicationDependencies;
   const forkFile=(path:string)=>receipts.find(entry=>entry.path===path)!;
   expect(forkFile('main.js').id).not.toBe(by(source,'main.js').id);expect(forkFile('main.js').page).toBe(copy.id);
-  expect(forkFile('logo.svg').id).toBe(by(source,'logo.svg').id);
+  // Every file is the fork's own (lib/artifacts follows, rule 6): the image too, a new row naming the same stored bytes.
+  expect(forkFile('logo.svg').id).not.toBe(by(source,'logo.svg').id);expect(forkFile('logo.svg').page).toBe(copy.id);
+  const objectKey=async(id:string)=>(await db.query<{meta:{objectKey:string}}>('SELECT meta FROM artifacts WHERE id=$1',[id])).rows[0]!.meta.objectKey;
+  expect(await objectKey(forkFile('logo.svg').id)).toBe(await objectKey(by(source,'logo.svg').id));
   const main=await serve(me.actor,copy.id,forkFile('main.js'));
   expect(main!.headers.get('cache-control')).toBe(YEAR);
   expect(await main!.text()).toBe(`import {draw} from "/a/${copy.id}/assets?dependency=${forkFile('chart.js').id}&revision=1";draw();`);
