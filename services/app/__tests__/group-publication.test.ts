@@ -23,8 +23,8 @@ async function account(name:string){
  const user=await createUser({email:`mxmx_test_group_publication_${name}@example.com`});
  const token=await mintAccountToken(name,user.id);return{user,token:token.token};
 }
-async function create(token:string,json:Record<string,unknown>){
- const response=await publish(request('/api/artifacts',{method:'POST',token,json}));
+async function create(token:string,json:Record<string,unknown>,headers?:Record<string,string>){
+ const response=await publish(request('/api/artifacts',{method:'POST',token,json,...(headers?{headers}:{})}));
  return{status:response.status,body:await response.json() as {id?:string;error?:string;version?:number;state?:string}};
 }
 async function owner(id:string|undefined){
@@ -154,6 +154,21 @@ describe('publication uses shared account destination through the real HTTP hand
   const groupFile=await create(a.token,{leader_id:grouped.body.id,file:{filename:'g.txt',contentType:'text/plain',base64:Buffer.from('g').toString('base64')}});
   expect(groupFile.status,JSON.stringify(groupFile.body)).toBe(201);
   expect(await owner(groupFile.body.id)).toMatchObject({group_id:subgroup.id});
+ });
+ it('publishes a follower page\'s own bundle files under its leader\'s owner in a company deployment',async()=>{
+  const a=await account('company-bundle-owner'),b=await account('company-bundle-member');
+  overrideConfig({}, {APP__DEPLOYMENT_MODE:'company',APP__DEPLOYMENT_OWNER_EMAIL:a.user.email!,AUTH__ALLOWED_EMAIL_PATTERNS:'*@example.com',AUTH__INVITE_ONLY:'false'});
+  expect(await admitDeploymentIdentity({userId:a.user.id,email:a.user.email!,emailVerified:true})).toBe(true);
+  const root=await createGroup(a.user.id,{handle:'bundle_root',name:'Company root'});
+  await setupDeployment(a.user.id,root.id);
+  expect(await admitDeploymentIdentity({userId:b.user.id,email:b.user.email!,emailVerified:true})).toBe(true);
+  // A shared chat: the member's own page leads; an inline page it showed follows it and carries its CSV.
+  const lead=await create(b.token,{html:nativeHtml('<p>Shared chat</p>'),visibility:'unlisted',destination:{type:'personal'}});
+  expect(lead.status,JSON.stringify(lead.body)).toBe(201);
+  const html=`<!doctype html><html><head><link rel="af-dataset" data-af-name="sales" href="./sales.csv"></head><body><p>Sales</p></body></html>`;
+  const inline=await create(b.token,{leader_id:lead.body.id,html,publicationBundle:{entryPath:'sales.html',files:[{path:'sales.csv',contentType:'text/csv',base64:Buffer.from('q,s\nQ1,1\n').toString('base64')}]}},{'Idempotency-Key':'company_bundle_follower_key_0001'});
+  expect(inline.status,JSON.stringify(inline.body)).toBe(201);
+  expect(await owner(inline.body.id)).toMatchObject({user_id:b.user.id,group_id:null});
  });
  it('requires root Admin authority to widen a page group share and allows removing legacy shares',async()=>{
   const admin=await account('share-admin'),member=await account('share-member');

@@ -99,7 +99,7 @@ const REVIEWED:Record<string,{uses:Uses;why:string}>={
  'lib/platform/schema.ts':{uses:{visibility:2,link_role:1,leader_id:3},why:'declares the columns'},
  'lib/publish/publish/bundle.ts':{uses:{visibility:2,leader_id:1},why:'bundle files are created as followers of an existing page, or take the new page\'s access until it adopts them'},
  'lib/publish/publish/fork.ts':{uses:{visibility:6,link_role:1,writerFor:1,holdsCreatingToken:1},why:'see lib/publish fork: the copy is a leader; its files are its followers'},
- 'lib/publish/publish/requests.ts':{uses:{visibility:26,link_role:1,writerFor:4,leader_id:4},why:'create with leader_id (private, under the leader\'s owner: the leader row\'s own owner is its destination, a leader never follows); a new page adopts its bundle files; refusals by name'},
+ 'lib/publish/publish/requests.ts':{uses:{visibility:26,link_role:1,writerFor:4,leader_id:7},why:'create with leader_id (private, under the leader\'s owner: the leader row\'s own owner is its destination and its bundle files\' destination, a leader never follows); a new page adopts its bundle files; refusals by name'},
  'lib/publish/publish/split-files.ts':{uses:{writerFor:1,leader_id:2},why:'plans the split: a file that follows a leader is never split; ids are reserved in the page owner\'s namespace (writerFor through accessOf)'},
  'lib/publish/realtime/dataset-marks.ts':{uses:{visibility:2,link_role:2,artifactsSql:2,leader_id:2},why:'a dataset\'s mark includes its leader\'s access'},
  'lib/query-approvals/index.ts':{uses:{visibility:5,link_role:5,artifactsSql:6},why:'approvals key on a page\'s stored group; audience changes on a follower are refused before they reach it'},
