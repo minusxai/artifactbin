@@ -328,7 +328,12 @@ export async function createArtifactFromBody(body:Record<string,unknown>,actor:P
  const memberBundle=typeof body.html==='string' && bundleDestination?.type==='group'
    && body.shares===undefined && (body.linkRole===undefined || body.linkRole==='viewer')
    && (body.visibility===undefined || ['private','unlisted','public'].includes(String(body.visibility)));
- const bundled=await preparePublicationBundle(body,actor,base,keys,(dependency,dependencyKeys)=>createArtifactFromBodyPrepared(dependency,actor,base,dependencyKeys,{bundleDependency:memberBundle}),(dependencyId,input,key)=>updateBundleDependency(actor,base,dependencyId,input,key),undefined,options.page);
+ // A follower page names no destination of its own (its leader owns its access), so the files its bundle writes go where
+ // the leader's owner is, as the page itself does (createArtifactFromBodyPrepared): never the account's preference or
+ // the deployment default, which a company deployment refuses (its top-level group holds no pages).
+ const leaderOwner=typeof body.leader_id==='string'&&ID_RE.test(body.leader_id)?await getArtifactById(body.leader_id):null;
+ const dependencyDestination=leaderOwner&&!leaderOwner.deleted_at?(leaderOwner.group_id?{type:'group' as const,id:leaderOwner.group_id}:{type:'personal' as const}):null;
+ const bundled=await preparePublicationBundle(body,actor,base,keys,(dependency,dependencyKeys)=>createArtifactFromBodyPrepared(dependencyDestination&&dependency.destination===undefined?{...dependency,destination:dependencyDestination}:dependency,actor,base,dependencyKeys,{bundleDependency:memberBundle||!!dependencyDestination}),(dependencyId,input,key)=>updateBundleDependency(actor,base,dependencyId,input,key),undefined,options.page);
  if(bundled instanceof Reply)return bundled;
 
  // The files this bundle wrote for the new page (its receipts name it) become the page's private followers as it is created.
