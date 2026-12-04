@@ -111,7 +111,8 @@ const EMBED_DOORS = ['events', 'events/frame', 'story', 'assets', 'resolve', 'cs
 
 /**
  * THE GUEST EMBED'S REFUSAL: a document nobody may read, a missing one or one that is not a page, as one body. It says so
- * to the embedding component (lib/html-components embed), which draws its card; it names nothing of the document.
+ * to the embedding component (lib/html-components embed), which draws its card; it names nothing of the document. It is a
+ * 200: the card is the embed working as meant, so a page check reading the embedding page's loads sees no failed one.
  */
 const EMBED_REFUSAL_SCRIPT = "parent.postMessage({type:'af-embed',state:'unavailable'},'*')";
 const EMBED_REFUSAL = `<!doctype html><meta charset="utf-8"><title>Not available</title><p>This page is not available here.</p><script>${EMBED_REFUSAL_SCRIPT}</script>`;
@@ -244,8 +245,8 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
     attachActor(guestRequest, ANONYMOUS);
     return markPagesRequest(guestRequest, { id: address.id, self: pagesAddressOrigin(address, site), site, carried: {}, acting: null, embedded: true });
   };
-  const embedRefusal = (): Response => new Response(EMBED_REFUSAL, { status: 404, headers: {
-    ...NO_STORE, 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+  const embedRefusal = (): Response => new Response(EMBED_REFUSAL, { status: 200, headers: {
+    ...NO_STORE, 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex',
     'content-security-policy': `default-src 'none'; script-src ${EMBED_REFUSAL_HASH}; base-uri 'none'; form-action 'none'; frame-ancestors ${site.app} ${pagesWildcard}`,
   } });
   /** Whatever a handler set, no cookie leaves a guest origin. */

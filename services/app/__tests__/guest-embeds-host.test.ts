@@ -80,7 +80,8 @@ describe('the guest embed origin', () => {
     const app = framing();
     for (const id of [w.secret, 'Nope1234']) {
       const res = await app.request(`${pagesEmbedOriginFor(id, site)}/`);
-      expect(res.status, id).toBe(404);
+      // The card is the embed working as meant: no failed load for a page check to report.
+      expect(res.status, id).toBe(200);
       const html = await res.text();
       expect(html).not.toContain('Private embedded body');
       expect(html).toContain("type:'af-embed',state:'unavailable'");
@@ -101,7 +102,7 @@ describe('the guest embed origin', () => {
     // Even if the browser sent that cookie here (it never does: it is host-only), the embed is nobody's.
     for (const path of ['/', `/?_pt=-`, `/?_pt=${cookie}`]) {
       const res = await app.request(`${pagesEmbedOriginFor(w.secret, site)}${path}`, { headers: { cookie: `${COOKIE}=${cookie}` } });
-      expect(res.status, path).toBe(404);
+      expect(await res.text(), path).not.toContain('Private embedded body');
       expect(res.headers.get('set-cookie'), path).toBeNull();
     }
     expect((await pagesSessionOf(cookie, Date.now(), w.secret))?.actor.userId).toBe(w.user.id);
@@ -115,7 +116,7 @@ describe('the guest embed origin', () => {
     const app = framing();
     const ticket = (await issuePagesTicket(w.actor as never, {}, Date.now(), { artifactId: w.secret, origin: pagesOriginFor(w.secret, site) }))!;
     const embed = await app.request(`${pagesEmbedOriginFor(w.secret, site)}/?_pt=${ticket}`);
-    expect(embed.status).toBe(404);
+    expect(await embed.text()).not.toContain('Private embedded body');
     expect(embed.headers.get('set-cookie')).toBeNull();
     const own = await app.request(`${pagesOriginFor(w.secret, site)}/?_pt=${ticket}`);
     expect(own.status).toBe(200);
