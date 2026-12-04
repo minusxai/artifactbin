@@ -106,9 +106,16 @@ async function signedOut(browser, engine) {
     check(!(await Promise.all(page.frames().map((f) => f.evaluate(() => document.body?.textContent ?? '').catch(() => '')))).some((text) => text.includes('PRIVATE-C-BODY')), `${engine}: nothing of the private page reaches any frame`);
     const depth = inside.locator('#inner');
     check(await depth.getAttribute('data-state') === 'card' && await depth.locator('iframe').count() === 0, `${engine}: inside an embed, af-embed is a card (depth one)`);
-    const fit = await frame.evaluate(() => document.querySelector('#shown iframe').getBoundingClientRect().height);
-    const content = await inside.evaluate(() => Math.max(document.documentElement.getBoundingClientRect().height, document.body.scrollHeight));
-    check(fit > 900 && Math.abs(fit - content) <= 2, `${engine}: the frame fits the embedded page's height (${fit} for ${content})`);
+    // The page writes its result and marks itself done in one step; the new height then crosses to the host page as a
+    // message, so the frame follows a moment later (WebKit is slowest). Wait for it to settle, up to 5 s.
+    const fitted = async () => {
+      const content = await inside.evaluate(() => Math.max(document.documentElement.getBoundingClientRect().height, document.body.scrollHeight));
+      const fit = await frame.evaluate(() => document.querySelector('#shown iframe').getBoundingClientRect().height);
+      return { fit, content, ok: fit > 900 && Math.abs(fit - content) <= 2 };
+    };
+    let sized = await fitted();
+    for (const until = Date.now() + 5_000; !sized.ok && Date.now() < until;) { await page.waitForTimeout(100); sized = await fitted(); }
+    check(sized.ok, `${engine}: the frame fits the embedded page's height (${sized.fit} for ${sized.content})`);
     const below = frame.locator('#below');
     check.note(`${engine}: before scrolling, the embed below the fold is ${await below.getAttribute('data-state')}`);
     await below.scrollIntoViewIfNeeded();

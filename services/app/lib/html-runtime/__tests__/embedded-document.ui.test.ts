@@ -34,17 +34,6 @@ it('tells the embedding page its height once per new value, never more than 2000
   expect(sizes().at(-1)).toEqual({ type: 'af-embed', state: 'ready', height: 20000 });
 });
 
-it('never scrolls inside its frame below the cap, so a scrollbar cannot narrow it and change its height', () => {
-  const e = embedded(); stops.push(e.stop);
-  const root = e.doc.documentElement;
-  e.height(640); e.target.dispatchEvent(new Event('load'));
-  expect(root.style.overflow).toBe('hidden');
-  e.height(50_000); e.target.dispatchEvent(new Event('load'));
-  expect(root.style.overflow).toBe('');
-  e.height(700); e.target.dispatchEvent(new Event('load'));
-  expect(root.style.overflow).toBe('hidden');
-});
-
 it('takes the colour mode from its parent alone, and only light or dark', () => {
   const e = embedded(); stops.push(e.stop);
   const root = e.doc.documentElement;

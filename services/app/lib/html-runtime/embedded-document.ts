@@ -2,8 +2,7 @@
  * THE EMBEDDED HALF OF `<af-embed>` (lib/html-components embed): what the core starts in a document served at its guest
  * embed origin (contract `embedded`, server/pages-host), before any author script runs.
  *
- *  · The document's height goes to the page embedding it, once per new value and at most 20000 px (below which the
- *    document never shows a scrollbar of its own), as
+ *  · The document's height goes to the page embedding it, once per new value and at most 20000 px, as
  *    `{type:'af-embed', state:'ready', height}` to any origin: it is what anyone with the link sees, and the embedding
  *    component reads only that number from this frame's window and origin.
  *  · The embedding page's colour mode (`{type:'af-embed-mode', mode}` from the parent) is taken as the reader's choice, as
@@ -23,12 +22,7 @@ export function startEmbeddedDocument(win: Window, appOrigin: string): () => voi
   const post = (message: unknown) => { try { parent.postMessage(message, '*'); } catch { /* the page went away */ } };
   let height = -1;
   const size = () => {
-    const whole = Math.ceil(Math.max(root.getBoundingClientRect().height, doc.body?.scrollHeight ?? 0));
-    // The frame takes the document's height, so below the cap the document never scrolls in it: a classic scrollbar
-    // (WebKit and Chromium on Linux) would narrow the document, change its height, and the frame and the document would
-    // chase each other and stop at a height that is not the document's. Past the cap it scrolls as any page does.
-    root.style.overflow = whole > MAX_HEIGHT ? '' : 'hidden';
-    const next = Math.min(MAX_HEIGHT, whole);
+    const next = Math.min(MAX_HEIGHT, Math.ceil(Math.max(root.getBoundingClientRect().height, doc.body?.scrollHeight ?? 0)));
     if (next !== height) post({ type: 'af-embed', state: 'ready', height: height = next });
   };
   const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(size) : null;
