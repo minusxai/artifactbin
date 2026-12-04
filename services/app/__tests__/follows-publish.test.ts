@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { POST as create } from '@/app/api/artifacts/route';
 import { PUT as update } from '@/app/api/artifacts/[id]/route';
 import { GET as asset } from '@/app/a/[id]/assets/route';
+import { POST as sqlPost } from '@/app/api/artifacts/[id]/sql/route';
 import { artifactState, getArtifactById, updateSharingFor } from '@/lib/artifacts';
 import { forkArtifact } from '@/lib/publish';
 import { identityForUser } from '@/lib/accounts';
@@ -50,6 +51,11 @@ describe('publishing a page\'s bundle', () => {
     await updateSharingFor(identityForUser(owner.userId, null), saved.id, { visibility: 'private' });
     expect(await served(saved.id, pic)).toBe(404);
     expect(await served(saved.id, pic, owner.token)).toBe(200);
+    // The dataset the bundle wrote follows the page and is written through the page's SQL door, as before.
+    const items = saved.dependencyReceipts.find((receipt) => receipt.path === 'items.csv')!;
+    const wrote = await sqlPost(request(`/api/artifacts/${saved.id}/sql`, { method: 'POST', token: owner.token, json: { sql: "insert into items (title) values ('after')", revision: '1' } }), params(saved.id));
+    expect(wrote.status, await wrote.clone().text()).toBe(200);
+    expect((await getArtifactById(items.id))!.version).toBeGreaterThan(Number(items.revision));
   });
 
   it('a republish keeps its followers and creates a new file as a follower directly', async () => {
