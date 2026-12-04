@@ -67,7 +67,8 @@ export async function eraseTestUser(testUserId: string): Promise<TestUserErased>
     );
     if (!user.rows.length) return { erased: false, artifacts: 0, sessions };
     picture = user.rows[0]!.image_key;
-    const owned = await tx.query<{ id: string }>('SELECT id FROM artifacts WHERE user_id = $1', [testUserId]);
+    // What it stored, and the followers of what it stored (lib/artifact-access leader): theirs through their leader.
+    const owned = await tx.query<{ id: string }>('SELECT id FROM artifacts WHERE user_id = $1 OR leader_id IN (SELECT o.id FROM artifacts o WHERE o.user_id = $1)', [testUserId]);
     const ids = owned.rows.map((row) => row.id);
     await expireCommentImagesFor(tx,testUserId,ids);
     await tx.query('DELETE FROM comment_reactions WHERE user_id=$1 OR comment_id IN (SELECT id FROM annotations WHERE author_user_id=$1 OR artifact_id=ANY($2::text[]))',[testUserId,ids]);

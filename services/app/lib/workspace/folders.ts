@@ -8,7 +8,7 @@ import { getDb } from '@/lib/platform';
 import { canRead } from '@artifactbin/contracts/sharing';
 import { effectiveRole } from '@/lib/artifact-access';
 import { type ArtifactRow } from '@/lib/artifacts';
-import { LIVE_ARTIFACT_SQL } from '@/lib/artifact-access';
+import { LIVE_ARTIFACT_SQL, ledColumns } from '@/lib/artifact-access';
 import { ANONYMOUS_ACTOR, type AccessActor } from '@/lib/accounts';
 import { selectChildren } from '@/lib/artifacts';
 import type { ShelfRow } from '@/lib/shelf';
@@ -118,8 +118,8 @@ async function folderHeadFor(
   if (!ids.length) return head;
   const db = await getDb();
   const actor = viewer ?? ANONYMOUS_ACTOR;
-  const r = await db.query<Pick<ArtifactRow, 'id' | 'title' | 'user_id' | 'token_id' | 'visibility' | 'link_role'>>(
-    `SELECT id, title, user_id, group_id, token_id, visibility, link_role FROM artifacts
+  const r = await db.query<Pick<ArtifactRow, 'id' | 'title' | 'user_id' | 'token_id' | 'visibility' | 'link_role' | 'leader_id' | 'leader'>>(
+    `SELECT id, title, user_id, group_id, token_id, visibility, link_role, ${ledColumns()} FROM artifacts
       WHERE id = ANY($1::text[]) AND ${LIVE_ARTIFACT_SQL}`,
     [ids],
   );

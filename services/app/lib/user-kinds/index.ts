@@ -49,10 +49,10 @@ export const isLinkOnlyKind = (kind: UserKind | null): boolean => kind === 'gues
  *
  * The one fact the reach predicates need about a ROW, spelled once so the
  * statement and `lib/capabilities` cannot disagree about what "inside the
- * sandbox" means. `artifacts` is the outer statement's table.
+ * sandbox" means. `row` is the alias of the row whose owner decides (lib/artifact-access: a follower's leader).
  */
-const SANDBOX_ROW_SQL =
-  "EXISTS (SELECT 1 FROM users owner_user WHERE owner_user.id = artifacts.user_id AND owner_user.kind = 'testuser')";
+const SANDBOX_ROW_SQL = (row: string) =>
+  `EXISTS (SELECT 1 FROM users owner_user WHERE owner_user.id = ${row}.user_id AND owner_user.kind = 'testuser')`;
 
 /**
  * Whether an actor reaches a row through SHARES and the LINK at their full
@@ -66,6 +66,6 @@ const SANDBOX_ROW_SQL =
  * had, because a user id without a row is not a state the product produces and
  * refusing it here would be a silent behaviour change on a state nobody has.
  */
-export const ACCOUNT_REACH_SQL = (param: string): string =>
+export const ACCOUNT_REACH_SQL = (param: string, row = 'artifacts'): string =>
   `(NOT EXISTS (SELECT 1 FROM users actor_user WHERE actor_user.id = ${param} AND actor_user.kind <> 'account')
-    OR EXISTS (SELECT 1 FROM users actor_user WHERE actor_user.id = ${param} AND actor_user.kind = 'testuser' AND ${SANDBOX_ROW_SQL}))`;
+    OR EXISTS (SELECT 1 FROM users actor_user WHERE actor_user.id = ${param} AND actor_user.kind = 'testuser' AND ${SANDBOX_ROW_SQL(row)}))`;

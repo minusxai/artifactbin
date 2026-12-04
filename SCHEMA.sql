@@ -771,6 +771,7 @@ CREATE TABLE IF NOT EXISTS app.artifacts (
   forked_from TEXT,
   deleted_at TIMESTAMPTZ,
   actor_group_id TEXT,
+  leader_id TEXT,
   PRIMARY KEY (id)
 );
 
@@ -832,6 +833,8 @@ ALTER TABLE app.artifacts ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
 
 ALTER TABLE app.artifacts ADD COLUMN IF NOT EXISTS actor_group_id TEXT;
 
+ALTER TABLE app.artifacts ADD COLUMN IF NOT EXISTS leader_id TEXT;
+
 DO $$
 BEGIN
   IF EXISTS (
@@ -866,6 +869,8 @@ CREATE INDEX IF NOT EXISTS idx_artifacts_user_slug ON app.artifacts ((rtrim(left
 CREATE INDEX IF NOT EXISTS idx_artifacts_group_slug ON app.artifacts ((rtrim(left(btrim(regexp_replace(lower(coalesce(title, '')), '[^a-z0-9]+', '-', 'g'), '-'), 60), '-')), group_id, created_at) WHERE deleted_at IS NULL AND group_id IS NOT NULL AND title IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_artifacts_site_siblings ON app.artifacts (ancestor_ids, (rtrim(left(btrim(regexp_replace(lower(coalesce(title, '')), '[^a-z0-9]+', '-', 'g'), '-'), 60), '-')), user_id, group_id) WHERE deleted_at IS NULL AND visibility='public' AND format IN ('html','folder') AND title IS NOT NULL;
+
+CREATE INDEX IF NOT EXISTS idx_artifacts_leader ON app.artifacts (leader_id) WHERE leader_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_artifacts_web_assets ON app.artifacts USING gin ((meta->'webAssets'));
 

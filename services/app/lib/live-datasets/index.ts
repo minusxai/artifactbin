@@ -45,7 +45,7 @@ import { liveSource } from '@artifactbin/contracts/sql-source';
 import { ConnectorFailure, colonParameters, connectionSummary, connectorError, connectorList, leadingWords, mapQualifiers, openConnection, parseConnectionConfig, qualifierNames, type NetworkSeams, type OpenConnection } from '@artifactbin/connectors';
 import type { AccessActor } from '@/lib/accounts';
 import { canReadArtifact, getArtifactById, saveLiveDatasetConnection, type LiveConnectionInsert } from '@/lib/artifacts';
-import { lockAuthorization, transactionAccessFacts, type ArtifactRow } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, ledColumns, lockAuthorization, transactionAccessFacts, type ArtifactRow } from '@/lib/artifact-access';
 import { VIEWER_PARAMS, connectorViewer, viewerParams } from '@/lib/connections';
 import { liveConnectionOf, liveQueryRoles } from '@/lib/datasets';
 import { datasetReadAccess, datasetRole, storedPolicy } from '@/lib/dataset-permissions';
@@ -258,8 +258,8 @@ export async function liveConnectionDetails(actor: AccessActor, id: string): Pro
 
 /** The pages (the caller can read) whose head declares queries on dataset `id`, with those queries' names. */
 async function declaringPages(actor: AccessActor, id: string): Promise<Array<{ id: string; title: string | null; queries: string[] }>> {
-  const rows = (await (await getDb()).query<Pick<ArtifactRow, 'id' | 'title' | 'visibility' | 'user_id' | 'link_role' | 'group_id' | 'format' | 'meta'>>(
-    `SELECT id, title, visibility, user_id, link_role, group_id, format, meta FROM artifacts WHERE deleted_at IS NULL AND format = 'html' AND meta->'htmlLinks' @> $1::jsonb ORDER BY updated_at DESC LIMIT 100`,
+  const rows = (await (await getDb()).query<Pick<ArtifactRow, 'id' | 'title' | 'visibility' | 'user_id' | 'link_role' | 'group_id' | 'format' | 'meta' | 'leader_id' | 'leader'>>(
+    `SELECT id, title, visibility, user_id, link_role, group_id, format, meta, ${ledColumns()} FROM artifacts WHERE deleted_at IS NULL AND format = 'html' AND meta->'htmlLinks' @> $1::jsonb ORDER BY updated_at DESC LIMIT 100`,
     [JSON.stringify([{ kind: 'live-dataset', datasetId: id }])])).rows;
   const out: Array<{ id: string; title: string | null; queries: string[] }> = [];
   for (const page of rows) {
@@ -280,7 +280,7 @@ export async function updateLiveConnection(actor: AccessActor, id: string, input
     const summary = await (await getDb()).transaction(async (tx) => {
       // LOCK ORDER (lib/artifact-access locks.ts): the dataset row FOR UPDATE, then the facts the decision reads.
       await lockAuthorization(tx, { write: id });
-      const row = (await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE id = $1 AND deleted_at IS NULL', [id])).rows[0];
+      const row = (await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id = $1 AND deleted_at IS NULL`, [id])).rows[0];
       if (!row || row.format !== 'dataset' || !liveConnectionOf(row.meta)) throw NOT_FOUND();
       const role = await datasetRole(row, actor, { facts: transactionAccessFacts(actor, tx) });
       if (!role) throw NOT_FOUND();

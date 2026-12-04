@@ -24,7 +24,7 @@ import { artifactQuery } from '@/lib/artifacts/table';
 import { LIVE_ARTIFACT_SQL, ownerPredicate } from '@/lib/artifact-access';
 import type { AccessActor } from '@/lib/accounts';
 import { getDb, actorSubject, emit } from '@/lib/platform';
-import { rerootArtifact, restoreTrashedSubtree, servableDocument, trashSubtree } from '@/lib/artifacts';
+import { FollowsLeader, rerootArtifact, restoreTrashedSubtree, servableDocument, trashSubtree } from '@/lib/artifacts';
 import { notifyParent, parentOf } from '@/lib/artifacts';
 import { endQueryApprovals } from '@/lib/query-approvals';
 import { dropKeptReads } from '@/lib/query-results';
@@ -102,16 +102,19 @@ export async function restoreArtifactFor(actor: AccessActor, id: string): Promis
   const db = await getDb();
   const scope = ownerPredicate(actor);
   const placement = await db.transaction(async (tx) => {
-    const found = await tx.query<{ ancestor_ids: string[]; deleted_at: string }>(
-      `SELECT ancestor_ids, deleted_at FROM artifacts
-        WHERE id = $1 AND deleted_at IS NOT NULL AND (${scope.where('$2')})`,
+    const found = await tx.query<{ ancestor_ids: string[]; deleted_at: string; leader_id: string | null; leader_trashed: boolean; leader_title: string | null }>(
+      `SELECT a.ancestor_ids, a.deleted_at, a.leader_id, l.deleted_at IS NOT NULL AS leader_trashed, l.title AS leader_title FROM artifacts a
+        LEFT JOIN artifacts l ON l.id = a.leader_id
+        WHERE a.id = $1 AND a.deleted_at IS NOT NULL AND EXISTS (SELECT 1 FROM artifacts artifacts WHERE artifacts.id = a.id AND (${scope.where('$2')}))`,
       [id, scope.val],
     );
     const row = found.rows[0];
     if (!row) return null;
+    // A follower comes back with its leader, never alone into a trash its access still lives in (rule 4).
+    if (row.leader_id && row.leader_trashed) throw new FollowsLeader({ id: row.leader_id, title: row.leader_title });
     const documents = await artifactQuery<{ format: string; version: number; meta: unknown; source: string | null; document: unknown }>(tx,
       `SELECT format, version, meta, source, document FROM artifacts
-        WHERE (id = $1 OR (ancestor_ids @> ARRAY[$1] AND deleted_at = $3))
+        WHERE (id = $1 OR ((ancestor_ids @> ARRAY[$1] OR leader_id IN (SELECT st.id FROM artifacts st WHERE st.id = $1 OR st.ancestor_ids @> ARRAY[$1])) AND deleted_at = $3))
           AND format = 'html' AND deleted_at IS NOT NULL AND (${scope.where('$2')})`,
       [id, scope.val, row.deleted_at],
     );
@@ -148,15 +151,22 @@ interface TrashEntry {
   format: string;
   version: number;
   deleted_at: string;
+  /** Its followers in the trash with it (lib/artifact-access leader): they come back when it does. */
+  followers: number;
 }
 
 /** The owner's trash, newest first — what the trash page lists. */
 export async function listTrashFor(actor: AccessActor): Promise<TrashEntry[]> {
   const db = await getDb();
   const scope = ownerPredicate(actor);
+  // A follower trashed with its leader is listed under it (`followers`), never beside it: restoring the leader brings
+  // it back. One trashed alone (its leader live) is listed on its own.
   const r = await db.query<TrashEntry>(
-    `SELECT id, title, format, version, deleted_at FROM artifacts
+    `SELECT id, title, format, version, deleted_at,
+            (SELECT count(*)::int FROM artifacts f WHERE f.leader_id = artifacts.id AND f.deleted_at = artifacts.deleted_at) AS followers
+       FROM artifacts
       WHERE deleted_at IS NOT NULL AND (${scope.where('$1')})
+        AND NOT EXISTS (SELECT 1 FROM artifacts l WHERE l.id = artifacts.leader_id AND l.deleted_at IS NOT NULL)
       ORDER BY deleted_at DESC, updated_at DESC LIMIT 200`,
     [scope.val],
   );

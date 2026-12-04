@@ -17,7 +17,7 @@ import {checkedWriteAccess,executePageSql,pageWriteAccess,type PageCommitGuard} 
 import {pageConnectionSql} from '@/lib/connections';
 import {pageLiveDatasetSql} from '@/lib/live-datasets';
 import {namingOwner,pageDeclaredConnectionSql} from './approved-queries';
-import {transactionAccessFacts} from '@/lib/artifact-access';
+import {LEADER_ACCESS_SQL, transactionAccessFacts} from '@/lib/artifact-access';
 import {DatasetError} from '@/lib/datasets';
 import {runWithRequest,SQL_READ_WALL_TIMEOUT_MS} from '@/lib/platform';
 import {readLifetime} from '@/lib/datasets';
@@ -46,7 +46,7 @@ function pageCommitGuard(pageId:string,actor:AccessActor,admitted:ArtifactHeader
   // held FOR SHARE, and each fact the decision reads locks exactly its own rows as it reads them (read-only:
   // transactionAccessFacts never stamps an invitation). A deadlock with another writer aborts this attempt and the
   // whole commit is retried (lib/platform retryOnConflict).
-  const current=(await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=$1 AND deleted_at IS NULL FOR SHARE',[pageId])).rows[0];
+  const current=(await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND deleted_at IS NULL FOR SHARE`,[pageId])).rows[0];
   const holds=!!current&&current.format==='html'&&!accessMoved(admitted,current)&&current.edit_id===admitted.edit_id&&current.version===admitted.version&&
    JSON.stringify(current.meta.htmlLinks)===JSON.stringify(admitted.meta.htmlLinks)&&await canReadArtifact(current,actor,transactionAccessFacts(actor,tx));
   if(!holds)throw new DatasetError('The page or your access to it changed while the write ran; nothing was written. Reload the page and try again.',409);

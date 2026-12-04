@@ -11,15 +11,15 @@ import {listedFolderChild,parentOf} from '@/lib/artifacts';
 import {canAnnotate} from '@artifactbin/contracts/sharing';
 import type { GroupCollection, GroupCollectionItem } from '@artifactbin/contracts/groups';
 import {actingKey,principalKey,type AccessActor} from '@/lib/accounts';
-import {LIVE_ARTIFACT_SQL,effectiveRole,roleWithoutLink} from '@/lib/artifact-access';
+import {LIVE_ARTIFACT_SQL,effectiveRole,ledColumns,roleWithoutLink} from '@/lib/artifact-access';
 import {GroupError,actorGroupRole,groupChain} from '@/lib/groups';
 import {AUTH_SECRET,getDb} from '@/lib/platform';
 
 interface GroupCollectionInput {parent_id?:string;limit?:number;cursor?:string;}
 
-type Row=Pick<ArtifactRow,'id'|'title'|'format'|'user_id'|'group_id'|'token_id'|'visibility'|'link_role'|'ancestor_ids'> & {updated_at:string;sort_time:string;rank:number;seed:boolean};
+type Row=Pick<ArtifactRow,'id'|'title'|'format'|'user_id'|'group_id'|'token_id'|'visibility'|'link_role'|'ancestor_ids'|'leader_id'|'leader'> & {updated_at:string;sort_time:string;rank:number;seed:boolean};
 type Key={rank:number;time:string;id:string};
-const fields=`a.id,a.title,a.format,a.user_id,a.group_id,a.token_id,a.visibility,a.link_role,a.ancestor_ids,
+const fields=`a.id,a.title,a.format,a.user_id,a.group_id,a.token_id,a.visibility,a.link_role,a.ancestor_ids,${ledColumns('a')},
  a.updated_at,a.updated_at::text AS sort_time,CASE WHEN a.format='folder' THEN 0 ELSE 1 END AS rank,
  (a.group_id=ANY($1::text[]) OR EXISTS(SELECT 1 FROM artifact_group_shares s WHERE s.artifact_id=a.id AND s.group_id=ANY($1::text[]))) AS seed`;
 const sign=(payload:string)=>createHmac('sha256',AUTH_SECRET).update('group-collection\0'+payload).digest('base64url');
@@ -70,7 +70,8 @@ export async function groupCollectionFor(actor:AccessActor,reference:string,inpu
  const picked:Row[]=[];
  while(picked.length<=limit){
   cache.clear();
-  const batch=(await db.query<Row>(`SELECT ${fields} FROM artifacts a WHERE a.${LIVE_ARTIFACT_SQL}
+  // Followers are listed under their leader only (lib/artifact-access leader), never on a group's shelf.
+  const batch=(await db.query<Row>(`SELECT ${fields} FROM artifacts a WHERE a.${LIVE_ARTIFACT_SQL} AND a.leader_id IS NULL
    AND (a.group_id=ANY($1::text[]) OR EXISTS(SELECT 1 FROM artifact_group_shares s WHERE s.artifact_id=a.id AND s.group_id=ANY($1::text[]))
     OR a.ancestor_ids && ARRAY(SELECT f.id FROM artifacts f WHERE f.format='folder' AND f.${LIVE_ARTIFACT_SQL}
      AND (f.group_id=ANY($1::text[]) OR EXISTS(SELECT 1 FROM artifact_group_shares s WHERE s.artifact_id=f.id AND s.group_id=ANY($1::text[])))))

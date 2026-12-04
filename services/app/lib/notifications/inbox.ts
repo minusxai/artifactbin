@@ -5,7 +5,7 @@ import {getDb,lockSubjects,services} from '@/lib/platform';
 import { MembershipError } from '@/lib/artifacts';
 import { effectiveRole } from '@/lib/artifact-access';
 import { type ArtifactRow } from '@/lib/artifacts';
-import { LIVE_ARTIFACT_SQL } from '@/lib/artifact-access';
+import { LIVE_ARTIFACT_SQL, ledColumns } from '@/lib/artifact-access';
 import { preloadAccessFacts } from '@/lib/artifact-access';
 import type { AccessActor } from '@/lib/accounts';
 import { readThrough } from '@/lib/artifact-access';
@@ -18,7 +18,7 @@ export async function membershipInbox(actor:AccessActor,offset=0,onlyId:string|n
  // Every artifact's access is decided from facts read once for the whole inbox (lib/artifact-access access facts),
  // never from a per-notification row load: the statement count does not grow with the inbox.
  const ids=[...new Set(rows.flatMap(n=>n.artifact_id?[n.artifact_id]:[]))];
- const artifacts=new Map((ids.length?(await db.query<Pick<ArtifactRow,'id'|'token_id'|'user_id'|'group_id'|'format'|'visibility'|'link_role'>>(`SELECT id,token_id,user_id,group_id,format,visibility,link_role FROM artifacts WHERE id=ANY($1::text[]) AND ${LIVE_ARTIFACT_SQL}`,[ids])).rows:[]).map(row=>[row.id,row]));
+ const artifacts=new Map((ids.length?(await db.query<Pick<ArtifactRow,'id'|'token_id'|'user_id'|'group_id'|'format'|'visibility'|'link_role'|'leader_id'|'leader'>>(`SELECT id,token_id,user_id,group_id,format,visibility,link_role,${ledColumns()} FROM artifacts WHERE id=ANY($1::text[]) AND ${LIVE_ARTIFACT_SQL}`,[ids])).rows:[]).map(row=>[row.id,row]));
  const facts=await preloadAccessFacts(db,actor,[...artifacts.values()]);
  const notifications=[];
  for(const n of rows){if(!n.artifact_id){if(n.kind==='follow'||n.source?.startsWith('group:'))notifications.push(n);continue;}const artifact=artifacts.get(n.artifact_id);if(artifact&&await readThrough(db,artifact,actor,facts)&&(!n.source?.startsWith('comment:')||canAnnotate(await effectiveRole(artifact,actor,facts))))notifications.push(n);}

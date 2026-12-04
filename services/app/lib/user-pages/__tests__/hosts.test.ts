@@ -15,11 +15,11 @@ describe('anonymous owner hosts',()=>{
  });
  it('serves public and unlisted HTML for the true typed owner only',()=>{
   const user={kind:'user' as const,id:'u1',handle:'alice'},group={kind:'group' as const,id:'g1',handle:'team_one'};
-  const row={user_id:'u1',group_id:null,format:'html',visibility:'public',deleted_at:null};
+  const row={user_id:'u1',group_id:null,format:'html',visibility:'public',deleted_at:null,leader_id:null};
   expect(servesDocument(user,row)).toBe(true);
   expect(servesDocument(user,{...row,visibility:'unlisted'})).toBe(true);
   expect(servesDocument(user,{...row,group_id:'g1'})).toBe(false);
   expect(servesDocument(group,{...row,group_id:'g1'})).toBe(true);
-  for(const change of [{visibility:'private'},{deleted_at:'today'},{format:'file'}])expect(servesDocument(user,{...row,...change})).toBe(false);
+  for(const change of [{visibility:'private'},{deleted_at:'today'},{format:'file'},{leader_id:'L1'}])expect(servesDocument(user,{...row,...change})).toBe(false);
  });
 });

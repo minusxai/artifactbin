@@ -6,13 +6,14 @@
  * access rule over these rows; both rows carry the trash gate. A door with a further rule on the page (a publishing
  * site's owner and folders, lib/user-pages) adds it to the same statement as a `PageFileScope`: no page, no row.
  */
-import { LIVE_ARTIFACT_SQL, READER_FACTS_SQL, type ArtifactRow, type ReaderFacts } from '@/lib/artifact-access';
+import { LIVE_ARTIFACT_SQL, READER_FACTS_SQL, leaderAccessSql, type ArtifactRow, type ReaderFacts } from '@/lib/artifact-access';
 import type { AccessActor } from '@/lib/accounts';
 import { getDb } from '@/lib/platform';
 
-const ACCESS = 'id, token_id, user_id, group_id, visibility, link_role, format, version';
+/** `row`: the alias the access columns are read from; a follower's leader rides along (lib/artifact-access leader). */
+const ACCESS = (row: string) => `${row}.id, ${row}.token_id, ${row}.user_id, ${row}.group_id, ${row}.visibility, ${row}.link_role, ${row}.format, ${row}.version, ${row}.leader_id, ${leaderAccessSql(row)}`;
 /** The access columns of a row, as the read rule (lib/artifacts canReadArtifact) and ownership read them. */
-type PageFileAccess = Pick<ArtifactRow, 'id' | 'token_id' | 'user_id' | 'group_id' | 'visibility' | 'link_role' | 'format' | 'version'>;
+type PageFileAccess = Pick<ArtifactRow, 'id' | 'token_id' | 'user_id' | 'group_id' | 'visibility' | 'link_role' | 'format' | 'version' | 'leader_id' | 'leader'>;
 export interface PageFileRead {
   page: PageFileAccess & { receipts: unknown };
   /** The live file the dependency names (an image, file or PDF), or null. */
@@ -30,7 +31,7 @@ interface PageFileScope { with: string; where: string; params: unknown[] }
 type PageFileScopeAt = (first: number) => PageFileScope;
 
 const pageFileSql = (scope?: PageFileScope) => `WITH ${scope ? `${scope.with},` : ''} page AS (
-  SELECT ${ACCESS}, meta->'htmlPublicationDependencies' AS receipts FROM artifacts a WHERE id = $1 AND ${LIVE_ARTIFACT_SQL}${scope ? ` AND ${scope.where}` : ''}
+  SELECT ${ACCESS('a')}, a.meta->'htmlPublicationDependencies' AS receipts FROM artifacts a WHERE a.id = $1 AND ${LIVE_ARTIFACT_SQL}${scope ? ` AND ${scope.where}` : ''}
 ), wanted AS (
   SELECT COALESCE($5::text, (SELECT r->>'revision' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(page.receipts) = 'array' THEN page.receipts ELSE '[]'::jsonb END) r
     WHERE r->>'kind' = 'asset' AND r->>'id' = $4 LIMIT 1)) AS revision FROM page
@@ -40,7 +41,7 @@ SELECT row_to_json(page) AS page, row_to_json(file) AS file, wanted.revision,
     WHERE v.artifact_id = $4 AND v.version::text = wanted.revision AND v.format IN ('file', 'image', 'pdf')) END AS archived_meta,
   CASE WHEN page.visibility = 'private' AND $2::text IS NOT NULL THEN ${READER_FACTS_SQL} END AS facts
 FROM page CROSS JOIN wanted
-LEFT JOIN LATERAL (SELECT ${ACCESS}, meta FROM artifacts WHERE id = $4 AND ${LIVE_ARTIFACT_SQL} AND format IN ('file', 'image', 'pdf')) file ON true`;
+LEFT JOIN LATERAL (SELECT ${ACCESS('f')}, f.meta FROM artifacts f WHERE f.id = $4 AND f.${LIVE_ARTIFACT_SQL} AND f.format IN ('file', 'image', 'pdf')) file ON true`;
 
 /** The page `pageId` and its file `dependencyId` at `revision` (null: the page's current receipt's), for `reader`; with
  * `scope`, only a page that also meets it. */

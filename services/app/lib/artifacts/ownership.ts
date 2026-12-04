@@ -1,4 +1,5 @@
 /** Artifact ownership is distinct from attribution and request credentials. */
+import { LEADER_ACCESS_SQL } from '@/lib/artifact-access';
 import type {ArtifactDestination} from '@artifactbin/contracts/groups';
 import type { AccessActor } from '@/lib/accounts';
 import {COMPANY_ROOT_OWNS_NO_PAGES, groupPublicationRole, getAccountPreferences, isCompanyRoot, selectNewArtifactDestination} from '../groups';
@@ -41,13 +42,13 @@ export async function newArtifactDestination(actor:AccessActor,explicit?:Artifac
   // Its group, unless told otherwise; never personal. At editor level only, as a direct Member may not publish.
   if(explicit?.type==='personal')throw new GroupPersonalDestination();
   const destination=explicit??{type:'group' as const,id:actor.principalGroup.id};
-  const parent=parentId?(await db.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=$1 AND deleted_at IS NULL',[parentId])).rows[0]:undefined;
+  const parent=parentId?(await db.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND deleted_at IS NULL`,[parentId])).rows[0]:undefined;
   if(parentId&&(!parent||parent.format!=='folder'||parent.group_id!==destination.id))throw new ArtifactParentRefusal();
   if(await isCompanyRoot(destination.id,db))throw new DatasetError(COMPANY_ROOT_OWNS_NO_PAGES,403);
   if(!canCreate(await groupPublicationRole(actor,destination.id,db),false))throw new DatasetError('Publication is unavailable for this group destination',403);
   return destination;
  }
- const parent=parentId?(await db.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=$1 AND deleted_at IS NULL',[parentId])).rows[0]:undefined;
+ const parent=parentId?(await db.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND deleted_at IS NULL`,[parentId])).rows[0]:undefined;
  if(parentId&&(!parent||parent.format!=='folder'))throw new ArtifactParentRefusal();
  if(parent&&(parent.group_id?!canCreate(await groupPublicationRole(actor,parent.group_id,db),memberPage):(parent.user_id?parent.user_id!==actor.userId:parent.token_id!==actor.tokenId)))throw new ArtifactParentRefusal();
  const preference=actor.userId?(await getAccountPreferences(actor.userId)).default_destination:undefined;
@@ -79,6 +80,6 @@ export async function assertDestination(tx:Queryable,actor:AccessActor,destinati
 /** Recheck placement under the write lock, so transfer cannot strand a child. */
 export async function assertOwnerPlacement(tx:Queryable,owner:AccessActor,ancestors:string[]):Promise<void>{
  const id=ancestors.at(-1);if(!id)return;
- const parent=(await tx.query<ArtifactRow>("SELECT * FROM artifacts WHERE id=$1 AND format='folder' AND deleted_at IS NULL FOR SHARE",[id])).rows[0];
+ const parent=(await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND format='folder' AND deleted_at IS NULL FOR SHARE`,[id])).rows[0];
  if(!parent||(owner.groupId?parent.group_id!==owner.groupId:parent.group_id||(owner.userId?parent.user_id!==owner.userId:parent.user_id||parent.token_id!==owner.tokenId))||JSON.stringify([...parent.ancestor_ids,parent.id])!==JSON.stringify(ancestors))throw new DatasetError('Parent owner or placement changed',409);
 }

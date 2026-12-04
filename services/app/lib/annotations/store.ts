@@ -2,7 +2,7 @@ import { parseCommentViewState, type CommentViewState } from '@artifactbin/contr
 import { artifactQuery } from '@/lib/artifacts/table';
 import {commentMentions} from './saved-mentions';
 import { MembershipError, completeMutationReceipt, type MutationReceipt, readableArtifactHeader, type ArtifactRow } from '@/lib/artifacts';
-import { reactionScope, annotationScope, effectiveRole, type Scope } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, reactionScope, annotationScope, effectiveRole, type Scope } from '@/lib/artifact-access';
 import {consumeCommentImage,commentImagesFor} from './comment-images';
 import type {CommentImageWire} from '@artifactbin/contracts/comment-image';
 import type { RemoteColor } from '@artifactbin/contracts/remote';
@@ -179,7 +179,7 @@ interface AnnotationRowDb {
 }
 
 const scopedRow = async (q: Queryable, scope: Scope, id: string, lock = false): Promise<ArtifactRow | null> => {
-  const r = await artifactQuery<ArtifactRow>(q,`SELECT * FROM artifacts WHERE id = $1 AND ${scope.where('$2')}${lock ? ' FOR UPDATE' : ''}`, [id, scope.val]);
+  const r = await artifactQuery<ArtifactRow>(q,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id = $1 AND ${scope.where('$2')}${lock ? ' FOR UPDATE' : ''}`, [id, scope.val]);
   return r.rows[0] ?? null;
 };
 
@@ -280,7 +280,7 @@ export async function createAnnotationFor(
   // door validates the range's grammar, this owns the stored form.
   const quote = input.quote === undefined ? null : canonicalQuote(input.quote) || null;
   const made = await db.transaction(async (tx): Promise<AnnotationWire | CreateAnnotationRefusal | null> => {
-    const row = (await artifactQuery<ArtifactRow>(tx,`SELECT * FROM artifacts WHERE id=$1 AND ${scope.where('$2')} FOR UPDATE`, [artifactId, scope.val])).rows[0];
+    const row = (await artifactQuery<ArtifactRow>(tx,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND ${scope.where('$2')} FOR UPDATE`, [artifactId, scope.val])).rows[0];
     if (!row) return null;
     if (row.format !== 'html') return { refused: 'not_markup' };
     // Only a staged image is a picture of one revision: it alone is refused when the head moved, so the

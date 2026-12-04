@@ -11,7 +11,7 @@ import type {ArtifactDestination} from '@artifactbin/contracts/groups';
 import type { AccessActor } from '@/lib/accounts';
 import {DatasetError} from '../datasets';
 import { notifyArtifactSql } from './table';
-import { ownerPredicate, type ArtifactRow } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, ownerPredicate, type ArtifactRow } from '@/lib/artifact-access';
 import {COMPANY_ROOT_OWNS_NO_PAGES,isCompanyRoot,mailGroupChanges,recordGroupMutation,actorGroupRole} from '../groups';
 import type {GroupChange} from '@artifactbin/contracts/identity-module';
 import {sameOwner,transferSet} from './transfer-dependencies';
@@ -29,12 +29,14 @@ export async function transferArtifact(actor:AccessActor,id:string,destination:A
   // A busy transfer rolls back and can be retried; the closure stays atomic.
   await tx.query('LOCK TABLE artifacts IN EXCLUSIVE MODE NOWAIT');
   const scope=ownerPredicate(actor);
-  const target=(await tx.query<ArtifactRow>(`SELECT * FROM artifacts WHERE id=$1 AND (${scope.where('$2')}) FOR UPDATE NOWAIT`,[id,scope.val])).rows[0];
+  const target=(await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND (${scope.where('$2')}) FOR UPDATE NOWAIT`,[id,scope.val])).rows[0];
   if(!target)return null;
+  // FOLLOWS (lib/artifact-access leader): a follower's owner is its leader's, so it moves only with its leader.
+  if(target.leader_id)throw new DatasetError('This artifact follows another and takes its owner from it: transfer that one, and its followers move with it',409);
   const groups=[...new Set([target.group_id,destination.type==='group'?destination.id:null].filter((group):group is string=>!!group))].sort();
   for(const group of groups)await requireTransferGroup(tx,actor,group);
   if(destination.type==='group'&&await isCompanyRoot(destination.id,tx))throw new DatasetError(COMPANY_ROOT_OWNS_NO_PAGES,403);
-  const closure=(await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=$1 OR ancestor_ids @> ARRAY[$1] ORDER BY id COLLATE "C" FOR UPDATE NOWAIT',[id])).rows;
+  const closure=(await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 OR ancestor_ids @> ARRAY[$1] ORDER BY id COLLATE "C" FOR UPDATE NOWAIT`,[id])).rows;
   if(closure.some(r=>!sameOwner(r,target)))throw new DatasetError('Folder contains work with a different owner',409);
   const groupId=destination.type==='group'?destination.id:null;
   const userId=destination.type==='personal'?actor.userId:null;
@@ -52,6 +54,12 @@ export async function transferArtifact(actor:AccessActor,id:string,destination:A
     sharing_revision=sharing_revision+1,policy_revision=policy_revision+1
     WHERE id=ANY($1::text[]) RETURNING *`,[subtree,groupId,userId,root.ancestor_ids.length+1])).rows);
   }
+  // A moved leader carries its followers (rule 0: their owner is its owner): their stored owner moves too, so stopping
+  // following later never hands one back to the previous owner. Placement stays their own.
+  const movedIds=updated.map(row=>row.id);
+  updated.push(...(await tx.query<ArtifactRow>(`UPDATE artifacts SET group_id=$2,user_id=$3,creator_user_id=COALESCE(creator_user_id,user_id),updated_at=now(),
+    sharing_revision=sharing_revision+1,policy_revision=policy_revision+1
+    WHERE leader_id=ANY($1::text[]) AND NOT (id=ANY($1::text[])) RETURNING *`,[movedIds,groupId,userId])).rows);
   changed=updated;
   // An approved query runs as the group that owned the page when it was approved: another owner ends it.
   await endQueryApprovals(tx,actor,updated.filter(row=>row.format==='html').map(row=>row.id),'moved');

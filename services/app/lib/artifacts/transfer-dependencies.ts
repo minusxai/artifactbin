@@ -10,7 +10,7 @@
 import type { Queryable } from '../platform';
 import {DatasetError,catalogOf,memberOfDocumentIds} from '../datasets';
 import {legacyRefScan} from '@artifactbin/contracts/legacy-ref-alias';
-import { ownerPredicate, reactionScope, type ArtifactRow } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, ownerPredicate, reactionScope, type ArtifactRow } from '@/lib/artifact-access';
 import type { AccessActor } from '@/lib/accounts';
 
 const dependencies=(row:ArtifactRow):string[]=>[
@@ -57,10 +57,10 @@ export async function transferSet(tx:Queryable,actor:AccessActor,target:Artifact
  while(frontier.length){
   const wanted=[...new Set(frontier.filter(row=>['html','dataset','viz'].includes(row.format)).flatMap(dependencies))].filter(id=>!set.has(id)&&!foreign.has(id)).sort();
   if(!wanted.length)break;
-  const found=(await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE id=ANY($1::text[]) ORDER BY id COLLATE "C" FOR UPDATE NOWAIT',[wanted])).rows;
+  const found=(await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=ANY($1::text[]) ORDER BY id COLLATE "C" FOR UPDATE NOWAIT`,[wanted])).rows;
   const roots=found.filter(row=>sameOwner(row,target)).map(row=>row.id);
   for(const id of wanted)if(!roots.includes(id))foreign.add(id);
-  const added=roots.length?(await tx.query<ArtifactRow>('SELECT * FROM artifacts WHERE (id=ANY($1::text[]) OR ancestor_ids && $1::text[]) AND NOT (id=ANY($2::text[])) ORDER BY id COLLATE "C" FOR UPDATE NOWAIT',[roots,[...set.keys()]])).rows:[];
+  const added=roots.length?(await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE (id=ANY($1::text[]) OR ancestor_ids && $1::text[]) AND NOT (id=ANY($2::text[])) ORDER BY id COLLATE "C" FOR UPDATE NOWAIT`,[roots,[...set.keys()]])).rows:[];
   if(added.some(row=>!sameOwner(row,target)))throw new DatasetError('Folder contains work with a different owner',409);
   for(const row of added)set.set(row.id,row);
   frontier=added;

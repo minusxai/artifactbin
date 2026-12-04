@@ -17,7 +17,7 @@ const account = (userId: string, tokenId: string | null = null) => testIdentity(
 const browser = (tokenId: string) => testIdentity('agent-cookie', { tokenId });
 const nobody = NO_IDENTITY;
 
-const row = (user_id: string | null, token_id: string) => ({ user_id, token_id });
+const row = (user_id: string | null, token_id: string) => ({ user_id, token_id, leader_id: null });
 
 describe('ownsArtifact', () => {
   it('an account owns what its user_id owns', () => {

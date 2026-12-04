@@ -17,9 +17,14 @@
  *
  * The order, on the normal path:
  *
- *   1. documents: the page a write goes through, and the documents its user columns' memberOf names, by `lockOrder`
+ *   1. documents: the page a write goes through, the documents its user columns' memberOf names, and the LEADER of
+ *      every artifact this write locks (FOLLOWS, ./leader: a follower's access is its leader's), by `lockOrder`
  *   2. datasets: the dataset written (FOR UPDATE) and those its values were read from (FOR SHARE), by `lockOrder`
  *   3. app facts, as the decision reads them: named shares, group shares
+ *
+ * A leader is read before the locks and read again under them: a row's `leader_id` changes only under that row's own
+ * FOR UPDATE (lib/artifacts follows), so once this write holds the row the second read is final, and a leader set in
+ * between is locked then, out of order (the safety net below).
  *
  * Writers that lock several artifacts take them by `lockOrder` too (publishing a page locks it, then its linked
  * datasets). SQL that locks artifacts in one statement orders `id COLLATE "C"`, the same code-unit order.
@@ -52,8 +57,19 @@ export interface AuthorizationLocks {
 /** Steps 1–2: the artifacts, in the global order. App facts lock themselves as the decision reads them. */
 export async function lockAuthorization(tx: Queryable, locks: AuthorizationLocks): Promise<void> {
   const write = locks.write ?? null;
-  const documents = [...new Set([...(locks.page ? [locks.page] : []), ...(locks.documents ?? [])])].filter((id) => id !== write).sort(lockOrder);
+  const named = [...new Set([...(locks.page ? [locks.page] : []), ...(locks.documents ?? []), ...(write ? [write] : []), ...(locks.read ?? [])])];
+  const leaders = await leadersOf(tx, named);
+  const documents = [...new Set([...(locks.page ? [locks.page] : []), ...(locks.documents ?? []), ...leaders])].filter((id) => id !== write).sort(lockOrder);
   for (const id of documents) await tx.query('SELECT id FROM artifacts WHERE id=$1 FOR SHARE', [id]);
   const datasets = [...new Set([...(write ? [write] : []), ...(locks.read ?? [])])].filter((id) => !documents.includes(id)).sort(lockOrder);
   for (const id of datasets) await tx.query(`SELECT id FROM artifacts WHERE id=$1 FOR ${id === write ? 'UPDATE' : 'SHARE'}`, [id]);
+  // Under the locks, the leaders are final: one set since the first read is locked now.
+  const held = new Set([...documents, ...datasets]);
+  for (const id of (await leadersOf(tx, named)).filter((leader) => !held.has(leader)).sort(lockOrder)) await tx.query('SELECT id FROM artifacts WHERE id=$1 FOR SHARE', [id]);
+}
+
+/** The leaders of `ids` that follow one (none for a row that follows nothing: the common case reads one index). */
+async function leadersOf(tx: Queryable, ids: readonly string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  return (await tx.query<{ leader_id: string }>('SELECT DISTINCT leader_id FROM artifacts WHERE id = ANY($1::text[]) AND leader_id IS NOT NULL', [[...ids]])).rows.map((row) => row.leader_id);
 }

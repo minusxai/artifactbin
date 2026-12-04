@@ -1,4 +1,5 @@
 import { getArtifactById } from '@/lib/artifacts';
+import { accessOf } from '@/lib/artifact-access';
 import { canonicalArtifactPath } from '@/lib/http';
 import { ownerUsername } from '@/lib/accounts';
 
@@ -37,7 +38,8 @@ const NOT_PUBLIC_SOURCE = { label: 'a document that is not public', href: null }
 export async function forkedFromCredit(sourceId: string | null): Promise<ReaderForkedFrom | null> {
   if (!sourceId) return null;
   const source = await getArtifactById(sourceId);
-  if (!source || source.visibility !== 'public') return NOT_PUBLIC_SOURCE;
-  const href = canonicalArtifactPath(source, await ownerUsername(source.user_id));
+  // A source that follows a leader is as public as its leader, and its owner is the leader's (lib/artifact-access `accessOf`).
+  if (!source || accessOf(source).visibility !== 'public') return NOT_PUBLIC_SOURCE;
+  const href = canonicalArtifactPath(source, await ownerUsername(accessOf(source).user_id));
   return { label: href.replace(/^\//, ''), href };
 }

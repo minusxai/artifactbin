@@ -1,16 +1,19 @@
 /**
  * THE ACCESS RULE IN JAVASCRIPT: ownership, the role lattice and the host's document-editor grant, decided from a row
  * and the facts (./access-facts). `./scopes` is the same rule in SQL; lib/artifacts `canReadArtifact` is the one
- * read decision every serving path makes with it.
+ * read decision every serving path makes with it. Every function decides on the row's effective access row
+ * (./leader `accessOf`): a follower's leader's, so each takes `leader_id` and throws for a follower loaded without it.
  */
 import type { AccessActor } from '@/lib/accounts';
 import { isLinkOnlyKind } from '@/lib/user-kinds';
 import { liveAccessFacts, type AccessFacts } from './access-facts';
 import type { ArtifactRow } from './scopes';
+import { accessOf, type Led } from './leader';
 import { ANONYMOUS_CEILING, canEdit, capRole, maxRole, type ArtifactRole } from '@artifactbin/contracts/sharing';
 
 /** Does this actor OWN the row — pure, the account by user_id, a bare token by token_id. */
-export function ownsArtifact(row: Pick<ArtifactRow, 'user_id' | 'token_id'> & Partial<Pick<ArtifactRow,'group_id'>>, actor: AccessActor): boolean {
+export function ownsArtifact(given: Pick<ArtifactRow, 'user_id' | 'token_id'> & Partial<Pick<ArtifactRow,'group_id'>> & Led, actor: AccessActor): boolean {
+  const row = accessOf(given);
   // A group's sign-in owns nothing: ownership of a group's page is its Admins', and it is never one.
   if(actor.principalGroup)return false;
   if (row.group_id) return !!actor.groupId && actor.groupId===row.group_id;
@@ -22,7 +25,9 @@ export function ownsArtifact(row: Pick<ArtifactRow, 'user_id' | 'token_id'> & Pa
  * actors carry `tokenId: null`, and so can rows (imported or account-anchored), so a bare equality admits them. Never
  * while acting (contracts acting): a group-owned row keeps its creator's token, and a request at a lower role is
  * decided by that role's access rule alone, as ./scopes `ownerPredicate` decides it (no token-owned row while acting). */
-export function holdsCreatingToken(row: Pick<ArtifactRow, 'token_id'>, actor: Pick<AccessActor, 'tokenId' | 'principalGroup' | 'acting'>): boolean {
+export function holdsCreatingToken(given: Pick<ArtifactRow, 'token_id'> & Led, actor: Pick<AccessActor, 'tokenId' | 'principalGroup' | 'acting'>): boolean {
+  // A follower's creating token is its leader's: the one that made the row itself admits nothing while it follows.
+  const row = accessOf(given);
   return !actor.principalGroup && !actor.acting && !!actor.tokenId && row.token_id === actor.tokenId;
 }
 
@@ -42,10 +47,11 @@ export function holdsCreatingToken(row: Pick<ArtifactRow, 'token_id'>, actor: Pi
  * request would otherwise pay for.
  */
 export async function roleWithoutLink(
-  row: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id'> & Partial<Pick<ArtifactRow,'format'|'group_id'>>,
+  given: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id'> & Partial<Pick<ArtifactRow,'format'|'group_id'>> & Led,
   actor: AccessActor,
   facts: AccessFacts = liveAccessFacts(actor),
 ): Promise<ArtifactRole> {
+  const row = accessOf(given);
   if (ownsArtifact(row, actor)) return 'owner';
   let groupRole:ArtifactRole='none';
   if (row.group_id) {
@@ -79,10 +85,11 @@ export async function roleWithoutLink(
  * database, one lookup at a time, unless a caller deciding many rows preloaded them.
  */
 export async function effectiveRole(
-  row: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id' | 'visibility' | 'link_role'> & Partial<Pick<ArtifactRow,'format'|'group_id'>>,
+  given: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id' | 'visibility' | 'link_role'> & Partial<Pick<ArtifactRow,'format'|'group_id'>> & Led,
   actor: AccessActor,
   facts: AccessFacts = liveAccessFacts(actor),
 ): Promise<ArtifactRole> {
+  const row = accessOf(given);
   const held = await roleWithoutLink(row, actor, facts);
   if (held === 'owner') return 'owner';
   // THE ANONYMOUS CEILING applies to the LINK only, never to a named share:
@@ -100,7 +107,7 @@ export async function effectiveRole(
  * `roleWithoutLink`). The mirror of ./scopes `sharingScope`.
  */
 export async function managesSharing(
-  row: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id'> & Partial<Pick<ArtifactRow, 'format' | 'group_id'>>,
+  row: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id'> & Partial<Pick<ArtifactRow, 'format' | 'group_id'>> & Led,
   actor: AccessActor,
   facts: AccessFacts = liveAccessFacts(actor),
 ): Promise<boolean> {
@@ -115,7 +122,8 @@ export async function managesSharing(
  * owns, which is what makes it a full user in there and a guest out here
  * (lib/user-kinds, the same rule the SQL scopes read).
  */
-export async function reachesAsAccount(row: Pick<ArtifactRow, 'user_id'>, actor: AccessActor, facts: AccessFacts): Promise<boolean> {
+export async function reachesAsAccount(given: Pick<ArtifactRow, 'user_id'> & Led, actor: AccessActor, facts: AccessFacts): Promise<boolean> {
+  const row = accessOf(given);
   const kind = await facts.userKind(actor.userId);
   if (kind === null || kind === 'account') return true;
   if (kind !== 'testuser') return false;
@@ -129,7 +137,9 @@ export async function reachesAsAccount(row: Pick<ArtifactRow, 'user_id'>, actor:
  * the holder its editor. Never a private artifact of any kind, never a dataset, never ownership (delete,
  * sharing). Like the link, it lists nothing: a listing reads `roleWithoutLink`, which this is not part of.
  */
-export function documentEditorReaches(row: Partial<Pick<ArtifactRow, 'format' | 'visibility'>>, actor: Pick<AccessActor, 'documentEditor' | 'acting'>): boolean {
+export function documentEditorReaches(given: Partial<Pick<ArtifactRow, 'format' | 'visibility'>> & Led, actor: Pick<AccessActor, 'documentEditor' | 'acting'>): boolean {
+  // The row's own format (a dataset following a page is never a page), the effective visibility.
+  const row = accessOf(given);
   // Never while acting in one group (contracts acting): a seat on a group holds no host grant (./scopes `actingScope`).
   return actor.documentEditor && !actor.acting && row.format === 'html' && row.visibility !== undefined && row.visibility !== 'private';
 }
@@ -145,7 +155,8 @@ export function documentEditorReaches(row: Partial<Pick<ArtifactRow, 'format' | 
  *
  * NULL reads as `viewer`.
  */
-export function linkRoleOf(row: Pick<ArtifactRow, 'visibility' | 'link_role'>): ArtifactRole {
+export function linkRoleOf(given: Pick<ArtifactRow, 'visibility' | 'link_role'> & Led): ArtifactRole {
+  const row = accessOf(given);
   if (row.visibility === 'private') return 'none';
   return row.link_role ?? 'viewer';
 }

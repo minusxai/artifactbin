@@ -13,7 +13,7 @@ import { isDatasetAdmin, type DatasetRole, type DatasetRuleRole, type DatasetSel
 import type { Queryable } from '@artifactbin/contracts/db';
 import type { Scalar } from '@artifactbin/contracts/sql';
 import type { AccessActor } from '@/lib/accounts';
-import { liveAccessFacts, transactionAccessFacts, type AccessFacts, type ArtifactRow } from '@/lib/artifact-access';
+import { accessOf, liveAccessFacts, transactionAccessFacts, type AccessFacts, type ArtifactRow } from '@/lib/artifact-access';
 import { catalogOf, DatasetError, LIVE_QUERY_TABLE, liveConnectionOf, loadDatasetRows, type CatalogRowView, type DatasetCatalog, type DatasetTable } from '@/lib/datasets';
 import { datasetRole, type DatasetRoleRow } from './role';
 import { storedPolicy } from './stored-policy';
@@ -82,7 +82,8 @@ export async function datasetReadAccess(row: DatasetReadRow, actor: AccessActor,
   };
   if (isDatasetAdmin(role)) return admitted(row, role, all, session, true);
   const read = storedPolicy({ policy: row.dataset_policy, tables: tablesOf(row).map(({ schema, name }) => ({ schema, name })), live: !!liveConnectionOf(row.meta) });
-  if (row.visibility === 'private' && (role === 'signed_in' || role === 'anonymous')) return { allowed: false, role };
+  // The visibility ceiling is the effective row's: a dataset following a page is as private as the page (lib/artifact-access `accessOf`).
+  if (accessOf(row).visibility === 'private' && (role === 'signed_in' || role === 'anonymous')) return { allowed: false, role };
   const tables = tablesOf(row).map((table): TableSelect => {
     const entry = read.policy.tables.find((t) => same(t.table, table))?.select_permissions?.find((e) => e.role === (role as DatasetRuleRole));
     return { ...table, permission: entry ? entry.permission : null };

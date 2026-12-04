@@ -4,6 +4,7 @@
  * everyone may read; anything that depends on who asks, and every refusal, is never kept.
  */
 import { REVALIDATE } from '@/lib/http';
+import { accessOf, type ArtifactRow, type Led } from '@/lib/artifact-access';
 
 /** Never kept: an answer that depends on who asks, a refusal, or a failure. */
 export const NO_STORE = 'no-store';
@@ -25,8 +26,9 @@ export const PUBLIC_IMMUTABLE = 'public, max-age=31536000, immutable';
  * a bare one might be replaced under the same id and only gets a short freshness window; a shared cache may
  * hold only what everyone may read.
  */
-export function storedBytesCacheControl(row: {visibility: string}, versioned: boolean): string {
-  // `versioned`: the address names the version these bytes are (raw.server `?v=` equal to the row's version).
-  const scope = row.visibility === 'public' ? 'public' : 'private';
+export function storedBytesCacheControl(row: Pick<ArtifactRow, 'visibility'> & Led, versioned: boolean): string {
+  // `versioned`: the address names the version these bytes are (raw.server `?v=` equal to the row's version). A
+  // follower is public exactly when its leader is (lib/artifact-access `accessOf`): its own setting is not asked.
+  const scope = accessOf(row).visibility === 'public' ? 'public' : 'private';
   return versioned ? `${scope}, max-age=31536000, immutable` : `${scope}, max-age=300`;
 }

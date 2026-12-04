@@ -1,6 +1,8 @@
 import {groupQuota,mailGroupChanges,recordGroupMutation,GroupError,actingRoleOn,actorGroupRole,groupPublicationRole,subtreeMemberIds} from '../groups';
-import { managesSharing, ownerScope, sharingScope, type ArtifactRow } from '@/lib/artifact-access';
+import { LEADER_ACCESS_SQL, managesSharing, ownerPredicate, ownerScope, sharingScope, storedOwnerPredicate, type ArtifactRow } from '@/lib/artifact-access';
+import type { Queryable } from '@artifactbin/contracts/db';
 import { notifyArtifactSql } from './table';
+import { refuseAudienceChangeWhileFollowing } from './follows';
 import type { AccessActor } from '@/lib/accounts';
 import { getArtifactFor } from './rows';
 import { writeShares } from './store';
@@ -33,6 +35,17 @@ export interface SharingState {
   canApproveQueries?: boolean;
   /** The viewer may change all of this (lib/artifact-access `managesSharing`): false for an editor by link alone, who reads it only. */
   canManageSharing: boolean;
+  /**
+   * FOLLOWS (lib/artifact-access leader): the leader whose access this artifact takes, or null. While it is set,
+   * everything above is the artifact's OWN stored setting, superseded: what it reverts to when it stops following (the
+   * dialog's preview), and no change to it is accepted (`artifact_follows_leader`).
+   */
+  leader_id: string | null;
+  leader: { id: string; title: string | null } | null;
+  /** The viewer owns it, through its leader and by its own columns: they may stop it following (PUT .../leader). */
+  canStopFollowing?: boolean;
+  /** A leader's live followers, counted (the delete warning says how many go to the trash with it). */
+  followers: number;
 }
 
 /**
@@ -68,7 +81,19 @@ export async function getSharingFor(actor: AccessActor, id: string): Promise<Sha
     ...(row.format === 'dataset'
       ? { access: row.access, writtenBy: [] }
       : {}),
+    ...await followsOf(db, actor, row),
   };
+}
+
+/** The follows half of a sharing state: the leader (and whether the viewer may stop following), or the followers. */
+async function followsOf(db: Queryable, actor: AccessActor, row: ArtifactRow): Promise<Pick<SharingState, 'leader_id' | 'leader' | 'canStopFollowing' | 'followers'>> {
+  if (!row.leader_id) {
+    const followers = Number((await db.query<{ n: number }>('SELECT count(*)::int AS n FROM artifacts WHERE leader_id=$1 AND deleted_at IS NULL', [row.id])).rows[0]?.n ?? 0);
+    return { leader_id: null, leader: null, followers };
+  }
+  const owner = ownerPredicate(actor), stored = storedOwnerPredicate(actor);
+  const canStop = (await db.query(`SELECT 1 FROM artifacts WHERE id=$1 AND deleted_at IS NULL AND (${owner.where('$2')}) AND (${stored.where('$3')})`, [row.id, owner.val, stored.val])).rows.length > 0;
+  return { leader_id: row.leader_id, leader: { id: row.leader_id, title: row.leader?.title ?? null }, canStopFollowing: canStop, followers: 0 };
 }
 
 /**
@@ -83,8 +108,10 @@ export async function updateSharingFor(actor: AccessActor, id: string, patch: Sh
   const db = await getDb();
   const scope = sharingScope(actor);
   const done = await db.transaction(async (tx) => {
-    const owned = await artifactQuery<ArtifactRow>(tx,`SELECT * FROM artifacts WHERE id = $1 AND ${scope.where('$2')} FOR UPDATE`, [id, scope.val]);
+    const owned = await artifactQuery<ArtifactRow>(tx,`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id = $1 AND ${scope.where('$2')} FOR UPDATE`, [id, scope.val]);
     if (owned.rows.length === 0) return false;
+    // A follower's audience is its leader's (lib/artifact-access leader): only a dataset's own write ACL may change.
+    if (patch.visibility || patch.linkRole || patch.shares !== undefined) refuseAudienceChangeWhileFollowing(owned.rows[0]);
     // A page with a live approved query: only an Admin of its group changes who can open it (lib/query-approvals).
     await assertAudienceChange(tx, actor, owned.rows[0], { visibility: patch.visibility, link_role: patch.linkRole, shares: patch.shares });
     if (patch.visibility) {
@@ -106,7 +133,8 @@ export async function updateSharingFor(actor: AccessActor, id: string, patch: Sh
     if(patch.shares!==undefined)await writeShares(tx,id,patch.shares,before.sharing_revision??0);
     // Dataset subscribers must re-read capabilities even when rows/version
     // have not changed. The existing data wakeup already refreshes queries.
-    await tx.query(`SELECT ${notifyArtifactSql('id', 'edit_id')} FROM artifacts WHERE id = $1`, [id]);
+    // Its followers take their access from it (lib/artifact-access leader): their readers re-decide too.
+    await tx.query(`SELECT ${notifyArtifactSql('id', 'edit_id')} FROM artifacts WHERE id = $1 OR (leader_id = $1 AND deleted_at IS NULL)`, [id]);
     const row = owned.rows[0];
     const shares = await tx.query<ShareEntry>('SELECT email, role FROM artifact_shares WHERE artifact_id=$1 ORDER BY email',[id]);
     return {
@@ -117,6 +145,7 @@ export async function updateSharingFor(actor: AccessActor, id: string, patch: Sh
       canPrivate: !!(row.user_id||row.group_id),
       canManageSharing: true,
       ...(row.format === 'dataset' ? {access:patch.access ?? row.access} : {}),
+      leader_id: row.leader_id, leader: row.leader_id ? { id: row.leader_id, title: row.leader?.title ?? null } : null, followers: 0,
     } satisfies SharingState;
   });
   if (!done) return null;
@@ -147,8 +176,9 @@ export async function setArtifactGroupShare(actor:AccessActor,id:string,groupId:
   // Membership read at decision time, unlocked (the identity module's rows); a deleted group is no member's.
   if(!await actorGroupRole(actor,groupId,tx))throw new GroupError('share_refused',403);
   const scope=ownerScope(actor);
-  const row=(await tx.query<ArtifactRow>(`SELECT * FROM artifacts WHERE id=$1 AND ${scope.where('$2')}`,[id,scope.val])).rows[0];
+  const row=(await tx.query<ArtifactRow>(`SELECT *, ${LEADER_ACCESS_SQL} FROM artifacts WHERE id=$1 AND ${scope.where('$2')}`,[id,scope.val])).rows[0];
   if(!row)return null;
+  refuseAudienceChangeWhileFollowing(row);
   if(previous===role)return {changed:false};
   // A new or stronger page grant to the company root needs the same authority as publishing there.
   // Keep existing grants usable and let their owners reduce or remove them.
@@ -159,7 +189,7 @@ export async function setArtifactGroupShare(actor:AccessActor,id:string,groupId:
   if(role===null)await tx.query('DELETE FROM artifact_group_shares WHERE artifact_id=$1 AND group_id=$2',[id,groupId]);
   else await tx.query('INSERT INTO artifact_group_shares(artifact_id,group_id,role,created_by) VALUES($1,$2,$3,$4) ON CONFLICT(artifact_id,group_id) DO UPDATE SET role=EXCLUDED.role',[id,groupId,role,actor.userId]);
   await tx.query('UPDATE artifacts SET sharing_revision=sharing_revision+1 WHERE id=$1',[id]);
-  await tx.query(`SELECT ${notifyArtifactSql('id','edit_id')} FROM artifacts WHERE id=$1`,[id]);
+  await tx.query(`SELECT ${notifyArtifactSql('id','edit_id')} FROM artifacts WHERE id=$1 OR (leader_id=$1 AND deleted_at IS NULL)`,[id]);
   // The share's audience: direct members of the group and of every subgroup (lib/groups hierarchy).
   const members=await subtreeMemberIds(tx,groupId);
   return {changed:true,change:await recordGroupMutation(tx,actor.userId!,groupId,role===null?'unshared':'shared',{artifact_id:id,previous_role:previous,role},members,actor)};

@@ -46,7 +46,7 @@ function fakeFacts(over: { group?: GroupRole | null; kinds?: Record<string, User
     editorGroupIds: async () => [],
   };
 }
-const row = (over: Partial<DatasetRoleRow> = {}): DatasetRoleRow => ({ id: 'ds1', user_id: 'owner', token_id: null, visibility: 'unlisted', link_role: null, format: 'dataset', meta: {}, ...over });
+const row = (over: Partial<DatasetRoleRow> = {}): DatasetRoleRow => ({ id: 'ds1', user_id: 'owner', token_id: null, visibility: 'unlisted', link_role: null, format: 'dataset', meta: {}, leader_id: null, ...over });
 /** A live dataset's row as lib/live-datasets writes it: its connection, never a secret. */
 const LIVE_META = { connection: { connector: 'postgres', label: 'Warehouse', fields: {} } };
 const user = (id: string): AccessActor => identityForUser(id, null);

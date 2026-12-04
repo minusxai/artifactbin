@@ -9,7 +9,13 @@ import { ancestorsForMove } from './placement';
 import { LIVE_ARTIFACT_SQL, ownerPredicate } from '@/lib/artifact-access';
 
 /** The row and everything under it — a document matches only itself. */
-const SUBTREE = '(id = $1 OR ancestor_ids @> ARRAY[$1])';
+const PLACED = 'id = $1 OR ancestor_ids @> ARRAY[$1]';
+/**
+ * …and the FOLLOWERS of each (lib/artifact-access leader, rule 4): deleting a leader moves its followers to the trash
+ * with it, at its stamp, so restoring it brings them back together. Owned through their leader, so the owner predicate
+ * takes them even when an uploader's account stored them.
+ */
+const SUBTREE = `(${PLACED} OR leader_id IN (SELECT st.id FROM artifacts st WHERE st.id = $1 OR st.ancestor_ids @> ARRAY[$1]))`;
 
 interface TrashedRow { id: string; format: string; ancestor_ids: string[]; newly_deleted: boolean }
 
@@ -41,7 +47,7 @@ export async function restoreTrashedSubtree(tx: Queryable, actor: AccessActor, i
   const owner = ownerPredicate(actor);
   await tx.query(
     `UPDATE artifacts SET deleted_at = NULL
-      WHERE (id = $1 OR (ancestor_ids @> ARRAY[$1] AND deleted_at = $3))
+      WHERE (id = $1 OR ((ancestor_ids @> ARRAY[$1] OR leader_id IN (SELECT st.id FROM artifacts st WHERE st.id = $1 OR st.ancestor_ids @> ARRAY[$1])) AND deleted_at = $3))
         AND deleted_at IS NOT NULL AND (${owner.where('$2')}) RETURNING id`,
     [id, owner.val, stamp],
   );

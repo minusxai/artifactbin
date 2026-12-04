@@ -50,10 +50,10 @@ describe('a private document with no creating token', () => {
 
 describe('holdsCreatingToken', () => {
   it('matches only a real token', () => {
-    expect(holdsCreatingToken({ token_id: null }, { tokenId: null })).toBe(false);
-    expect(holdsCreatingToken({ token_id: 't1' }, { tokenId: null })).toBe(false);
-    expect(holdsCreatingToken({ token_id: null }, { tokenId: 't1' })).toBe(false);
-    expect(holdsCreatingToken({ token_id: 't1' }, { tokenId: 't2' })).toBe(false);
-    expect(holdsCreatingToken({ token_id: 't1' }, { tokenId: 't1' })).toBe(true);
+    expect(holdsCreatingToken({ token_id: null, leader_id: null }, { tokenId: null })).toBe(false);
+    expect(holdsCreatingToken({ token_id: 't1', leader_id: null }, { tokenId: null })).toBe(false);
+    expect(holdsCreatingToken({ token_id: null, leader_id: null }, { tokenId: 't1' })).toBe(false);
+    expect(holdsCreatingToken({ token_id: 't1', leader_id: null }, { tokenId: 't2' })).toBe(false);
+    expect(holdsCreatingToken({ token_id: 't1', leader_id: null }, { tokenId: 't1' })).toBe(true);
   });
 });

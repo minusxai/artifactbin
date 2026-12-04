@@ -113,7 +113,11 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
   },
   async create(input){
    const requestKey=createHash('sha256').update(input.key).digest('hex');
-   const dependencyBody:Record<string,unknown>={reserved_id:reservedByPath.get(input.path),visibility:body.visibility??'unlisted',...(body.shares?{shares:body.shares}:{}),...(body.destination?{destination:body.destination}:{}),...(body.parent_id!==undefined?{parent_id:body.parent_id}:{}),...(input.kind==='dataset'?{title:input.path.split('/').at(-1),dataset:Buffer.from(input.base64,'base64').toString('utf8'),...(/^text\/csv\b/.test(input.contentType)?csvDatasetFields(input.path,Buffer.from(input.base64,'base64').toString('utf8')):{})}:{file:{filename:input.path.split('/').at(-1),contentType:input.contentType,base64:input.base64}})};
+   // FOLLOWS (lib/artifacts follows): a file written for an existing page is born its private follower; one written for
+   // a page not created yet takes the page's access until the page's own creation adopts it (`adopt`, the receipts
+   // marked with this page), so neither is ever readable wider than its page.
+   const access:Record<string,unknown>=page?.id?{leader_id:page.id}:{visibility:body.visibility??'unlisted',...(body.shares?{shares:body.shares}:{})};
+   const dependencyBody:Record<string,unknown>={reserved_id:reservedByPath.get(input.path),...access,...(body.destination?{destination:body.destination}:{}),...(body.parent_id!==undefined?{parent_id:body.parent_id}:{}),...(input.kind==='dataset'?{title:input.path.split('/').at(-1),dataset:Buffer.from(input.base64,'base64').toString('utf8'),...(/^text\/csv\b/.test(input.contentType)?csvDatasetFields(input.path,Buffer.from(input.base64,'base64').toString('utf8')):{})}:{file:{filename:input.path.split('/').at(-1),contentType:input.contentType,base64:input.base64}})};
    wrote.add(input.path);
    const created=await create(dependencyBody,{idempotencyKey:requestKey,account});
    const saved=created.body;if(!ok(created)||typeof saved.id!=='string')throw Error(saved.error==='unsupported_file_type'?unsupportedFile(input.path):typeof saved.error==='string'?saved.error:'Dependency publication failed');

@@ -13,6 +13,7 @@ import {catalogOf, datasetCreateFields, liveConnectionOf, loadDatasetRows} from 
  * answer with the same shape (`edit_id` and refresh `warnings` included).
  */
 import type { AccessActor } from '@/lib/accounts';
+import { accessOf } from '@/lib/artifact-access';
 import { SHARE_ROLES, type DatasetAccess, type ShareEntry, type ShareRole, type Visibility } from '@artifactbin/contracts/sharing';
 import { PARENT_REFUSED, artifactState, isParentRefusal, parentOf, resolveParent, type ArtifactRow, type ArtifactSummary, type ReplaceOpts, type VersionContent } from '@/lib/artifacts';
 import { rawUrl } from '@/lib/dataflow';
@@ -65,6 +66,15 @@ export const SUMMARY_META_FIELDS = {
   html: [],
 } as const;
 
+/**
+ * FOLLOWS (lib/artifact-access leader): the leader whose access this artifact takes — its id and title, never its
+ * owner columns — or nulls. Every artifact echo carries it, so a caller sees why its sharing answers for another row.
+ */
+const leaderWire = (row: Pick<ArtifactRow, 'leader_id' | 'leader'>) => ({
+  leader_id: row.leader_id ?? null,
+  leader: row.leader_id ? { id: row.leader_id, title: row.leader?.title ?? null } : null,
+});
+
 function summaryMeta(format: ArtifactRow['format'], meta: Record<string, unknown>) {
   const fields = SUMMARY_META_FIELDS[format] ?? [];
   return Object.fromEntries(fields.flatMap((key) => key in meta ? [[key, meta[key]]] : []));
@@ -110,7 +120,9 @@ export function artifactSummaryToWire(
 export const committedOpenAnnotations = (row: ArtifactRow): number => row.open_annotations ?? 0;
 
 /** Canonical saved ownership and provenance, shared by reads and write acknowledgments. */
-function artifactOwnershipWire(row: ArtifactRow) {
+function artifactOwnershipWire(given: ArtifactRow) {
+  // A follower's owner is its leader's (lib/artifact-access `accessOf`); its creator stays its own.
+  const row = accessOf(given);
   return {
     owner: row.group_id ? { type: 'group', id: row.group_id } : { type: 'personal' },
     group_id: row.group_id ?? null,
@@ -130,7 +142,8 @@ export async function artifactToWire(row: ArtifactRow, base: string, openAnnotat
   // null — a key in every agent's context that can carry no news.
   // `access` is the dataset write ACL: it rides on a dataset's wire only, and every other format's default
   // 'read' would read as a statement about the caller's access to it.
-  const { source, token_id: _token, user_id: _owner, deleted_at: _trashed, meta, format, access, ...rest } = row;
+  // `leader` is the leader's access columns as the seam loaded them (owner ids included): only its id and title leave.
+  const { source, token_id: _token, user_id: _owner, deleted_at: _trashed, meta, format, access, leader: _leader, ...rest } = row;
   const m = meta as { theme?: string; template?: string; colorMode?: 'light' | 'dark' | null };
   // Echo the LIVE vocabulary: a stored unknown theme reads back as none, so an
   // agent that read-before-writes never learns a name that publish would reject.
@@ -142,6 +155,7 @@ export async function artifactToWire(row: ArtifactRow, base: string, openAnnotat
     ...rest,
     ...(format === 'dataset' ? { access } : {}),
     ...artifactOwnershipWire(row),
+    ...leaderWire(row),
     state: content ? artifactState(row) : '',
     format,
     url: `${base}/a/${row.id}`,
@@ -324,6 +338,7 @@ export function replacedArtifactWire(
   return {
     ...monitoringGuidance(base,row.id,row.format),
     ...artifactOwnershipWire(row),
+    ...leaderWire(row),
     id: row.id, url: `${base}/a/${row.id}`, user_page_url: userPageUrlForOwner(row, owner), version: row.version, visibility: row.visibility,
     ...(affected?{affected_dependents:affected.map(dependent=>({id:dependent.id,title:dependent.title}))}:{}),
     // A replace moves the head pointer — hand back the new one so the caller
@@ -356,6 +371,7 @@ export function createdArtifactWire(row: ArtifactRow, base: string, owner: UserP
   return {
     ...monitoringGuidance(base,row.id,row.format),
     ...artifactOwnershipWire(row),
+    ...leaderWire(row),
     id: row.id, url: `${base}/a/${row.id}`, user_page_url: userPageUrlForOwner(row,owner), version: row.version, visibility: row.visibility,
     // The read-proof for the edit protocol: an agent can start editing straight
     // after create, without a round trip to learn the head pointer.

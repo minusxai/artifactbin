@@ -74,9 +74,9 @@ describe('the lattice is an ordering, and every question is a comparison on it',
 
 describe('linkRoleOf — what the address alone grants, the column with visibility as the gate above it', () => {
   it('private grants nothing; unlisted and public grant a view when no role is stored', () => {
-    expect(linkRoleOf({ visibility: 'private', link_role: null })).toBe('none');
-    expect(linkRoleOf({ visibility: 'unlisted', link_role: null })).toBe('viewer');
-    expect(linkRoleOf({ visibility: 'public', link_role: null })).toBe('viewer');
+    expect(linkRoleOf({ visibility: 'private', link_role: null, leader_id: null })).toBe('none');
+    expect(linkRoleOf({ visibility: 'unlisted', link_role: null, leader_id: null })).toBe('viewer');
+    expect(linkRoleOf({ visibility: 'public', link_role: null, leader_id: null })).toBe('viewer');
   });
 
   it('reads the stored role on a link-readable document', async () => {

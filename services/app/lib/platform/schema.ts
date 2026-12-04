@@ -96,6 +96,11 @@ const ARTIFACTS: Table = {
     { name: 'deleted_at', type: 'TIMESTAMPTZ' },
     // A GROUP's sign-in as the head's writer (lib/accounts `GroupPrincipal`): the group; the token id beside it, no person.
     { name: 'actor_group_id', type: 'TEXT' },
+    // FOLLOWS: the one LEADER whose access this row takes while set (lib/artifact-access `accessOf`, the scopes'
+    // effective row); NULL is "decides by its own columns", which every row written before the column existed is.
+    // Flat: a leader follows nothing, a follower leads nothing (lib/artifacts follows, the only writer). No foreign key,
+    // like `forked_from`: a trashed or erased leader leaves its followers deciding as private and unowned (fail closed).
+    { name: 'leader_id', type: 'TEXT' },
   ],
   primaryKey: ['id'],
   indexes: [
@@ -122,6 +127,9 @@ const ARTIFACTS: Table = {
     // same folder, carry the same title slug? Asked once per path segment of every listed page, so it must be one
     // exact probe; the GIN index above would instead return every root artifact of every owner for `'{}'`.
     { name: 'idx_artifacts_site_siblings', columns: ['ancestor_ids', TITLE_SLUG_SQL, 'user_id', 'group_id'], where: "deleted_at IS NULL AND visibility='public' AND format IN ('html','folder') AND title IS NOT NULL" },
+    // The followers of a leader (lib/artifacts follows): the trash cascade, re-pointing, the list under the leader and
+    // the fan-out of a leader's access change. Partial, so the rows that follow nothing cost it nothing.
+    { name: 'idx_artifacts_leader', columns: ['leader_id'], where: 'leader_id IS NOT NULL' },
     // An owner host's `/assets/<hash>` (lib/user-pages servesWebAsset): the pages naming that web image,
     // `meta->'webAssets' ? $hash`, without reading any page's source (lib/artifacts web-assets).
     { name: 'idx_artifacts_web_assets', columns: ["(meta->'webAssets')"], using: 'gin' },

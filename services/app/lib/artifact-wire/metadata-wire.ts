@@ -1,5 +1,5 @@
 import {artifactToWire,committedOpenAnnotations,parseShareEntries,parseSharingRevision,parseExpectedVersion,parseVisibilityValue,parseLinkRoleValue,parseParentField,parseAccessValue} from './wire';
-import { artifactState, getArtifactFor, getOwnedArtifactFor, isParentRefusal, isVersionConflict, resolveParent, setMetadataFor, type MetadataPatch } from '@/lib/artifacts';
+import { FollowsLeader, followsLeaderBody, artifactState, getArtifactFor, getOwnedArtifactFor, isParentRefusal, isVersionConflict, resolveParent, setMetadataFor, type MetadataPatch } from '@/lib/artifacts';
 import { writerFor } from '@/lib/artifact-access';
 import { shareTargetsRefusal, TEST_ACCOUNT_RESTRICTED, type AccessActor } from '@/lib/accounts';
 import {STORY_DESIGN_NAMES,STORY_TEMPLATE_NAMES} from '@/lib/validation';
@@ -39,7 +39,9 @@ export async function updateMetadataFromBody(actor:AccessActor,id:string,body:Re
  const parent=parseParentField(body);if(parent instanceof Reply)return parent;
  if(parent!==undefined){const placement=await resolveParent(writerFor(current),parent,{id,format:current.format});if(isParentRefusal(placement))return reply(placement,400);patch.ancestor_ids=placement.ancestor_ids;}
  if(!Object.keys(patch).length)return reply({error:'empty_metadata'},400);
- const row=await setMetadataFor(actor,id,patch,{...expected,expectedPolicyRevision:body.expectedPolicyRevision as number|undefined,expectedSharingRevision,allowEditor:!governs,dryRun});
+ let row;
+ try{row=await setMetadataFor(actor,id,patch,{...expected,expectedPolicyRevision:body.expectedPolicyRevision as number|undefined,expectedSharingRevision,allowEditor:!governs,dryRun});}
+ catch(error){if(error instanceof FollowsLeader)return reply(followsLeaderBody(error.leader),409);throw error;}
  if(!row)return reply({error:'not_found'},404);
  if(isVersionConflict(row)){const {conflict:_conflict,...conflict}=row;return reply(conflict,409);}
  return dryRun?reply({valid:true,dry_run:true,state:artifactState(current),commit_checks:['authorization','observed_state']}):reply(await artifactToWire(row,base,committedOpenAnnotations(row)));

@@ -15,7 +15,7 @@ export function publicSiteAncestors(row:string, kind:UserPagesOwner['kind']) {
 /** `owned`: the owner's rule over the folder row `p`. */
 const ancestorsHeld = (row:string, owned:string) => `NOT EXISTS (SELECT FROM unnest(${row}.ancestor_ids) WITH ORDINALITY path(id,depth)
     WHERE NOT EXISTS (SELECT FROM artifacts p WHERE p.id=path.id AND p.format='folder'
-      AND p.deleted_at IS NULL AND p.visibility='public' AND ${owned}
+      AND p.deleted_at IS NULL AND p.leader_id IS NULL AND p.visibility='public' AND ${owned}
       AND p.ancestor_ids=${row}.ancestor_ids[1:path.depth::int-1]))`;
 
 export async function hasPublicSiteAncestors(owner:UserPagesOwner,row:{id:string;ancestor_ids?:string[]|null}) {
@@ -66,7 +66,7 @@ export async function siteOwner(address:{handle:string;label:string}):Promise<Us
   const owner = await ownerForHandle(address.handle);
   if (!owner || owner.kind==='group') return address.label ? null : owner;
   const mapping = (await (await getDb()).query<{folder_id:string|null;live:boolean}>(`SELECT folder_id,
-    folder_id IS NULL OR EXISTS(SELECT 1 FROM artifacts a WHERE ${ownedFolder} AND id=folder_id AND visibility='public' AND ${publicSiteAncestors('a',owner.kind)}) AS live
+    folder_id IS NULL OR EXISTS(SELECT 1 FROM artifacts a WHERE ${ownedFolder} AND id=folder_id AND visibility='public' AND leader_id IS NULL AND ${publicSiteAncestors('a',owner.kind)}) AS live
     FROM user_site_roots WHERE user_id=$1 AND subdomain_label=$2`,[owner.id,address.label])).rows[0];
   if (!mapping) return address.label ? null : owner;
   return mapping.live ? {...owner,folderId:mapping.folder_id} : null;
@@ -96,7 +96,7 @@ export function readSitePageFile(address:{handle:string;label:string}) {
     LEFT JOIN user_site_roots r ON n.kind='user' AND r.user_id=n.id AND r.subdomain_label=${label}
     WHERE (SELECT count(*) FROM site_named)=1 AND (r.user_id IS NOT NULL OR ${label}='')
   )`,
-        where: `EXISTS (SELECT FROM site s WHERE a.visibility IN ('public','unlisted') AND a.format='html' AND a.deleted_at IS NULL
+        where: `EXISTS (SELECT FROM site s WHERE a.visibility IN ('public','unlisted') AND a.format='html' AND a.deleted_at IS NULL AND a.leader_id IS NULL
     AND CASE WHEN s.kind='group' THEN a.group_id=s.id ELSE a.group_id IS NULL AND a.user_id=s.id AND (s.folder_id IS NULL OR a.ancestor_ids @> ARRAY[s.folder_id]) END
     AND ${ancestorsHeld('a', owned)})`,
         params: [address.handle, address.label],

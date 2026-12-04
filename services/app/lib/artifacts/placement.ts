@@ -20,7 +20,7 @@ import { canAnnotate, canEdit, canRead } from '@artifactbin/contracts/sharing';
 // row-loading seam, so every one of them names the trash gate: a trashed
 // folder is not somewhere to file into, and a trashed child is not listed.
 import { ownerPredicate, LIVE_ARTIFACT_SQL, type ArtifactRow } from '@/lib/artifact-access';
-import { effectiveRole, roleWithoutLink } from '@/lib/artifact-access';
+import { accessOf, effectiveRole, roleWithoutLink } from '@/lib/artifact-access';
 import { ANONYMOUS_ACTOR, type AccessActor } from '@/lib/accounts';
 import type { ArtifactFormat } from '@artifactbin/contracts/artifact-format';
 import { artifactChannel } from '@artifactbin/contracts/live-channels';
@@ -71,11 +71,11 @@ export const isParentRefusal = (r: { ancestor_ids: string[] } | ParentRefusal): 
 
 /** Shared shelf admission, also used by paginated group collections. */
 export async function listedFolderChild(
-  child: Pick<ArtifactRow, 'id'|'user_id'|'token_id'|'visibility'> & Partial<Pick<ArtifactRow,'group_id'|'format'>>,
+  child: Pick<ArtifactRow, 'id'|'user_id'|'token_id'|'visibility'|'leader_id'> & Partial<Pick<ArtifactRow,'group_id'|'format'|'leader'>>,
   actor: AccessActor,
   insider: boolean,
 ): Promise<boolean> {
-  return insider || child.visibility === 'public' || canRead(await roleWithoutLink(child, actor));
+  return insider || accessOf(child).visibility === 'public' || canRead(await roleWithoutLink(child, actor));
 }
 
 /**
@@ -109,7 +109,7 @@ export async function listedFolderChild(
  *    every other surface here refuses.
  */
 export async function selectChildren(
-  folder: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id' | 'visibility' | 'link_role'>,
+  folder: Pick<ArtifactRow, 'id' | 'user_id' | 'token_id' | 'visibility' | 'link_role' | 'leader_id'> & Partial<Pick<ArtifactRow, 'leader'>>,
   viewer: AccessActor | null,
 ): Promise<{ children: ChildRow[]; numbers: boolean; views: ReadonlyMap<string, number>; sparkline: (id: string) => Promise<string> }> {
   const db = await getDb();
@@ -124,9 +124,9 @@ export async function selectChildren(
   const insider = canAnnotate(folderRole);
   const r = await db.query<ChildRow>(
     `SELECT id, title, format, cardinality(ancestor_ids)::int AS level, visibility, updated_at,
-            user_id, group_id, token_id, link_role, version
+            user_id, group_id, token_id, link_role, version, leader_id
        FROM artifacts
-      WHERE ancestor_ids[cardinality(ancestor_ids)] = $1 AND ${LIVE_ARTIFACT_SQL}
+      WHERE ancestor_ids[cardinality(ancestor_ids)] = $1 AND ${LIVE_ARTIFACT_SQL} AND leader_id IS NULL
       ORDER BY updated_at DESC
       LIMIT 500`,
     [folder.id],
@@ -274,6 +274,8 @@ interface ChildRow {
   token_id: string;
   link_role: ArtifactRow['link_role'];
   version: number;
+  /** Always null: a shelf lists followers only under their leader. */
+  leader_id: null;
 }
 
 /**

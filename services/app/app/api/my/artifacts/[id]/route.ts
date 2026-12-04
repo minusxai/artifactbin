@@ -11,7 +11,7 @@
 import { artifactToWireWithAnnotations } from '@/lib/annotations';
 import {runOperation} from '@/lib/operations';
 import { ensureUserToken, withAccountToken } from '@/lib/accounts';
-import { getEditableArtifactFor, readableArtifact } from '@/lib/artifacts';
+import { followersOf, getEditableArtifactFor, readableArtifact } from '@/lib/artifacts';
 import { updateMetadataFromBody } from '@/lib/artifact-wire';
 import { browserActor } from '@/lib/authentication';
 import { trashArtifactFor } from '@/lib/workspace';
@@ -43,7 +43,8 @@ export async function GET(request: Request, ctx: { params: Promise<{ id: string 
         : ref;
     }));
   }
-  return json(wire);
+  // FOLLOWS (lib/artifact-access leader): a leader lists its followers here, under it, as no listing does.
+  return json({ ...wire, followers: row.leader_id ? [] : await followersOf(row.id) });
 }
 
 /**

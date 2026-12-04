@@ -18,7 +18,7 @@ import {GroupError,actorGroupRole,groupChain} from '@/lib/groups';
 import {getDb} from '@/lib/platform';
 
 const LIMIT=200;
-type Row={id:string;title:string|null;updated_at:Date|string;user_id:string|null;token_id:string|null;group_id:string|null;format:'html'};
+type Row={id:string;title:string|null;updated_at:Date|string;user_id:string|null;token_id:string|null;group_id:string|null;format:'html';leader_id:null};
 
 export async function groupArtifactsFor(actor:AccessActor,groupId:string):Promise<GroupArtifact[]>{
  const db=await getDb();
@@ -26,8 +26,8 @@ export async function groupArtifactsFor(actor:AccessActor,groupId:string):Promis
  if(!actor.userId||!await actorGroupRole(actor,groupId,db))throw new GroupError('not_found',404);
  const chain=await groupChain(db,groupId);
  if(!chain.length)throw new GroupError('not_found',404);
- const candidates=(await db.query<Row>(`SELECT id,title,updated_at,user_id,token_id,group_id,format FROM artifacts a
-   WHERE a.format='html' AND a.${LIVE_ARTIFACT_SQL} AND (a.group_id=ANY($1::text[]) OR EXISTS (SELECT 1 FROM artifact_group_shares s WHERE s.artifact_id=a.id AND s.group_id=ANY($1::text[])))
+ const candidates=(await db.query<Row>(`SELECT id,title,updated_at,user_id,token_id,group_id,format,leader_id FROM artifacts a
+   WHERE a.format='html' AND a.${LIVE_ARTIFACT_SQL} AND a.leader_id IS NULL AND (a.group_id=ANY($1::text[]) OR EXISTS (SELECT 1 FROM artifact_group_shares s WHERE s.artifact_id=a.id AND s.group_id=ANY($1::text[])))
    ORDER BY a.updated_at DESC,a.id LIMIT ${LIMIT}`,[chain])).rows;
  const rows:Row[]=[];
  for(const row of candidates)if(await roleWithoutLink(row,actor)!=='none')rows.push(row);
