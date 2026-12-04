@@ -35,6 +35,11 @@ const file=await realpath(positional(positionals)),server=serverOrigin(selectedS
    options.env)),client=makeClient(server,options),bytes=await readFile(file),extension=
    path.extname(file).toLowerCase();
 const parent=values.parent===undefined?undefined:resolveTarget(values.parent,server).id;
+// --leader: new work follows that artifact (its access, owner), private under its owner.
+const leader=values.leader===undefined?undefined:resolveTarget(values.leader,server).id;
+for(const flag of ['visibility','group','personal'])if(leader!==undefined&&values[flag]!==undefined)
+ throw new ToolError('leader_owns_access',`--leader gives the new work its leader's access and `+
+  `owner; drop --${flag}.`,2);
 if(values.type==='connection'){if(parent!==undefined)throw new ToolError('parent_not_supported',
    'Connection publishing does not support --parent.',2);
  return publishConnection(client,file,values);}
@@ -57,7 +62,7 @@ if((values.template!==undefined||values['owner-column']!==undefined)&&(type!=='d
   `${marker.id}.`,2,`To update page ${marker.id}: node scripts/publish.mjs ${name}. For a second `+
   'page from it, delete its last line (the af-authoring marker) first.');
  const updating=!values.create&&Boolean(target||marker);
- for(const flag of ['group','personal','parent'])if(updating&&values[flag]!==undefined)
+ for(const flag of ['group','personal','parent','leader'])if(updating&&values[flag]!==undefined)
  throw new ToolError(
   flag+'_not_for_update',`--${flag} places a new page; it never moves an existing one.`,2,
   `Drop --${flag} (updates keep their owner) or use --create for a new page.`);
@@ -114,13 +119,15 @@ if(baseline){delete body.visibility;body.expectedVersion=baseline.version;body.e
    baseline.state;
  if(values.visibility&&Number.isSafeInteger(baseline.sharingRevision))
   body.expectedSharingRevision=baseline.sharingRevision;
-}else body.visibility='unlisted';
+}else if(leader===undefined)body.visibility='unlisted';
 if(values.visibility)body.visibility=enumValue(values.visibility,['private','unlisted','public'],
    'visibility');if(values.title!==undefined)body.title=values.title;
  if(parent!==undefined)body.parent_id=parent;
+ if(leader!==undefined)body.leader_id=leader;
  // New file datasets keep their actual filename; updates retain the saved title unless asked.
  if(type==='dataset'&&!baseline&&values.title===undefined)body.title=path.basename(file);
- if(!baseline){const destination=await newDestination(client,values,options.env);
+ if(!baseline&&leader===undefined){const destination=await newDestination(client,values,
+  options.env);
   if(destination)body.destination=destination;}
  if(values['dry-run']){
 const report=fixed&&(await import('./preview-html.mjs')).formatAutofixReport(fixed,{file:

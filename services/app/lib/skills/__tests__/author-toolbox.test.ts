@@ -408,6 +408,22 @@ it('publish --group resolves the group, sends its destination for a Member or an
   await expect(publishCommand({values:{server,group:'team',create:true},positionals:[file]},options)).rejects.toMatchObject({code:'group_publish_refused',exit:3,
    message:'Refused: '+reason,recovery:expect.stringContaining('--group'),details:{error:'invalid_destination'}});
 });
+it('publish --leader sends leader_id for new work, without a visibility or destination, and refuses flags it supersedes',async()=>{
+ const {publishCommand}=await import('../../../skills/artifactbin/scripts/toolbox-publish.mjs');
+ const root=await tempDir('publish-leader-',onTestFinished),server='https://example.test';
+ const dir=path.join(root,'project');await mkdir(dir);
+ const file=path.join(dir,'chart.png');await writeFile(file,Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==','base64'));
+ const sent:any[]=[];
+ const fetcher=async(_url:any,init:any)=>{const body=JSON.parse(String(init.body));sent.push(body);
+  return Response.json({id:'NEW123',url:server+'/a/NEW123',version:1,state:'c'.repeat(64),format:'image',leader_id:'PAGE12',leader:{id:'PAGE12',title:'Page'},visibility:'private'},{status:201});};
+ const options={env:syntheticEnv(server,path.join(root,'home'),{token:'private-fixture'}),fetcher,log:()=>{}};
+ await publishCommand({values:{server,leader:`${server}/a/PAGE12`,create:true},positionals:[file]},options);
+ expect(sent.at(-1)).toMatchObject({leader_id:'PAGE12'});
+ expect(sent.at(-1)).not.toHaveProperty('visibility');expect(sent.at(-1)).not.toHaveProperty('destination');
+ for(const flag of [{visibility:'public'},{group:'team'},{personal:true}])
+  await expect(publishCommand({values:{server,leader:'PAGE12',create:true,...flag},positionals:[file]},options)).rejects.toMatchObject({code:'leader_owns_access',exit:2});
+ await expect(publishCommand({values:{server,leader:'PAGE12',artifact:'OLD123'},positionals:[file]},options)).rejects.toMatchObject({code:'leader_not_for_update'});
+});
 it('exports the same DESCRIPTION the registry reads, from each real script',async()=>{
  const {COMMANDS}=await import('../../../skills/artifactbin/scripts/toolbox-commands.mjs');
  const {descriptionOf}=await import('../../../skills/artifactbin/scripts/toolbox-description.mjs');
