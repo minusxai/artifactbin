@@ -40,6 +40,9 @@ describe('creating and changing a follower', () => {
     expect((await body(await putLeader(request(`/api/my/artifacts/${leader.id}/leader`, { method: 'PUT', origin: 'same', actor: session(owner), json: { leader_id: file.id } }), params(leader.id)))).json).toMatchObject({ error: 'follow_refused', reason: 'leader_follows' });
     const refused = await body(await putSharing(request(`/api/my/artifacts/${file.id}/sharing`, { method: 'PUT', origin: 'same', actor: session(owner), json: { visibility: 'public' } }), params(file.id)));
     expect(refused).toMatchObject({ status: 409, json: { error: 'artifact_follows_leader', leader: { id: leader.id, title: 'Leader' } } });
+    // A person reads one plain sentence; the code field alone is for machines (no route, no JSON in the words).
+    expect(refused.json.message).toBe('This follows Leader: its access is that page\'s. Stop following to set its own.');
+    expect(JSON.stringify([refused.json.message, refused.json.hint])).not.toMatch(/\/api\/|leader_id|PUT/);
     const state = (await body(await getSharing(request(`/api/my/artifacts/${file.id}/sharing`, { actor: session(owner) }), params(file.id)))).json;
     // Its own settings, superseded: exactly what stopping following gives back.
     expect(state).toMatchObject({ leader_id: leader.id, canStopFollowing: true, visibility: 'unlisted', shares: [{ email: 'friend@example.test', role: 'viewer' }] });

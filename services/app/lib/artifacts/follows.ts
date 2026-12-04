@@ -112,12 +112,17 @@ export async function followersOf(leaderId: string, q?: Queryable): Promise<Arra
 export class FollowsLeader extends Error {
   constructor(readonly leader: { id: string; title: string | null }) { super('artifact_follows_leader'); }
 }
-/** The refusal's body: `artifact_follows_leader`, the leader, and the two ways forward. */
-export const followsLeaderBody = (leader: { id: string; title: string | null }) => ({
-  error: 'artifact_follows_leader',
-  leader,
-  hint: `Its access follows ${leader.title ? `"${leader.title}"` : leader.id}: change that artifact's sharing, or stop following first (PUT /api/my/artifacts/ID/leader with {"leader_id": null}).`,
-});
+/**
+ * The refusal's body: the machine code (`artifact_follows_leader`) and the leader for code; for a person, one plain
+ * sentence (`message`, also `hint`), which a page may show as it is: no route, no JSON. `act`: what was refused.
+ */
+export const followsLeaderBody = (leader: { id: string; title: string | null }, act: 'sharing' | 'restore' = 'sharing') => {
+  const name = leader.title?.trim() || 'another page';
+  const message = act === 'restore'
+    ? `This follows ${name}, which is in the trash: restore ${name} and this comes back with it.`
+    : `This follows ${name}: its access is that page's. Stop following to set its own.`;
+  return { error: 'artifact_follows_leader', leader, message, hint: message };
+};
 /** Throw `FollowsLeader` when `row` follows a leader: called by every audience writer, under its row lock. */
 export function refuseAudienceChangeWhileFollowing(row: { leader_id: string | null; leader?: { id: string; title: string | null } | null }): void {
   if (row.leader_id) throw new FollowsLeader({ id: row.leader_id, title: row.leader?.title ?? null });

@@ -497,7 +497,7 @@ const restoreArtifactOp: Operation = {
   async run(ctx, input) {
     let restored;
     try { restored = await restoreArtifactFor(ctx.actor, String(input.id)); }
-    catch (error) { if (error instanceof FollowsLeader) return reply(followsLeaderBody(error.leader), 409); throw error; }
+    catch (error) { if (error instanceof FollowsLeader) return reply(followsLeaderBody(error.leader, 'restore'), 409); throw error; }
     if (!restored) return reply({ error: 'not_found' }, 404);
     return reply({ id: restored.id, url: `${ctx.base}/a/${restored.id}`, parent_id: restored.ancestor_ids.at(-1) ?? null, ancestor_ids: restored.ancestor_ids });
   },

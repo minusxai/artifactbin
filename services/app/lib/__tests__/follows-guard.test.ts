@@ -47,7 +47,7 @@ const REVIEWED:Record<string,{uses:Uses;why:string}>={
  'lib/artifacts/current-page.ts':{uses:{artifactsSql:4,leader_id:2},why:'page reads select the leader; the personal owner chip is the leader\'s owner'},
  'lib/artifacts/dataset-commit.ts':{uses:{artifactsSql:2},why:'policy readers through policyReaderSql (effective row) and scoped updates'},
  'lib/artifacts/dependents.ts':{uses:{artifactsSql:1},why:'a scoped read selecting the leader'},
- 'lib/artifacts/follows.ts':{uses:{visibility:1,link_role:1,artifactsSql:11,leader_id:23},why:'THE WRITER of leader_id: ordered row locks, flat, re-pointing, creation seam, adoption'},
+ 'lib/artifacts/follows.ts':{uses:{visibility:1,link_role:1,artifactsSql:11,leader_id:22},why:'THE WRITER of leader_id: ordered row locks, flat, re-pointing, creation seam, adoption'},
  'lib/artifacts/follows-migration.ts':{uses:{artifactsSql:6,writerFor:1,leader_id:8},why:'the operator migrations: receipts read in one pass, files follow their one same-owner live page under ordered row locks, a split page\'s copies are created as its followers under its owner (writerFor through accessOf)'},
  'lib/artifacts/identities.ts':{uses:{artifactsSql:2},why:'the id registry checks an id is unused'},
  'lib/artifacts/membership/membership.ts':{uses:{artifactsSql:3,leader_id:2},why:'reads the row with its leader; refuses giving access on a follower'},

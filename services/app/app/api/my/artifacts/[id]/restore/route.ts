@@ -23,7 +23,7 @@ export async function POST(request: Request, ctx: { params: Promise<{ id: string
   let restored;
   // A follower whose leader is in the trash comes back with it, never alone (a 409 naming the leader).
   try { restored = await restoreArtifactFor(actor, id); }
-  catch (error) { if (error instanceof FollowsLeader) return json(followsLeaderBody(error.leader), 409); throw error; }
+  catch (error) { if (error instanceof FollowsLeader) return json(followsLeaderBody(error.leader, 'restore'), 409); throw error; }
   if (!restored) return json({ error: 'not_found' }, 404);
   return json({ id: restored.id, url: `/a/${restored.id}`, parent_id: restored.ancestor_ids.at(-1) ?? null, ancestor_ids: restored.ancestor_ids });
 }
