@@ -71,7 +71,7 @@ it('marks overflowing tables in the native HTML core and updates the fade at the
  const win={setTimeout:(callback:()=>void)=>{const id=nextTimer++;timers.set(id,callback);return id;},clearTimeout(id:number){timers.delete(id);},addEventListener(name:string,listener:(event:Event)=>void){if(name==='resize')resizeAdds++;resizeListeners.set(name,listener);},removeEventListener(name:string){if(name==='resize')resizeRemoves++;resizeListeners.delete(name);},MutationObserver:Observer};
  (win as {parent?:unknown}).parent=win;
  let ready:((event:Event)=>void)|undefined;
- const doc={defaultView:win,readyState:'loading',body:{},addEventListener(name:string,listener:(event:Event)=>void){if(name==='DOMContentLoaded')ready=listener;},removeEventListener(name:string){if(name==='DOMContentLoaded')ready=undefined;},documentElement:{hasAttribute:()=>false},
+ const doc={defaultView:win,readyState:'loading',body:{},addEventListener(name:string,listener:(event:Event)=>void){if(name==='DOMContentLoaded')ready=listener;},removeEventListener(name:string){if(name==='DOMContentLoaded')ready=undefined;},documentElement:{hasAttribute:()=>false,setAttribute(){}},
   querySelector(selector:string){if(selector==='table')return wide;return selector==='[data-af="runtime"]'?{textContent:JSON.stringify({pageId:'p',revision:'1',backends:[],offline:false})}:null;},
   querySelectorAll(selector:string){return selector.startsWith('table')?tables:[];},
   createElement(){return {type:'',textContent:''};},currentScript:{src:'',after(){}},

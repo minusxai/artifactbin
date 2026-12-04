@@ -23,6 +23,15 @@ it('sends an export capture\'s sql to the page SQL door with the key, read-only,
  }
 });
 
+it('sends a guest embed\'s sql to its own origin\'s guest door, credential-free and read-only',async()=>{
+ const send=vi.fn<typeof fetch>(async()=>new Response(JSON.stringify({rows:[]})));
+ await createDomainSql({pageId:'abc123',revision:'2'},{href:'https://616263313233-embed.pages.example.test/?mx-mode=dark'},send,'embed')({sql:'select 1',params:{}});
+ const [url,init]=send.mock.calls[0]!;
+ expect(String(url)).toBe('https://616263313233-embed.pages.example.test/a/abc123/sql');
+ expect(init).toMatchObject({method:'POST',credentials:'omit',redirect:'error'});
+ expect(JSON.parse(String(init!.body))).toEqual({sql:'select 1',params:{},revision:'2',readOnly:true});
+});
+
 it('a publishing-host page follows its own guest event stream: dataset changes as names, each revision once; a capture opens none',async()=>{
  const {followDomainEvents}=await import('../domain-reads');
  const sources:Array<{url:string;closed:boolean;listeners:Record<string,(event:{data:string})=>void>}>=[];
