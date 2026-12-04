@@ -5,10 +5,11 @@ import type {HtmlPageLink} from '@artifactbin/contracts/html-page';
 /*
  * A DATASET'S MARK: everything about its row that changes when what a reader
  * may see of it does — its rows (version, edit id, stored meta), who may read
- * it (visibility, link role, shares, policy) and whether it exists. Opaque and
+ * it (visibility, link role, shares, policy; a follower's leader's too, lib/artifact-access leader) and whether it exists. Opaque and
  * short; a spurious difference costs one re-run, never a missed one.
  */
-const MARK_SQL = `SELECT id, version, edit_id, visibility, link_role, sharing_revision, policy_revision, deleted_at IS NULL AS live, md5(meta::text) AS meta
+const MARK_SQL = `SELECT id, version, edit_id, visibility, link_role, sharing_revision, policy_revision, deleted_at IS NULL AS live, md5(meta::text) AS meta,
+    leader_id, (SELECT json_build_array(l.visibility, l.link_role, l.sharing_revision, l.user_id, l.group_id, l.deleted_at IS NULL) FROM artifacts l WHERE l.id = artifacts.leader_id) AS leader
   FROM artifacts WHERE id = ANY($1::text[])`;
 
 /** The current mark of each of these datasets; a missing one has none. Also the guest snapshots' freshness rule (lib/publish/prepared/snapshots.server). */

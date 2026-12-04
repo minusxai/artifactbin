@@ -20,7 +20,7 @@ export async function htmlSharedRevisions(db:Queryable,links:readonly HtmlPageLi
  const allowed=new Set((await Promise.all(datasets.map(async link=>await access.mayReadDataset(link.datasetId)?link.datasetId:null))).filter((id):id is string=>id!==null));
  const rows=allowed.size?(await db.query<{id:string;version:number;edit_id:string;live:boolean;authority:string}>(
   `SELECT id,version,edit_id,deleted_at IS NULL AS live,
-    md5(json_build_array(access,policy_revision,sharing_revision)::text) AS authority
+    md5(json_build_array(access,policy_revision,sharing_revision,leader_id,(SELECT json_build_array(l.visibility,l.link_role,l.sharing_revision,l.user_id,l.group_id,l.deleted_at IS NULL) FROM artifacts l WHERE l.id=artifacts.leader_id))::text) AS authority
     FROM artifacts WHERE id=ANY($1::text[])`,[[...allowed]])).rows:[];
  return datasets.map(link=>{
   if(!allowed.has(link.datasetId))return {name:link.name,revision:'unavailable'};

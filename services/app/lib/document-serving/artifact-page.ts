@@ -21,7 +21,7 @@ import { datasetRowsFor, sqlRefusal } from '@/lib/dataset-permissions';
  * carries its original sharing/comment shell and a ticketed frame, never its source.
  */
 import { admitRead, readableArtifact, UnservableDocument, getArtifactHeaderById, hasInvitedUsersFor, type ArtifactHeader, type ArtifactRow } from '@/lib/artifacts';
-import { effectiveRole, managesSharing } from '@/lib/artifact-access';
+import { accessOf, effectiveRole, managesSharing } from '@/lib/artifact-access';
 import { folderPageFor, accountWorkspaceFor } from '@/lib/workspace';
 import { resolveStoredStoryDesign } from '@/lib/html-systems';
 import { baseUrl, json, parseCookie, canonicalArtifactPath } from '@/lib/http';
@@ -289,7 +289,8 @@ async function answerArtifactPage(request: Request, id: string, options: Artifac
     group_id: groupId,
     editId: artifact.edit_id,
     format: artifact.format,
-    visibility: artifact.visibility,
+    // What reaches it: a follower's leader's (lib/artifact-access leader).
+    visibility: accessOf(artifact).visibility,
     user_page_url: publishedUrl,
     ...(chrome?.hasInvitedUsers !== undefined ? { hasInvitedUsers: chrome.hasInvitedUsers } : {}),
     title: documentTitle ?? row.title,

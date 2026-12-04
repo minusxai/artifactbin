@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest';
 import { useAppHarness } from '@/__tests__/harness';
 import { identityForUser, mintToken } from '@/lib/accounts';
-import { LeaderNotLoaded, accessOf, effectiveRole, editorScope, linkRoleOf, ownerScope, ownsArtifact, reactionScope, sharingScope, annotationScope, writerFor, lockAuthorization, type Scope } from '@/lib/artifact-access';
+import { LeaderNotLoaded, accessOf, commentMonitorScope, effectiveRole, editorScope, linkRoleOf, ownerScope, ownsArtifact, policyReaderSql, reactionScope, sharingScope, annotationScope, writerFor, lockAuthorization, type Scope } from '@/lib/artifact-access';
 import { FollowRefused, admitRead, canReadArtifact, createArtifact, getArtifactById, getArtifactHeaderById, getLinkReadableArtifact, readableArtifact, readableArtifactHeader, setLeader, updateSharingFor, accessMoved } from '@/lib/artifacts';
 import { datasetReadAccess, datasetRole } from '@/lib/dataset-permissions';
 import { getDb } from '@/lib/platform';
@@ -110,6 +110,22 @@ describe('rule 0: a follower has no access of its own', () => {
     expect(await canReadArtifact((await getArtifactById(file.id))!, owner)).toBe(true);
     await sql('UPDATE artifacts SET dataset_policy=$2::jsonb, policy_revision=policy_revision+1 WHERE id=$1', [data.id, JSON.stringify(readAllPolicy())]);
     expect(await canReadArtifact((await getArtifactById(file.id))!, stranger)).toBe(true);
+  });
+});
+
+describe('the raw SQL fragments decide over the leader too', () => {
+  it('policyReaderSql and commentMonitorScope reach a follower exactly as its leader', async () => {
+    const owner = await account('owner@example.test'), stranger = await account('stranger@example.test');
+    const leader = await mine(owner, 'Leader'), data = await dataset(owner);
+    await updateSharingFor(owner, leader.id, { visibility: 'private' });
+    await updateSharingFor(owner, data.id, { visibility: 'public' });
+    await follow(owner, data.id, leader.id);
+    const policyReads = async () => (await sql(`SELECT id FROM artifacts WHERE id=$1 AND ${policyReaderSql('$2', '$3')}`, [data.id, stranger.userId, null])).length === 1;
+    expect(await policyReads()).toBe(false);
+    expect(await reaches(commentMonitorScope(stranger), data.id)).toBe(false);
+    await updateSharingFor(owner, leader.id, { shares: [{ email: 'stranger@example.test', role: 'commenter' }] });
+    expect(await policyReads()).toBe(true);
+    expect(await reaches(commentMonitorScope(stranger), data.id)).toBe(true);
   });
 });
 

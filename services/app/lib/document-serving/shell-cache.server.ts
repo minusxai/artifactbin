@@ -9,6 +9,7 @@
  * its version, edit, metadata digest and live revision are in the key, so a new version or new live text is a miss, never
  * the old body.
  */
+import { accessOf } from '@/lib/artifact-access';
 import { ANONYMOUS_ACTOR } from '@/lib/accounts';
 import { sessionActor } from '@/lib/authentication';
 import {readableArtifactIdentity} from '@/lib/artifacts';
@@ -56,7 +57,7 @@ export async function cachedShell({request, id, encoding, build, fallbackId}: Sh
   const key = renderKey({
     kind: 'shell', origin: baseUrl(request), path: url.pathname, theme: parseCookie(request.headers.get('cookie'), THEME_KEY) ?? null,
     encoding, build, id: row.id, version: row.version, edit: row.edit_id, updated: row.updated_at, meta: row.meta_digest,
-    title: row.title, description: row.description, visibility: row.visibility,
+    title: row.title, description: row.description, visibility: accessOf(row).visibility, leader: row.leader?.sharing_revision ?? null,
     // A page's live text (lib/artifacts current-page) names and draws it too: its live revision is in the key.
     live,
   });

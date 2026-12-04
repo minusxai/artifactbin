@@ -30,7 +30,7 @@ import { storedPolicy, type StoredPolicy } from '@/lib/dataset-permissions';
 import { catalogOf, keepDatasetConfiguration, LEGACY_POLICY_REFUSED, LIVE_QUERY_TABLE, liveConnectionOf, liveQueryRoles, liveRulesProblems, type DatasetTable } from '@/lib/datasets';
 import { writeDatasetPolicy } from '@/lib/document-data';
 import { getDb } from '@/lib/platform';
-import { managesSharing } from '@/lib/artifact-access';
+import { accessOf, managesSharing } from '@/lib/artifact-access';
 import { hasuraNames, storedConfiguration } from '@/lib/datasets/graphql-names';
 
 interface PolicyReply { status: number; body: Record<string, unknown> }
@@ -55,7 +55,8 @@ const shapeOf = (tables: readonly DatasetTable[]): DatasetPermissionsShape => ({
   tables: tables.map((t) => ({ table: { schema: t.schema, name: t.name }, columns: t.columns.map((c) => c.name) })),
 });
 const readBack = (policy: DatasetPermissions, row: ArtifactRow) => {
-  const back = readBackDatasetPermissions(policy, { visibility: row.visibility });
+  // The effective visibility: a dataset following a page reads back as private as the page is (lib/artifact-access leader).
+  const back = readBackDatasetPermissions(policy, { visibility: accessOf(row).visibility });
   return { readBack: back.text, readBackTables: back.tables, warnings: back.warnings };
 };
 

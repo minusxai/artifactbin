@@ -43,7 +43,7 @@ export async function projectNotifications(tx:Queryable,event:EventEnvelope):Pro
   return;
  }
  if((event.object_kind==='artifact'&&event.verb==='liked')||(event.object_kind==='user'&&event.verb==='followed')){
-  const recipient=event.object_kind==='user'?objectId:(await tx.query<{user_id:string}>('SELECT user_id FROM artifacts WHERE id=$1',[objectId])).rows[0]?.user_id;
+  const recipient=event.object_kind==='user'?objectId:(await tx.query<{user_id:string}>('SELECT e.user_id FROM artifacts a JOIN artifacts e ON e.id=COALESCE(a.leader_id,a.id) WHERE a.id=$1',[objectId])).rows[0]?.user_id;
   if(!recipient||recipient===sender||await blocked(tx,sender,recipient))return;
   const kind=event.verb==='liked'?'like':'follow';
   await recordNotification(tx,{id:`social:${kind}:${sender}:${objectId}`,artifactId:event.object_kind==='artifact'?objectId:null,recipientId:recipient,senderId:sender,kind,once:true,sourceEventId:event.id});
@@ -60,7 +60,7 @@ export async function projectNotifications(tx:Queryable,event:EventEnvelope):Pro
  const kind=kinds[event.verb];if(!kind)return;
  const target=String(payload.user_id),revision=Number(payload.revision);
  const source=typeof payload.mention_ref==='string'?payload.mention_ref:null;
- const recipients=kind==='request'?(await tx.query<{id:string}>(`SELECT u.id FROM users u JOIN artifacts a ON a.id=$1
+ const recipients=kind==='request'?(await tx.query<{id:string}>(`SELECT u.id FROM users u JOIN artifacts f ON f.id=$1 JOIN artifacts a ON a.id=COALESCE(f.leader_id,f.id)
  WHERE u.id=a.user_id OR EXISTS(SELECT 1 FROM artifact_shares s WHERE s.artifact_id=a.id AND s.role='editor' AND (s.user_id=u.id OR (s.user_id IS NULL AND s.email=u.email)))`,[objectId])).rows.map(r=>r.id):[target];
  for(const recipient of new Set(recipients)){
   if(recipient===sender||await blocked(tx,sender,recipient))continue;
