@@ -11,7 +11,8 @@ it('confirms before moving a document to trash and reports refusal', async () =>
   vi.stubGlobal('fetch', fetcher);
   const view = render(() => <DeleteAction id="abc" title="Report" onDeleted={() => {}} />);
   fireEvent.click(view.getByRole('button', { name: 'Delete Report' }));
-  expect(fetcher).not.toHaveBeenCalled();
+  // Opening the confirmation only reads how many followers would go with it; nothing is deleted yet.
+  expect(fetcher).not.toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ method: 'DELETE' }));
   fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }));
   await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('forbidden'));
 });

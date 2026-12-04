@@ -54,6 +54,22 @@ interface SharingState {
   writtenBy?: Array<{ id: string; title: string | null; mutations: string[] }>;
   /** False for an editor by link alone, who may read this and change none of it. */
   canManageSharing?: boolean;
+  /**
+   * FOLLOWS: the leader whose access this artifact takes. While set, everything above is its own stored setting,
+   * superseded and unchangeable: what it reverts to when it stops following (the "Stop following" preview).
+   */
+  leader_id?: string | null; leader?: { id: string; title: string | null } | null;
+  /** The viewer may stop it following (the owner, through its leader and by its own columns). */
+  canStopFollowing?: boolean;
+  /** A leader's live followers, counted. */
+  followers?: number;
+}
+interface Follower { id: string; title: string | null; format: string }
+/** The access a follower reverts to, said in the panel's own words (link tier, link role, people). */
+function revertSummary(state: SharingState): string {
+  const link = state.visibility === 'private' ? 'private: only invited people' : `${state.visibility}: anyone with the link ${SHARE_ROLE_LABEL[state.linkRole ?? 'viewer']}`;
+  const people = state.shares.length ? state.shares.map((share) => `${share.email} (${SHARE_ROLE_LABEL[share.role]})`).join(', ') : 'nobody invited';
+  return `It goes back to its own settings — ${link}; people: ${people}.`;
 }
 // Module-level, so the groups' option objects keep their identity across the refetches a change causes (ToggleGroup keys by it, and a rebuilt row would drop focus).
 const VISIBILITY_OPTIONS = (['public', 'unlisted', 'private'] as const).map(value => ({
@@ -86,9 +102,16 @@ export function DocumentSharing(props: {
   const canManage = () => (props.owner || Boolean(props.editable)) && state()?.canManageSharing !== false;
   const [open, setOpen] = createSignal(props.variant === 'dialog');
   const [state, setState] = createSignal<SharingState | null>(null);
+  /** A follower's own settings are superseded: every control is shown, disabled. */
+  const locked = () => !!state()?.leader_id;
+  const leaderName = () => state()?.leader?.title || state()?.leader_id || '';
+  const [stopAsked, setStopAsked] = createSignal(false);
+  const [stopBusy, setStopBusy] = createSignal(false);
+  const [stopError, setStopError] = createSignal<string | null>(null);
+  const [followers, setFollowers] = createSignal<Follower[]>([]);
   const canPrivate = createMemo(() => state()?.canPrivate !== false);
   const canPublic = createMemo(() => state()?.canPublic !== false);
-  const visibilityOptions = createMemo(() => VISIBILITY_OPTIONS.filter(option => option.value !== 'private' || canPrivate()).map(option => option.value === 'public' && !canPublic() ? { ...option, disabled: true, tooltip: PUBLIC_DISABLED } : option));
+  const visibilityOptions = createMemo(() => VISIBILITY_OPTIONS.filter(option => option.value !== 'private' || canPrivate()).map(option => option.value === 'public' && !canPublic() ? { ...option, disabled: true, tooltip: PUBLIC_DISABLED } : locked() ? { ...option, disabled: true } : option));
   const [email, setEmail] = createSignal('');
   const [error, setError] = createSignal('');
   const [copied, setCopied] = createSignal(false);
@@ -138,15 +161,35 @@ export function DocumentSharing(props: {
     if (done) setConfirmReadOnly(false);
     else setReadOnlyError('Could not update sharing. Try again.');
   };
+  const load = (signal?: AbortSignal) => retryingFetch(endpoint, { signal }).then(async response => {
+    if (!response.ok) throw new Error('could not load sharing');
+    setState(await response.json() as SharingState);
+  });
   onMount(() => {
     if (!canManage()) return;
     const controller = new AbortController();
-    void retryingFetch(endpoint, { signal: controller.signal }).then(async response => {
-      if (!response.ok) throw new Error('could not load sharing');
-      setState(await response.json() as SharingState);
-    }).catch(() => { if (!controller.signal.aborted) setError('could not load sharing'); });
+    void load(controller.signal).catch(() => { if (!controller.signal.aborted) setError('could not load sharing'); });
     onCleanup(() => controller.abort());
   });
+  // A leader lists its followers under it (GET /api/my/artifacts/:id `followers`), asked only when it has some.
+  createEffect(() => {
+    if (!(state()?.followers ?? 0)) { setFollowers([]); return; }
+    const controller = new AbortController();
+    void retryingFetch(`/api/my/artifacts/${encodeURIComponent(props.id)}`, { signal: controller.signal })
+      .then(async response => response.ok ? ((await response.json()) as { followers?: Follower[] }).followers ?? [] : [])
+      .then(setFollowers).catch(() => {});
+    onCleanup(() => controller.abort());
+  });
+  const stopFollowing = async () => {
+    setStopBusy(true); setStopError(null);
+    try {
+      const response = await apiFetch(`/api/my/artifacts/${encodeURIComponent(props.id)}/leader`, 'PUT', { leader_id: null });
+      if (!response.ok) throw new Error('could not stop following');
+      await load();
+      setStopAsked(false);
+    } catch { setStopError('Could not stop following. Try again.'); }
+    finally { setStopBusy(false); }
+  };
   createEffect(() => {
     const current = state();
     if (current) props.onSharingChange?.({ visibility: current.visibility, hasInvitedUsers: current.shares.length > 0 });
@@ -178,12 +221,23 @@ export function DocumentSharing(props: {
     </figure></Show>
     <Show when={canManage() && !state() && !error()}><StatusMessage kind="loading">loading…</StatusMessage></Show>
     <Show when={error()}><StatusMessage kind="error">{error()}</StatusMessage></Show>
+    <Show when={canManage() && state()?.leader_id ? state() : null}>{current => <aside role="note" aria-label="Access follows" class="mb-4 rounded-md border border-edge bg-raised p-3 leading-relaxed text-muted">
+      <p>Access follows <a href={`/a/${encodeURIComponent(current().leader_id!)}`} class="text-accent underline underline-offset-2">{leaderName()}</a>: who can open it is decided there. Its own settings below are kept for when it stops following.</p>
+      <Show when={current().canStopFollowing}><Button variant="secondary" size="sm" aria-label="Stop following" onClick={() => { setStopError(null); setStopAsked(true); }} class="mt-2">stop following</Button></Show>
+    </aside>}</Show>
+    <Show when={canManage() && followers().length > 0}>
+      <div class="mb-4"><p class="mb-1 uppercase tracking-wider text-faint">followers · take this access</p>
+        <ul aria-label="Followers" class="space-y-0.5"><For each={followers()}>{item => <li class="truncate">
+          <a href={`/a/${encodeURIComponent(item.id)}`} class="text-accent underline underline-offset-2">{item.title || 'Untitled'}</a> <span class="text-faint">{item.format}</span>
+        </li>}</For></ul>
+      </div>
+    </Show>
     <Show when={canManage() && state()}>{current => <>
       <ToggleGroup label="Link visibility" fill value={current().visibility} options={visibilityOptions()} onChange={value => void put({ visibility: value as Visibility })} />
       <Show when={!canPublic()}><p aria-label="Public visibility policy" class="mt-2 leading-relaxed text-muted">{PUBLIC_DISABLED}</p></Show>
       <Show when={current().visibility !== 'private'}>
         <label class="mt-2 flex items-center justify-between gap-2 text-muted"><span>anyone with the link</span>
-          <span class="w-32 shrink-0"><Suspense fallback={<span class="block h-control-sm" />}><Select size="sm" ariaLabel="Link role" value={current().linkRole ?? 'viewer'} options={props.live ? LIVE_LINK_ROLE_OPTIONS : ROLE_OPTIONS} onChange={role => void put({ linkRole: role as ShareRole })} /></Suspense></span>
+          <span class="w-32 shrink-0"><Suspense fallback={<span class="block h-control-sm" />}><Select size="sm" ariaLabel="Link role" disabled={locked()} value={current().linkRole ?? 'viewer'} options={props.live ? LIVE_LINK_ROLE_OPTIONS : ROLE_OPTIONS} onChange={role => void put({ linkRole: role as ShareRole })} /></Suspense></span>
         </label>
       </Show>
       <Show when={showWrites()}>
@@ -209,21 +263,23 @@ export function DocumentSharing(props: {
           <span class="min-w-0 truncate">{person.email}</span>
           <span class="flex shrink-0 items-center gap-1">
             <Tooltip content="already viewable by link" disabled={current().visibility === 'private' || person.role === 'editor'}>
-              <span class="w-32 shrink-0" data-slot={current().visibility !== 'private' && person.role !== 'editor' ? 'tooltip-trigger' : undefined}><Suspense fallback={<span class="block h-control-sm" />}><Select size="sm" ariaLabel={`Role for ${person.email}`} value={person.role} options={ROLE_OPTIONS}
+              <span class="w-32 shrink-0" data-slot={current().visibility !== 'private' && person.role !== 'editor' ? 'tooltip-trigger' : undefined}><Suspense fallback={<span class="block h-control-sm" />}><Select size="sm" ariaLabel={`Role for ${person.email}`} disabled={locked()} value={person.role} options={ROLE_OPTIONS}
                 onChange={role => void put({ shares: current().shares.map(entry => entry.email === person.email ? { ...entry, role: role as ShareRole } : entry) })} /></Suspense></span>
             </Tooltip>
-            <Button variant="ghost" size="sm" icon aria-label={`Remove ${person.email}`} onClick={() => void put({ shares: current().shares.filter(entry => entry.email !== person.email) })}><X size={11} /></Button>
+            <Button variant="ghost" size="sm" icon aria-label={`Remove ${person.email}`} disabled={locked()} onClick={() => void put({ shares: current().shares.filter(entry => entry.email !== person.email) })}><X size={11} /></Button>
           </span>
         </div>}</For>
         <form class="mt-2 flex gap-2" onSubmit={event => { event.preventDefault(); const address = email().trim(); if (!address) return; void put({ shares: [...current().shares, { email: address, role: 'viewer' }] }); setEmail(''); }}>
-          <Input size="sm" aria-label="Invite email" placeholder="email@example.com" value={email()} onInput={event => setEmail(event.currentTarget.value)} class="flex-1" />
-          <Button type="submit" variant="secondary" size="sm" aria-label="Add email">Add</Button>
+          <Input size="sm" aria-label="Invite email" disabled={locked()} placeholder="email@example.com" value={email()} onInput={event => setEmail(event.currentTarget.value)} class="flex-1" />
+          <Button type="submit" variant="secondary" size="sm" aria-label="Add email" disabled={locked()}>Add</Button>
         </form>
       </div>
       <Show when={props.queryApprovals && state()?.canApproveQueries}><Suspense fallback={null}><QueryApprovals id={props.id} /></Suspense></Show>
       <Show when={props.format === 'dataset'}><Button variant="secondary" size="sm" aria-label="Manage access policies" onClick={(event: MouseEvent) => { close(); if (props.onDataActions) { event.preventDefault(); props.onDataActions(); } }} href={artifactEditPath(props.id)} class="mt-4 w-full justify-start">manage data actions ↗</Button></Show>
     </>}</Show>
   </>;
+  const stopConfirm = () => <Show when={stopAsked() && state()}>{current => <ConfirmDialog title={`Stop following “${leaderName()}”?`} action="Stop following" confirmLabel="Confirm stop following" cancelLabel="Keep following"
+    busy={stopBusy()} error={stopError()} description={revertSummary(current())} onConfirm={() => void stopFollowing()} onCancel={() => setStopAsked(false)} />}</Show>;
   const heading = () => `Share “${props.title || (props.format === 'folder' ? 'Untitled folder' : 'Untitled')}”`;
   const verdict = () => sharingIconFor({ visibility: state()?.visibility ?? 'private', hasInvitedUsers: (state()?.shares.length ?? 0) > 0 });
   // The embedded surface (the editor's Sharing tab, a dataset's) heads its controls the way the Share dialog does:
@@ -231,6 +287,7 @@ export function DocumentSharing(props: {
   if (props.variant === 'embedded') return <section aria-label="Sharing">
     <header class="mb-4"><SectionHeading>{heading()}</SectionHeading><p class="mt-2 font-sans text-sm leading-relaxed text-muted">{SHARING_DESCRIPTION}</p></header>
     <div class="font-mono text-xs">{body()}</div>
+    {stopConfirm()}
   </section>;
   return <>
     <Show when={props.variant !== 'dialog'}>
@@ -251,5 +308,6 @@ export function DocumentSharing(props: {
         <div class="font-mono text-xs">{body()}</div>
       </Dialog>
     </Show>
+    {stopConfirm()}
   </>;
 }
