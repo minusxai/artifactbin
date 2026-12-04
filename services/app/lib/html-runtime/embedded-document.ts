@@ -7,8 +7,10 @@
  *    component reads only that number from this frame's window and origin.
  *  · The embedding page's colour mode (`{type:'af-embed-mode', mode}` from the parent) is taken as the reader's choice, as
  *    `?mx-mode=` is on load; a light-only system stays light (the core's own observer).
- *  · A link opens in a new tab, never in the frame or over the embedding page: the frame has no top navigation, and its
- *    own origin serves nothing but this document. A root-relative address (`/a/<id>`) is the app's.
+ *  · A link the page's own script did not handle opens in a new tab, never in the frame or over the embedding page: the
+ *    frame has no top navigation, and its own origin serves nothing but this document. A root-relative address
+ *    (`/a/<id>`) is the app's. Heard as the click bubbles, so a handler that prevents the default (a screen change
+ *    through `route`) keeps the click its own.
  *
  * Nothing here opens the frame door, the reader's commands or an upload: an embed is read-only and nobody's. Framework-free
  * and value-free: it is part of the core (./build.server).
@@ -37,7 +39,7 @@ export function startEmbeddedDocument(win: Window, appOrigin: string): () => voi
   const onClick = (event: MouseEvent) => {
     const link = (event.target as Element | null)?.closest?.('a[href],area[href]');
     const href = link?.getAttribute('href');
-    if (!href || href.startsWith('#') || event.defaultPrevented) return;
+    if (!href || href.startsWith('#') || event.defaultPrevented || event.button !== 0) return;
     let url: URL;
     try { url = new URL(href, href.startsWith('/') && !href.startsWith('//') ? appOrigin : win.location.href); } catch { return; }
     if (url.protocol !== 'https:' && url.protocol !== 'http:') return;
@@ -45,6 +47,6 @@ export function startEmbeddedDocument(win: Window, appOrigin: string): () => voi
     win.open(url.href, '_blank', 'noopener,noreferrer');
   };
   win.addEventListener('message', onMessage, true);
-  win.addEventListener('click', onClick, true);
-  return () => { sizes?.disconnect(); win.removeEventListener('message', onMessage, true); win.removeEventListener('click', onClick, true); win.removeEventListener('load', size); };
+  win.addEventListener('click', onClick);
+  return () => { sizes?.disconnect(); win.removeEventListener('message', onMessage, true); win.removeEventListener('click', onClick); win.removeEventListener('load', size); };
 }

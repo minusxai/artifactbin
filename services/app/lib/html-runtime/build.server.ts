@@ -125,7 +125,8 @@ if(live){const keep=()=>{if(document.readyState==='loading')return;document.remo
 if(!config.publishOrigin&&document.currentScript.src)config.publishOrigin=new URL(document.currentScript.src,location.href).origin;
 // What <af-embed> (lib/html-components embed) may do here: frame a guest embed on a document's (or draft's) own origin,
 // only link inside an embed (depth one) or anywhere else; and the app its links open.
-{const root=document.documentElement,app=config.appOrigin||config.publishOrigin;if(app)root.setAttribute('data-af-embed-app',app);root.setAttribute('data-af-embeds',!embedded&&config.appOrigin&&!config.offline&&!config.localPreview?'frame':'link');}
+// A download names the app in its identity (its portable block); a publishing host in platformOrigin.
+{const root=document.documentElement;let app=config.appOrigin||config.platformOrigin;if(!app&&config.offline)try{const own=JSON.parse(document.querySelector('[data-af="portable"]')?.textContent||'null')?.identity?.platformOrigin;if(typeof own==='string'&&own.startsWith('http')&&new URL(own).origin===own)app=own;}catch{}app=app||config.publishOrigin;if(app)root.setAttribute('data-af-embed-app',app);root.setAttribute('data-af-embeds',!embedded&&config.appOrigin&&!config.offline&&!config.localPreview?'frame':'link');}
 if(embedded&&window.parent!==window)startEmbeddedDocument(window,config.appOrigin);
 const sharedBlock=config.offline?document.querySelector('[data-af="offline-modules"]'):null;
 const sharedImports={};if(sharedBlock)for(const [key,source]of Object.entries(JSON.parse(sharedBlock.textContent))){if(!(key.startsWith('@afbin/offline/')&&/^[a-f0-9]{64}$/.test(key.slice(15)))||typeof source!=='string')throw Error('Invalid embedded module table');sharedImports[key]=blob(source);}

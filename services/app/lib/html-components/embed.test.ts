@@ -56,7 +56,7 @@ describe('<af-embed>', () => {
     const frame = frameOf(el)!;
     expect(frame.src).toBe(`${EMBED}/?mx-mode=dark`);
     expect(frame.getAttribute('loading')).toBe('lazy');
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox');
     expect(frame.referrerPolicy).toBe('no-referrer');
     expect(frame.title).toBe('Revenue');
     expect(el.state).toBe('loading');

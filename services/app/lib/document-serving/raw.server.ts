@@ -23,7 +23,7 @@ import {storedCspExtensions} from '@/lib/document';
 import {cspExtensionsFor} from '@/lib/trust';
 import { requestOrSessionActor } from '@/lib/authentication';
 import { baseUrl, pagesRequestOf, etagOf, matchingTag, notModified } from '@/lib/http';
-import { ID_RE, getDb } from '@/lib/platform';
+import { ID_RE, PUBLIC_BASE_URL, getDb } from '@/lib/platform';
 import { htmlLiveLinks, htmlSharedRevisions } from '@/lib/html-publication';
 import { LIVE_DATASET_REFUSAL, serveInlinePdf, serveStoredFile } from '@/lib/datasets';
 import { ObjectUnavailable, imageObject, objectResponse, objectStore, pdfFilename, pdfMetaOf } from '@/lib/object-store';
@@ -214,7 +214,7 @@ async function serveRaw(request: Request, ctx: RawDocumentRequest): Promise<Resp
         mayReadDataset: async (datasetId) => !!await readableArtifact(actor, datasetId, { admission: 'account', formats: ['dataset'] }),
       })).map((mark) => [mark.name, mark.revision])) : undefined;
       // The owner's design-system choice is page metadata, current for every version shown (not part of the source).
-      const rendered = await nativeHtmlDocument({ row: renderRow, current: !at, presentation: canonicalFor(renderRow).then(canonical => nativeHtmlPresentation(renderRow, domain, canonical)), designSystem: designSystemChoice(artifact.meta), ...(page ? { live: page.live, unsavedIds: page.unsavedIds } : {}), ...(pages ? { appOrigin: pages.site.app, ...(pages.embedded ? { embedded: true } : {}) } : {}), ...(directReads ? { domainReads: true, dataRevisions } : {}), ...(capture && key ? { captureKey: key } : {}), ...(retained ? { platformScriptNonce: NONCE_PLACEHOLDER } : {}) });
+      const rendered = await nativeHtmlDocument({ row: renderRow, current: !at, presentation: canonicalFor(renderRow).then(canonical => nativeHtmlPresentation(renderRow, domain, canonical)), designSystem: designSystemChoice(artifact.meta), ...(page ? { live: page.live, unsavedIds: page.unsavedIds } : {}), ...(pages ? { appOrigin: pages.site.app, ...(pages.embedded ? { embedded: true } : {}) } : {}), ...(directReads ? { domainReads: true, dataRevisions } : {}), ...(domain ? { platformOrigin: PUBLIC_BASE_URL } : {}), ...(capture && key ? { captureKey: key } : {}), ...(retained ? { platformScriptNonce: NONCE_PLACEHOLDER } : {}) });
       counted();
       const { html } = rendered;
       if (!retained) return new Response(html, { headers: responseHeaders(etag) });

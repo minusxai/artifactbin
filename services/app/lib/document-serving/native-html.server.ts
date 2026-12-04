@@ -39,6 +39,8 @@ export interface NativeHtmlRender {
   domainReads?: boolean;
   /** Served at the document's guest embed origin, as nobody (html-runtime contract `embedded`). */
   embedded?: boolean;
+  /** The app's origin, for a render with no `appOrigin` (a publishing host): html-runtime contract `platformOrigin`. */
+  platformOrigin?: string;
   /** With `domainReads`: each live dataset link's shared revision for the guest, taken now (html-runtime contract `dataRevisions`). */
   dataRevisions?: Readonly<Record<string, string>>;
   /** The head's live revision (lib/artifacts current-page): the frame orders live states by it within a version. */
@@ -69,7 +71,7 @@ function htmlCore(): Promise<string> {
 export async function nativeHtmlDocument(input: NativeHtmlRender, keepOfflineSql?: (html: string) => boolean): Promise<NativeHtmlDocument> {
   // A stored link of a removed kind (a page function's) is no link.
   const links=((input.row.meta as {htmlLinks?:readonly HtmlPageLink[]}).htmlLinks??[]).filter(link=>(link as {kind:string}).kind!=='backend');
-  const config:HtmlRuntimeConfig={...(hasImportedSourceObservation(input.row)?{annotationObservation:'imported-source-v1' as const}:{}),pageId:input.row.id,revision:String(input.row.version),...(input.live!==undefined?{live:input.live}:{}),backends:links.map(link=>link.name),...(links.some(link=>link.kind==='dataset')?{datasets:links.flatMap(link=>link.kind==='dataset'?[link.name]:[])}:{}),bindings:Object.fromEntries(links.flatMap(link=>link.kind==='dataset'?[[link.name,link.datasetId]]:[])),...(input.appOrigin?{appOrigin:new URL(input.appOrigin).origin}:{}),...(input.embedded&&!input.offline?{embedded:true as const}:{}),...(input.domainReads&&!input.offline?{domainReads:true as const,...(input.dataRevisions&&Object.keys(input.dataRevisions).length?{dataRevisions:input.dataRevisions}:{})}:{}),...(input.offline?{}:{libraries:libraryImports((input.row.meta as {htmlLibraries?:unknown}).htmlLibraries)})};
+  const config:HtmlRuntimeConfig={...(hasImportedSourceObservation(input.row)?{annotationObservation:'imported-source-v1' as const}:{}),pageId:input.row.id,revision:String(input.row.version),...(input.live!==undefined?{live:input.live}:{}),backends:links.map(link=>link.name),...(links.some(link=>link.kind==='dataset')?{datasets:links.flatMap(link=>link.kind==='dataset'?[link.name]:[])}:{}),bindings:Object.fromEntries(links.flatMap(link=>link.kind==='dataset'?[[link.name,link.datasetId]]:[])),...(input.appOrigin?{appOrigin:new URL(input.appOrigin).origin}:{}),...(input.embedded&&!input.offline?{embedded:true as const}:{}),...(input.platformOrigin&&!input.appOrigin&&!input.offline?{platformOrigin:new URL(input.platformOrigin).origin}:{}),...(input.domainReads&&!input.offline?{domainReads:true as const,...(input.dataRevisions&&Object.keys(input.dataRevisions).length?{dataRevisions:input.dataRevisions}:{})}:{}),...(input.offline?{}:{libraries:libraryImports((input.row.meta as {htmlLibraries?:unknown}).htmlLibraries)})};
   // A page script's fetch of a file its publication recorded reads it at the page's asset door, on every surface
   // (html-runtime page-fetch); the address is relative, so it resolves on whichever origin serves the page.
   const captureKey=input.offline?null:input.captureKey??null;

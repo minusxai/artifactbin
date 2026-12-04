@@ -69,7 +69,7 @@ import { createHash } from 'node:crypto';
 import { ACTOR_HEADER } from '@artifactbin/contracts/actor';
 import { claimPagesCleanLoad, endPagesSession, exchangePagesTicket, notePagesCleanLoad, pagesSessionOf, type PagesSession } from '@/lib/accounts';
 import { guestEmbedSqlRead } from '@/lib/page-doors';
-import { runWithRequest } from '@/lib/platform';
+import { embedTrustedOrigins, runWithRequest } from '@/lib/platform';
 import { addressedHost, draftOriginFor, GUEST_TICKET, markPagesRequest, PAGES_TICKET_PARAM, pagesCookieName, withoutPagesTicket, type PagesSite } from '@/lib/http';
 import { draftFromPagesHost, draftFromPagesOrigin, isPagesApexHost, pagesActingKey, pagesAddressOfHost, pagesAddressOfOrigin, pagesAddressOrigin, type PagesAddress } from '@/lib/http/pages-origin';
 import { GET as rawGet, HEAD as rawHead } from '@/app/a/[id]/raw/route';
@@ -247,7 +247,7 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
   };
   const embedRefusal = (): Response => new Response(EMBED_REFUSAL, { status: 200, headers: {
     ...NO_STORE, 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-robots-tag': 'noindex',
-    'content-security-policy': `default-src 'none'; script-src ${EMBED_REFUSAL_HASH}; base-uri 'none'; form-action 'none'; frame-ancestors ${site.app} ${pagesWildcard}`,
+    'content-security-policy': `default-src 'none'; script-src ${EMBED_REFUSAL_HASH}; base-uri 'none'; form-action 'none'; frame-ancestors ${[site.app, pagesWildcard, ...embedTrustedOrigins().map((origin) => new URL(origin).origin)].join(' ')}`,
   } });
   /** Whatever a handler set, no cookie leaves a guest origin. */
   const cookieless = (response: Response): Response => {

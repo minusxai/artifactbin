@@ -22,8 +22,9 @@ import {
 export type EmbedState = 'loading' | 'ready' | 'card';
 /** Embeds this page frames now (the rest draw cards past EMBED_LIMIT). */
 const framing = new Set<AfEmbed>();
-/** Its own origin, scripts and new tabs; never top navigation, forms or downloads. */
-const SANDBOX = 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox';
+/** Its own origin, scripts, forms (form-action 'none' sends none), new tabs; no top navigation. */
+const SANDBOX = ['allow-scripts', 'allow-same-origin', 'allow-forms', 'allow-popups',
+  'allow-popups-to-escape-sandbox'].join(' ');
 
 export class AfEmbed extends HTMLElement {
   static observedAttributes = ['href', 'title'];

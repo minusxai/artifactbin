@@ -63,7 +63,7 @@ describe('the guest embed origin', () => {
     expect(directive(res, 'frame-ancestors')).toBe(`frame-ancestors ${APP} ${PAGES}`);
     // Depth one: an embed frames no other document.
     expect(directive(res, 'frame-src')).not.toContain(PAGES);
-    expect(directive(res, 'worker-src')).toBe('worker-src blob:');
+    expect(directive(res, 'worker-src')).toBe(`worker-src blob: ${pagesEmbedOriginFor(w.open, site)}/basemap/worker.mjs`);
   });
 
   it('widens frame-ancestors on embed responses only: the document\'s own origin is framed by the app alone', async () => {

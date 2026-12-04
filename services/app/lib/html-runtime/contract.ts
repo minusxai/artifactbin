@@ -42,6 +42,11 @@ export interface HtmlRuntimeConfig {
    */
   embedded?: true;
   /**
+   * The app's origin where no `appOrigin` is given (a publishing host): where a link to another page opens (an
+   * `<af-embed>` card, lib/html-components embed). Never a credential.
+   */
+  platformOrigin?: string;
+  /**
    * With `domainReads`, on a publishing host: each live dataset link's shared revision for this page's guest, taken
    * before the page was sent, so before any of its reads (lib/html-publication `htmlSharedRevisions`). The guest event
    * stream opens with a `data` frame naming every link's revision; only a link whose revision differs from this reads

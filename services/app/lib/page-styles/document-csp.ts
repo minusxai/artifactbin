@@ -17,8 +17,9 @@
  *    data at run time (a shared chat's inline pages), which no publish-time reading of the source sees. It admits nothing
  *    else worth having: CSP cannot name the `-embed` labels alone, but every other pages origin refuses to be framed by a
  *    document (its own `frame-ancestors`, below), and the guest embed is nobody's read-only view;
- *  - workers from `blob:` alone (`worker-src`): no script of the origin, nor a file it publishes, can be registered as a
- *    service worker, which would see the origin's navigations (server/pages-host also refuses `Service-Worker: script`);
+ *  - workers from `blob:`, and MapLibre's worker at its one path (`/basemap/worker.mjs`, the platform's own file a map
+ *    starts), alone (`worker-src`): no author script, nor a file the page publishes, can be registered as a service
+ *    worker, which would see the origin's navigations (server/pages-host also refuses `Service-Worker: script`);
  *  - `frame-ancestors`: the app, and the deployment's trusted embedders (EMBED__TRUSTED_ORIGINS), never anyone else.
  *
  * A GUEST EMBED's response (`embedded`, served at the document's `-embed` origin as nobody, server/pages-host) differs in
@@ -97,7 +98,7 @@ export function buildDocumentCsp({ self, app, id, assetOrigin = null, extensions
     join('media-src', "'self'", 'https:', 'blob:', asset, ext.media),
     // Guest embeds (not inside one), then an author `<iframe>` (lib/jsx/validate): the default players, then declared hosts.
     join('frame-src', embedded ? [] : [pages], FRAME_HOSTS, ext.frame),
-    "worker-src blob:",
+    join('worker-src', 'blob:', `${new URL(self).origin}/basemap/worker.mjs`),
     "form-action 'none'",
     "base-uri 'none'",
     join('frame-ancestors', appOrigin, embedded ? [pages] : [], framers.map((origin) => new URL(origin).origin)),

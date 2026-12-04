@@ -13,6 +13,7 @@
  *    the page still opens at that origin), and the embed still shows the card.
  */
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
@@ -50,7 +51,7 @@ const hex = (id) => Buffer.from(id, 'utf8').toString('hex');
 const own = (id) => `https://${hex(id)}.${PAGES_HOST}:${tlsPort}`;
 const embedOf = (id) => `https://${hex(id)}-embed.${PAGES_HOST}:${tlsPort}`;
 const owner = await startDocument(APP);
-const api = (route, body) => fetch(`${APP}${route}`, { method: 'POST', headers: { authorization: `Bearer ${owner.token}`, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+const api = (route, body) => fetch(`${APP}${route}`, { method: 'POST', headers: { authorization: `Bearer ${owner.token}`, 'content-type': 'application/json', 'idempotency-key': `guest_embeds_${randomUUID()}` }, body: JSON.stringify(body) })
   .then(async (res) => { const json = await res.json(); if (res.status !== 201) throw new Error(`${route} ${res.status} ${JSON.stringify(json)}`); return json.id; });
 const embeds = (...tags) => `<script type="module">import '@afbin/embed';</script>${tags.join('')}`;
 
@@ -62,13 +63,15 @@ try{out.parent=String(parent.document.title);}catch(e){out.parent='blocked:'+e.n
 try{out.top=String(top.location.href);}catch(e){out.top='blocked:'+e.name;}
 try{const rows=await sql\`select count(*) as n from sales\`;out.rows=Number(rows[0].n);}catch(e){out.rows='error:'+(e.code??e.message);}
 document.querySelector('#out').textContent=JSON.stringify(out);document.body.dataset.done='1';`;
+// The embedded page carries a published file (its stylesheet, read at its own asset door as nobody) and a link to the app.
 const embedded = await api('/api/artifacts', {
-  html: nativeHtml('Embedded', `<h1>EMBEDDED-B-BODY</h1><div style="height:900px">tall</div><pre id="out"></pre>${embeds(`<af-embed id="inner" href="/a/${inner}" title="Inner page"></af-embed>`)}`, { script: probe })
-    .replace('</head>', `<link rel="af-dataset" data-af-name="sales" href="ref:${dataset}"></head>`),
+  html: nativeHtml('Embedded', `<h1>EMBEDDED-B-BODY</h1><a id="applink" href="/a/${inner}">Inner, in the app</a><div style="height:900px">tall</div><pre id="out"></pre>${embeds(`<af-embed id="inner" href="/a/${inner}" title="Inner page"></af-embed>`)}`, { script: probe })
+    .replace('</head>', `<link rel="af-dataset" data-af-name="sales" href="ref:${dataset}"><link rel="stylesheet" href="./embedded.css"></head>`),
   visibility: 'unlisted',
+  publicationBundle: { entryPath: 'index.html', files: [{ path: 'embedded.css', contentType: 'text/css', base64: Buffer.from('h1{color:rgb(1, 2, 3)}').toString('base64') }] },
 });
 const host = await api('/api/artifacts', {
-  html: nativeHtml('Host', `<h1>HOST-A-BODY</h1>${embeds(`<af-embed id="shown" href="/a/${embedded}" title="Shown page"></af-embed>`, `<af-embed id="hidden" href="/a/${secret}" title="Sea plan"></af-embed>`)}`),
+  html: nativeHtml('Host', `<h1>HOST-A-BODY</h1>${embeds(`<af-embed id="shown" href="/a/${embedded}" title="Shown page"></af-embed>`, `<af-embed id="hidden" href="/a/${secret}" title="Sea plan"></af-embed>`, '<div style="height:3000px"></div>', `<af-embed id="below" href="/a/${inner}" title="Below the fold"></af-embed>`)}`),
   visibility: 'unlisted',
 });
 
@@ -95,16 +98,30 @@ async function signedOut(browser, engine) {
     check((await inside.locator('h1').textContent()) === 'EMBEDDED-B-BODY', `${engine}: an unlisted page shows inside another, signed out`);
     check(out.rows === 3 && out.seat === 'embed', `${engine}: the embedded page's sql reads its public dataset as nobody (${JSON.stringify(out)})`);
     check(out.parent === 'blocked:SecurityError' && out.top === 'blocked:SecurityError', `${engine}: the embedded page's scripts cannot reach the page around it`);
+    check(await inside.evaluate(() => getComputedStyle(document.querySelector('h1')).color) === 'rgb(1, 2, 3)', `${engine}: the embedded page's own published file loads at its guest origin`);
     const reach = await frame.evaluate(() => { const f = document.querySelector('#shown iframe'); let href; try { href = f.contentWindow.location.href; } catch (e) { href = 'blocked:' + e.name; } return { href, doc: f.contentDocument === null }; });
     check(reach.href === 'blocked:SecurityError' && reach.doc, `${engine}: the host page's scripts cannot reach the embedded page (${JSON.stringify(reach)})`);
     const card = frame.locator('#hidden');
     check(await card.locator('iframe').count() === 0 && (await card.textContent()).includes('Sea plan') && await card.getByRole('link', { name: 'Open page' }).getAttribute('href') === `${APP}/a/${secret}`, `${engine}: a private page is a card with its title and an Open page link to the app`);
-    check(!(await Promise.all(page.frames().map((f) => f.locator('body').textContent().catch(() => '')))).some((text) => text.includes('PRIVATE-C-BODY')), `${engine}: nothing of the private page reaches any frame`);
+    check(!(await Promise.all(page.frames().map((f) => f.evaluate(() => document.body?.textContent ?? '').catch(() => '')))).some((text) => text.includes('PRIVATE-C-BODY')), `${engine}: nothing of the private page reaches any frame`);
     const depth = inside.locator('#inner');
     check(await depth.getAttribute('data-state') === 'card' && await depth.locator('iframe').count() === 0, `${engine}: inside an embed, af-embed is a card (depth one)`);
     const fit = await frame.evaluate(() => document.querySelector('#shown iframe').getBoundingClientRect().height);
     const content = await inside.evaluate(() => Math.max(document.documentElement.getBoundingClientRect().height, document.body.scrollHeight));
     check(fit > 900 && Math.abs(fit - content) <= 2, `${engine}: the frame fits the embedded page's height (${fit} for ${content})`);
+    const below = frame.locator('#below');
+    check.note(`${engine}: before scrolling, the embed below the fold is ${await below.getAttribute('data-state')}`);
+    await below.scrollIntoViewIfNeeded();
+    check(await frame.locator('#below[data-state=ready]').waitFor({ timeout: 20_000 }).then(() => true, () => false), `${engine}: an embed below the fold loads once scrolled to`);
+    const [opened] = await Promise.all([context.waitForEvent('page'), frame.locator('#hidden').getByRole('link', { name: 'Open page' }).click()]);
+    await opened.waitForURL((url) => url.origin === APP, { waitUntil: 'commit' }).catch(() => {});
+    check(opened.url() === `${APP}/a/${secret}`, `${engine}: the card's Open page opens the page in the app, in a new tab (${opened.url()})`);
+    await opened.close();
+    const [linked] = await Promise.all([context.waitForEvent('page'), inside.locator('#applink').click()]);
+    await linked.waitForURL((url) => url.origin === APP && url.href.includes(inner), { waitUntil: 'commit' }).catch(() => {});
+    // The app may answer with the page's pretty address (`/@handle/<id>-<title>`): the app's origin, that page.
+    check(new URL(linked.url()).origin === APP && linked.url().includes(inner) && inside.url().startsWith(embedOf(embedded)), `${engine}: a link inside the embed opens the app in a new tab and leaves the embed in place (${linked.url()})`);
+    await linked.close();
     await frame.evaluate(() => document.documentElement.setAttribute('data-af-dark', 'true'));
     check(await inside.waitForFunction(() => document.documentElement.getAttribute('data-af-dark') === 'true', null, { timeout: 5000 }).then(() => true, () => false), `${engine}: the embed follows the host page's colour mode`);
     if (engine === 'chromium') {

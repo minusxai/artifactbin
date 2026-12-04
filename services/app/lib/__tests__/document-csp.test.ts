@@ -87,8 +87,8 @@ describe('buildDocumentCsp', () => {
     }
   });
 
-  it('starts workers only from blob: URLs, so no script of the origin can register a service worker', () => {
-    expect(directive(csp, 'worker-src')).toBe('worker-src blob:');
+  it('starts workers only from blob: URLs and MapLibre\'s own worker, so no author script can register a service worker', () => {
+    expect(directive(csp, 'worker-src')).toBe(`worker-src blob: ${SELF}/basemap/worker.mjs`);
   });
 
   it('frames guest embeds on the pages host in development too, at its port', () => {
@@ -118,7 +118,8 @@ describe('buildDocumentCsp for a guest embed (`embedded`, the document\'s `-embe
   });
 
   it('keeps every other directive, workers from blob: alone', () => {
-    for (const name of ['default-src', 'script-src', 'style-src', 'font-src', 'img-src', 'media-src', 'worker-src', 'form-action', 'base-uri'])
+    for (const name of ['default-src', 'script-src', 'style-src', 'font-src', 'img-src', 'media-src', 'form-action', 'base-uri'])
       expect(directive(embed, name), name).toBe(directive(plain, name));
+    expect(directive(embed, 'worker-src')).toBe(`worker-src blob: ${EMBED}/basemap/worker.mjs`);
   });
 });

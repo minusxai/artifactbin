@@ -60,3 +60,13 @@ it('opens a link in a new tab, an app address on the app; a fragment or a script
   expect(click('js')).toBe(false);
   expect(e.win.open).toHaveBeenCalledTimes(2);
 });
+
+it('leaves a click the page handled itself (a `route` screen change) to the page', () => {
+  const e = embedded(); stops.push(e.stop);
+  e.doc.body.innerHTML = '<a id="screen" href="https://416233784b39-embed.pages.example.test/?$screen=detail">detail</a>';
+  const event = new MouseEvent('click', { bubbles: true, cancelable: true });
+  Object.defineProperty(event, 'target', { value: e.doc.getElementById('screen') });
+  event.preventDefault();
+  e.target.dispatchEvent(event);
+  expect(e.win.open).not.toHaveBeenCalled();
+});
