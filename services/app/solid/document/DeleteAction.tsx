@@ -16,7 +16,7 @@ export function DeleteAction(props: { id: string; title: string; onDeleted: () =
     void fetch(`/api/my/artifacts/${encodeURIComponent(props.id)}/sharing`).then(async (response) => response.ok ? ((await response.json()) as { followers?: number }).followers ?? 0 : 0)
       .then(setFollowers).catch(() => {});
   };
-  const followersLine = () => followers() > 0 ? ` ${followers()} follower${followers() === 1 ? '' : 's'} go${followers() === 1 ? 'es' : ''} to the trash with it and come back when it is restored.` : '';
+  const followersLine = () => followers() > 0 ? ` ${followers()} follower${followers() === 1 ? '' : 's'} go${followers() === 1 ? 'es' : ''} to the trash with it and come${followers() === 1 ? 's' : ''} back when it is restored.` : '';
   const remove = async () => {
     if (busy()) return;
     setBusy(true); setError(null);
