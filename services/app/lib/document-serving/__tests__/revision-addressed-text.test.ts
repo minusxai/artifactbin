@@ -88,8 +88,8 @@ describe('text stored for another page',()=>{
   const first=await publish(me.token);
   const second=await publish(me.token,{publicationBundle:{mappings:mappingsOf(first)}});
   for(const path of ['main.js','chart.js','main.css']){expect(by(second,path).id,path).not.toBe(by(first,path).id);expect(by(second,path).page).toBe(second.id);}
-  // A file whose bytes name no page is still the first page's.
-  expect(by(second,'logo.svg').id).toBe(by(first,'logo.svg').id);expect(by(second,'logo.svg').page).toBeUndefined();
+  // A file whose bytes name no page is stored again too: one stored file serves one page (lib/artifacts follows, rule 6).
+  expect(by(second,'logo.svg').id).not.toBe(by(first,'logo.svg').id);expect(by(second,'logo.svg').page).toBe(second.id);
   const text=await (await serve(me.actor,second.id,by(second,'main.js')))!.text();
   expect(doorLinks(text).map(link=>link.page)).toEqual([second.id]);
   // The first page keeps its files and republishes them unchanged.

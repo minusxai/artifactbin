@@ -59,6 +59,25 @@ ALTER TABLE app.legacy_page_migrations ADD COLUMN IF NOT EXISTS receipt JSONB NO
 
 ALTER TABLE app.legacy_page_migrations ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
+CREATE TABLE IF NOT EXISTS app.page_file_follow_migrations (
+  page_id TEXT NOT NULL,
+  file_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  copy_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (page_id, file_id, kind)
+);
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS page_id TEXT NOT NULL;
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS file_id TEXT NOT NULL;
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL;
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS copy_id TEXT;
+
+ALTER TABLE app.page_file_follow_migrations ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT now();
+
 CREATE TABLE IF NOT EXISTS app.identity_settings (
   id TEXT NOT NULL,
   deployment_mode TEXT NOT NULL,

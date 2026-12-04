@@ -1081,6 +1081,24 @@ export async function setMetadataFor(actor: AccessActor, id: string, patch: Meta
   return result;
 }
 
+/**
+ * A PAGE HELD FOR AN OPERATOR MIGRATION (./follows-migration): the head locked as a maintenance write, and the one change
+ * it may make, a new head with the same document re-pointed at other files (`source`, `receipts`), archived and logged
+ * as any whole-document write. Never expose this through a public route.
+ */
+export async function lockPageForMaintenance(tx: Queryable, id: string) {
+  const write = await lockArtifactWrite(tx, identityForUser(null), id, true);
+  if (!write) return null;
+  return {
+    current: write.current,
+    async republish(source: string, receipts: unknown[]): Promise<ArtifactRow> {
+      const updated = await write.publish({ format: 'html', source, meta: { ...write.current.meta, htmlPublicationDependencies: receipts } });
+      await logWholeDocumentWrite(tx, write.current, updated);
+      return updated;
+    },
+  };
+}
+
 /** Privileged local maintenance door. Never expose this function through a public route. */
 export async function migrateLegacyPage(id:string,options:{apply?:boolean}={}):Promise<string>{
  const db=await getDb();

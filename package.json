@@ -31,7 +31,8 @@
     "generate:design-systems": "node scripts/design-systems.mjs",
     "generate:design-system-previews": "node scripts/generate-design-system-previews.mjs",
     "migrate:legacy-pages": "tsx --env-file=.env services/app/scripts/migrate-legacy-pages.ts",
-    "migrate:dataset-files": "tsx --env-file=.env services/app/scripts/migrate-dataset-files.ts"
+    "migrate:dataset-files": "tsx --env-file=.env services/app/scripts/migrate-dataset-files.ts",
+    "migrate:page-file-followers": "tsx --env-file=.env services/app/scripts/migrate-page-file-followers.ts"
   },
   "dependencies": {
     "@artifactbin/auth": "0.1.0",

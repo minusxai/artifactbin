@@ -4,7 +4,7 @@ import {artifactAddress} from '@artifactbin/utils/artifact-address';
 import type { PublicationActor } from '@/lib/accounts';
 import {getArtifactById,getArtifactFor,recoverCreationIds,reserveIds} from '@/lib/artifacts';
 import {Reply,reply,thrownMessage} from '@/lib/http';
-import {REWRITTEN_TYPES,changedBundlePaths,planPublicationBundle,publishBundleDependencies,type PublicationBundle} from '@/lib/html-publication-bundle';
+import {changedBundlePaths,planPublicationBundle,publishBundleDependencies,type PublicationBundle} from '@/lib/html-publication-bundle';
 import {parseCsv} from '@/lib/data-ingest';
 import {FILE_EXTENSIONS} from '@artifactbin/contracts/file-types';
 /** A bundle file the actor may not write, named by its project path. */
@@ -45,16 +45,16 @@ export async function preparePublicationBundle(body:Record<string,unknown>,actor
  const recordedReceipts=new Map((page?.dependencies??[]).flatMap(entry=>{const receipt=entry as {id?:unknown;revision?:unknown;page?:unknown};return typeof receipt?.id==='string'&&typeof receipt.revision==='string'?[[receipt.id+'@'+receipt.revision,typeof receipt.page==='string'?receipt.page:null] as const]:[];}));
  const recorded=new Set(recordedReceipts.keys()),ownFiles=new Set([...recorded].map(key=>key.slice(0,key.lastIndexOf('@'))));
  /*
-  * A page's text files (CSS, JS) name the page whose door serves their files (`/a/<page>/assets`), so one stored text
-  * serves one page. A mapped text file whose id this page has never recorded (another page's) is written anew for this
-  * page from the bytes the bundle carries, and the mapped files that link it change with it (changedBundlePaths); the
-  * other page keeps its own. One this page recorded, at any revision, is its own (a stale revision is a conflict, as
-  * ever). Without its bytes, or where this save may add no file, it is reused as mapped and served pointed at this page
-  * (lib/html-publication-bundle assets).
+  * One stored file serves one page: a page's files are its followers (lib/artifacts follows, rule 6), and its text files
+  * (CSS, JS) name the page whose door serves their files (`/a/<page>/assets`). A mapped file whose id this page has
+  * never recorded (another page's) is written anew for this page from the bytes the bundle carries, and the mapped
+  * files that link it change with it (changedBundlePaths); the other page keeps its own. One this page recorded, at any
+  * revision, is its own (a stale revision is a conflict, as ever). Without its bytes, or where this save may add no
+  * file, it is reused as mapped and served pointed at this page (lib/html-publication-bundle assets).
   */
  const written=new Set(page?.newFilesRefused?[]:plan.dependencies.flatMap(dependency=>{
   const mapping=bundle.mappings?.[dependency.path];
-  if(mapping?.kind!=='asset'||!REWRITTEN_TYPES.includes(dependency.contentType))return [];
+  if(mapping?.kind!=='asset')return [];
   return ownFiles.has(mapping.id)?[]:[dependency.path];
  }));
  const mappings=Object.fromEntries(Object.entries(bundle.mappings??{}).filter(([path])=>!written.has(path))),changed=changedBundlePaths(plan,mappings,written);

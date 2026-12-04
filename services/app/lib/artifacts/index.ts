@@ -55,6 +55,8 @@ export { PARENT_REFUSED, isParentRefusal, notifyParent, listedFolderChild, paren
 export { rerootArtifact, restoreTrashedSubtree, trashSubtree } from './trash';
 /** FOLLOWS: the one writer of `leader_id` on an existing row, and the leader's followers (lib/artifact-access leader). */
 export { FollowRefused, FollowsLeader, followersOf, followsLeaderBody, setLeader } from './follows';
+/** FOLLOWS for older work: the operator migrations' row steps (./follows-migration; planned by lib/publish and scripts). */
+export { applyPageFileSplit, followPageFile, pageFiles, pagesForSplit, type PageFile, type SplitCopy } from './follows-migration';
 
 /** Serving: what may be served, and archived versions. */
 export { UnservableDocument, refusingUnservable, servableDocument, unservable } from './servable';

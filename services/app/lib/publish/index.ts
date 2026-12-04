@@ -5,7 +5,7 @@ export { liveFrameFor } from './data/frame';
 export { parseContentInput } from './document/input';
 export {
   createArtifactFromBody, forkArtifact, forkRefusal, preflightPublication, preparePublicationBundle, refreshAssetsFor,
-  replaceArtifactWithBody,
+  replaceArtifactWithBody, splitSharedPageFiles,
 } from './publish';
 export type { ForkOverrides } from './publish';
 export { openDocumentEvents } from './realtime/document-events';

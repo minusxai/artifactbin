@@ -34,7 +34,7 @@ const APP_OWNERS = {
   artifacts: [
     'artifact_creation_operations', 'artifact_edits', 'artifact_group_shares', 'artifact_id_registry',
     'artifact_source_ids', 'artifact_versions', 'artifacts', 'dataset_connections', 'dataset_policy_audit',
-    'id_reservation_batches', 'legacy_page_migrations', 'mutation_receipts', 'ownership_transfers',
+    'id_reservation_batches', 'legacy_page_migrations', 'page_file_follow_migrations', 'mutation_receipts', 'ownership_transfers',
     'prepared_pages', 'region_snapshots', 'region_states', 'region_updates',
   ],
   datasets: ['dataset_usage'],
