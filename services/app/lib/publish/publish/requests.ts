@@ -353,6 +353,14 @@ async function createArtifactFromBodyPrepared(
   if(typeof leaderId==='string'&&['visibility','shares','linkRole','destination'].some(key=>body[key]!==undefined))return reply({error:'leader_owns_access',hint:'A follower takes its access and owner from its leader: drop visibility, shares, linkRole and destination.'},400);
   let destination;
   try{destination=parseArtifactDestination(body.destination);}catch(error){if(error instanceof DatasetError)return reply({error:'invalid_destination',details:[error.message]},error.status);throw error;}
+  // A follower is stored under its leader's owner, so that owner is its destination: never the account's preference or
+  // the deployment default (a company deployment's default is its top-level group, which holds no pages). Whether the
+  // caller may edit the leader is decided when the follower is attached (`leader` below), in the same transaction.
+  const leaderRow=typeof leaderId==='string'?await getArtifactById(leaderId):null;
+  if(typeof leaderId==='string'){
+   if(!leaderRow||leaderRow.deleted_at)return reply({error:'leader_not_found',hint:'leader_id must name a live artifact you may edit.'},404);
+   destination=leaderRow.group_id?{type:'group' as const,id:leaderRow.group_id}:{type:'personal' as const};
+  }
   if(body.reserved_id!==undefined&&(typeof body.reserved_id!=='string'||!ID_RE.test(body.reserved_id)))return reply({error:'invalid_reserved_id'},400);
   if(Object.hasOwn(body,'policy')||Object.hasOwn(body,'expectedPolicyRevision'))return reply({error:'combined_policy_write',hint:'Publish the dataset first, pull its YAML, then change its policy.'},400);
   // LINEAGE. A fork is made locally — a draft with the source's identity stripped
@@ -396,8 +404,8 @@ async function createArtifactFromBodyPrepared(
   const visibility = parseVisibilityValue(body.visibility, !!actor.userId||!!actor.principalGroup);
   if (visibility instanceof Reply) return visibility;
   const explicitGroup=destination?.type==='group';
-  const pagePublication={explicitGroup,hasShares:body.shares!==undefined,asGroupOwner:false,bundleDependency:options.bundleDependency};
-  const mayPublishPage=permitsMemberPage({format:typeof body.html==='string'?'html':body.dataset!==undefined?'dataset':body.file!==undefined?'file':undefined,visibility,explicitGroup,shares:body.shares,linkRole:link,bundleDependency:options.bundleDependency});
+  const pagePublication={explicitGroup,hasShares:body.shares!==undefined,asGroupOwner:false,bundleDependency:options.bundleDependency||!!leaderRow};
+  const mayPublishPage=permitsMemberPage({format:typeof body.html==='string'?'html':body.dataset!==undefined?'dataset':body.file!==undefined?'file':undefined,visibility,explicitGroup,shares:body.shares,linkRole:link,bundleDependency:options.bundleDependency||!!leaderRow});
   try{destination=await newArtifactDestination(actor,destination,parent,mayPublishPage);}catch(error){if(error instanceof ArtifactParentRefusal)return reply(PARENT_REFUSED,400);if(error instanceof GroupPersonalDestination)return reply({error:'group_principal_personal_refused',details:[error.message]},403);if(error instanceof DatasetError)return reply({error:'invalid_destination',details:[error.message]},error.status);throw error;}
   const placementOwner = destination.type==='group' ? {...identityForUser(actor.userId,actor.tokenId),groupId:destination.id} : actor;
   const placement = (await placementFor(placementOwner, parent, null)) ?? { ancestor_ids: [] };
