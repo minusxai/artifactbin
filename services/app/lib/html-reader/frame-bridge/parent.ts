@@ -233,9 +233,14 @@ export function createFrameBridgeParent(options: FrameBridgeParentOptions): Fram
     if (!attached) { backlog.push(payload); return; }
     envelope(payload);
   };
+  /**
+   * The frame still holds the empty document every frame starts with (its page has not loaded yet): it has no door,
+   * and a message for the page's origin would only be refused there. Its page's load attaches.
+   */
+  const blank = () => { try { return frame.contentWindow?.location.href === 'about:blank'; } catch { return false; } };
   /** (Re)send this session's attach: the door starts the frame half on the first one and ignores a key it holds. */
   const attach = () => {
-    if (attached || closed || !frame.contentWindow) return;
+    if (attached || closed || !frame.contentWindow || blank()) return;
     envelope({ kind: 'attach', id, editId: options.editId(), source: options.source(), ...(options.htmlContext?{uploadContext:readUploadContext()}:{}), ...(options.links?{links:options.links}:{}) });
   };
   /** A new document in the frame: its controller is gone, so a new session starts under a fresh key. */

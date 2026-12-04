@@ -73,6 +73,22 @@ describe('createFrameBridgeParent', () => {
     expect(t.bridge.nonce).toBe('n1');
   });
 
+  it('says nothing to the empty document a frame starts with: the attach waits for its page to load', () => {
+    const posted: unknown[] = [];
+    let page = false;
+    const contentWindow = {
+      postMessage: (data: unknown) => posted.push(data),
+      get location() { if (page) throw new DOMException('cross-origin', 'SecurityError'); return { href: 'about:blank' }; },
+    };
+    const win = Object.assign(new EventTarget(), { location: { origin: APP } }) as unknown as Window;
+    const frame = Object.assign(new EventTarget(), { contentWindow }) as unknown as HTMLIFrameElement;
+    createFrameBridgeParent({ win, frame, frameOrigin: FRAME, id: 'doc', editId: () => 'edit_1', source: () => '<p/>' });
+    expect(posted).toEqual([]);
+    page = true;
+    frame.dispatchEvent(new Event('load'));
+    expect(posted).toMatchObject([{ type: STORY_FRAME_BRIDGE_MESSAGE, payload: { kind: 'attach', id: 'doc' } }]);
+  });
+
   it('ignores messages from another window, another origin or under another key', () => {
     const t = setup();
     t.from({ type: STORY_FRAME_BRIDGE_MESSAGE, key: t.key(), payload: { kind: 'ready', nonce: 'x' } }, { origin: 'https://evil.example' });
