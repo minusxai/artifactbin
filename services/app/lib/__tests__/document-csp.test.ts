@@ -38,8 +38,9 @@ describe('buildDocumentCsp', () => {
     expect(directive(csp, 'font-src')).toBe("font-src 'self' data: https://app.example.com/af/fonts/ https://fonts.gstatic.com");
     expect(directive(csp, 'img-src')).toBe("img-src 'self' https: data: blob: https://app.example.com/api/users/");
     expect(directive(csp, 'media-src')).toBe("media-src 'self' https: blob:");
-    // An author <iframe> frames popular providers' embed origins by default; any other host is a `csp-frame` meta.
-    expect(directive(csp, 'frame-src')).toBe(`frame-src ${FRAME_HOSTS.join(' ')}`);
+    // Every document's guest embeds (`af-embed`, on the pages host), then popular providers' embed origins; any other
+    // host is a `csp-frame` meta.
+    expect(directive(csp, 'frame-src')).toBe(`frame-src https://*.pages.example.com ${FRAME_HOSTS.join(' ')}`);
     expect(directive(csp, 'form-action')).toBe("form-action 'none'");
     expect(directive(csp, 'base-uri')).toBe("base-uri 'none'");
   });
@@ -53,7 +54,7 @@ describe('buildDocumentCsp', () => {
   });
 
   it('frames popular embed origins by default, never a form tool, Google or a whole https: scheme', () => {
-    const frames = directive(csp, 'frame-src')!.split(' ').slice(1);
+    const frames = directive(csp, 'frame-src')!.split(' ').slice(2);
     for (const host of ['https://www.youtube-nocookie.com', 'https://platform.twitter.com', 'https://www.instagram.com', 'https://www.tiktok.com', 'https://open.spotify.com', 'https://embed.figma.com', 'https://codepen.io', 'https://observablehq.com']) {
       expect(frames).toContain(host);
     }
@@ -71,7 +72,7 @@ describe('buildDocumentCsp', () => {
   it('appends https origins a document declares, per directive — never a connection, which goes through its /fetch door — and refuses anything else', () => {
     const extended = buildDocumentCsp({ self: SELF, app: APP, id: 'Ab3xK9', extensions: { connect: ['https://api.example.org'], script: ['https://cdn.example.org'], style: ['https://css.example.org'], img: ['https://img.example.org'], frame: ['https://embed.example.org'], media: ['https://media.example.org'] } });
     expect(directive(extended, 'font-src')!.split(' ').at(-1)).toBe('https://css.example.org');
-    expect(directive(extended, 'frame-src')).toBe(`frame-src ${FRAME_HOSTS.join(' ')} https://embed.example.org`);
+    expect(directive(extended, 'frame-src')).toBe(`frame-src https://*.pages.example.com ${FRAME_HOSTS.join(' ')} https://embed.example.org`);
     expect(directive(extended, 'media-src')!.split(' ').at(-1)).toBe('https://media.example.org');
     expect(directive(extended, 'connect-src')).toBe(directive(csp, 'connect-src'));
     expect(extended).not.toContain('https://api.example.org');
@@ -84,5 +85,40 @@ describe('buildDocumentCsp', () => {
     for (const bad of ['http://api.example.org', 'https://api.example.org/path', "'unsafe-inline'", 'https:', '*', 'https://*', 'https://*.org', 'https://API.example.org', 'https://a.example.org; script-src *']) {
       expect(() => buildDocumentCsp({ self: SELF, app: APP, id: 'Ab3xK9', extensions: { connect: [bad], script: [], style: [], img: [], frame: [], media: [] } }), bad).toThrow(/https origin/);
     }
+  });
+
+  it('starts workers only from blob: URLs, so no script of the origin can register a service worker', () => {
+    expect(directive(csp, 'worker-src')).toBe('worker-src blob:');
+  });
+
+  it('frames guest embeds on the pages host in development too, at its port', () => {
+    const policy = buildDocumentCsp({ self: 'http://416233784b39.lvh.me:3030', app: 'http://app.lvh.me:3030', id: 'Ab3xK9' });
+    expect(directive(policy, 'frame-src')!.split(' ')[1]).toBe('http://*.lvh.me:3030');
+  });
+});
+
+describe('buildDocumentCsp for a guest embed (`embedded`, the document\'s `-embed` origin)', () => {
+  const EMBED = 'https://416233784b39-embed.pages.example.com';
+  const plain = buildDocumentCsp({ self: SELF, app: APP, id: 'Ab3xK9', framers: ['https://shell.example.org'] });
+  const embed = buildDocumentCsp({ self: EMBED, app: APP, id: 'Ab3xK9', embedded: true, framers: ['https://shell.example.org'] });
+
+  it('may be framed by any document on the pages host, beside the app and the trusted embedders; an ordinary response never', () => {
+    expect(directive(embed, 'frame-ancestors')).toBe(`frame-ancestors ${APP} https://*.pages.example.com https://shell.example.org`);
+    expect(directive(plain, 'frame-ancestors')).toBe(`frame-ancestors ${APP} https://shell.example.org`);
+  });
+
+  it('frames no other document (depth 1): only the default players and declared hosts', () => {
+    expect(directive(embed, 'frame-src')).toBe(`frame-src ${FRAME_HOSTS.join(' ')}`);
+  });
+
+  it('connects to its own origin and the module CDNs, never a door on the app', () => {
+    const connect = directive(embed, 'connect-src')!.split(' ');
+    expect(connect).toContain("'self'");
+    expect(connect.some((source) => source.startsWith(APP))).toBe(false);
+  });
+
+  it('keeps every other directive, workers from blob: alone', () => {
+    for (const name of ['default-src', 'script-src', 'style-src', 'font-src', 'img-src', 'media-src', 'worker-src', 'form-action', 'base-uri'])
+      expect(directive(embed, name), name).toBe(directive(plain, name));
   });
 });

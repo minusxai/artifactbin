@@ -8,7 +8,7 @@ export { GITHUB_EXTERNAL_URL, REPO_URL, artifactViewPath, canonicalArtifactPath,
 export { spaPaths } from './app-pages';
 export {
   GUEST_TICKET, PAGES_TICKET_PARAM, draftOriginFor, markPagesRequest, pagesCookieName, pagesFrameUrl,
-  pagesOriginFor, pagesRequestOf, pagesSite, withoutPagesTicket,
+  pagesEmbedOriginFor, pagesOriginFor, pagesRequestOf, pagesSite, withoutPagesTicket,
 } from './pages-origin';
 export type { PagesSite } from './pages-origin';
 export { parseScalarValues } from './scalar-values';

@@ -29,6 +29,16 @@
  *                       and the same response ends and clears it.
  *       no `_pt`        a bookmark or a direct visit: whatever the browser's cookie for this host says, as it always did.
  *     The parameter never reaches the document's handlers, and the response is never cached or sent as a referrer.
+ *  5. HOST `<hex(id)>-embed.<pages host>`, the document's GUEST EMBED origin (`<af-embed>` in another document, lib/http
+ *     pages-origin): the same document and its read doors, as NOBODY, on every request. No cookie is read, set or ended
+ *     here and no ticket is spent (credential headers are dropped before any handler runs, and a `_pt` is no marker here),
+ *     so a session the browser holds at the document's own origin is never touched: the guest origin is the marker, and it
+ *     holds for every request of the embedded document, not only its first. Its `/` answers the document under an embed
+ *     policy (lib/page-styles document-csp `embedded`: any document on the pages host may frame it, it frames none) and
+ *     runtime (contract `embedded`), keeping only the reader's colour mode (`mx-mode`) of the query; a document nobody may
+ *     read, missing or not a page, is one uniform refusal that tells the embedding component to draw its card. Its doors
+ *     answer GET alone, but for its own guest `sql` read (POST `/a/<id>/sql`, lib/page-doors `guestEmbedSqlRead`:
+ *     anonymous and read-only), and no file upload or other write exists. As ORIGIN it calls nothing on another host.
  *  4. HOST `draft-<label>.<pages host>` (lib/page-drafts): a reader's own unpublished page. Its document for a one-time
  *     ticket (`_pt`, spent here) under a document's policy with no door of the app (nativeDraftPolicy); the files it
  *     links at their paths, read-only; the public static directories. No cookie is read or set, no door exists, and
@@ -39,6 +49,10 @@
  *     else. That last rule is load-bearing: a pages origin is SAME-SITE with the app, so the app's
  *     same-site guard (lib/http isCrossSiteRequest) would otherwise wave an author script's
  *     cookie-borne write to any app route straight through.
+ *
+ * On every host here, a request carrying `Service-Worker: script` is refused (403) before anything else: no script of a
+ * pages origin is ever installed as a service worker, which would see that origin's navigations (the document policy's
+ * `worker-src blob:` refuses it in the browser too).
  *
  * On a door the actor is the pages session's (or nobody), attached to the Request as the proxy attaches
  * one (`attachActor`), so the handlers' own ACL decides exactly as it does for the app page. A session the frame was
@@ -51,7 +65,10 @@ import type { Context, MiddlewareHandler, Next } from 'hono';
 import { attachActor } from '@artifactbin/utils/upstream';
 import { ANONYMOUS } from '@artifactbin/contracts/actor';
 import { documentHostServes } from '@artifactbin/contracts/url-space';
+import { createHash } from 'node:crypto';
+import { ACTOR_HEADER } from '@artifactbin/contracts/actor';
 import { claimPagesCleanLoad, endPagesSession, exchangePagesTicket, notePagesCleanLoad, pagesSessionOf, type PagesSession } from '@/lib/accounts';
+import { guestEmbedSqlRead } from '@/lib/page-doors';
 import { runWithRequest } from '@/lib/platform';
 import { addressedHost, draftOriginFor, GUEST_TICKET, markPagesRequest, PAGES_TICKET_PARAM, pagesCookieName, withoutPagesTicket, type PagesSite } from '@/lib/http';
 import { draftFromPagesHost, draftFromPagesOrigin, isPagesApexHost, pagesActingKey, pagesAddressOfHost, pagesAddressOfOrigin, pagesAddressOrigin, type PagesAddress } from '@/lib/http/pages-origin';
@@ -86,6 +103,19 @@ function doorOf(pathname: string, id: string): string | null {
   const rest = pathname.slice(prefix.length);
   return (DOORS as readonly string[]).includes(rest) || /^datasets\/[A-Za-z0-9]{6,12}\/(?:images|files)(?:\/[A-Za-z0-9]{10,30})?$/.test(rest) ? rest : null;
 }
+
+/** Every header a credential arrives in: none reaches a guest embed's handlers. */
+const CREDENTIAL_HEADERS = ['cookie', 'authorization', 'proxy-authorization', ACTOR_HEADER];
+/** The doors a guest embed reads (GET): its live events and their frame, its story, its own files and resolved values. */
+const EMBED_DOORS = ['events', 'events/frame', 'story', 'assets', 'resolve', 'css'] as const;
+
+/**
+ * THE GUEST EMBED'S REFUSAL: a document nobody may read, a missing one or one that is not a page, as one body. It says so
+ * to the embedding component (lib/html-components embed), which draws its card; it names nothing of the document.
+ */
+const EMBED_REFUSAL_SCRIPT = "parent.postMessage({type:'af-embed',state:'unavailable'},'*')";
+const EMBED_REFUSAL = `<!doctype html><meta charset="utf-8"><title>Not available</title><p>This page is not available here.</p><script>${EMBED_REFUSAL_SCRIPT}</script>`;
+const EMBED_REFUSAL_HASH = `'sha256-${createHash('sha256').update(EMBED_REFUSAL_SCRIPT).digest('base64')}'`;
 
 const forbidden = (origin: string | null, detail: string): Response =>
   Response.json({ error: 'forbidden_origin', detail: `${origin ?? 'this origin'} ${detail}` }, { status: 403, headers: { ...NO_STORE, vary: 'Origin' } });
@@ -206,6 +236,56 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
     return new Response(answer.body, { status: answer.status, statusText: answer.statusText, headers });
   };
 
+  /** A guest copy of `request` at `url`: no credential header, nobody attached, marked as the document's embed (case 5). */
+  const asGuest = (request: Request, url: URL, address: PagesAddress, body?: BodyInit | null): Request => {
+    const headers = new Headers(request.headers);
+    for (const name of CREDENTIAL_HEADERS) headers.delete(name);
+    const guestRequest = new Request(url, { method: request.method, headers, signal: request.signal, ...(body !== undefined ? { body, duplex: 'half' } : {}) } as RequestInit);
+    attachActor(guestRequest, ANONYMOUS);
+    return markPagesRequest(guestRequest, { id: address.id, self: pagesAddressOrigin(address, site), site, carried: {}, acting: null, embedded: true });
+  };
+  const embedRefusal = (): Response => new Response(EMBED_REFUSAL, { status: 404, headers: {
+    ...NO_STORE, 'content-type': 'text/html; charset=utf-8', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+    'content-security-policy': `default-src 'none'; script-src ${EMBED_REFUSAL_HASH}; base-uri 'none'; form-action 'none'; frame-ancestors ${site.app} ${pagesWildcard}`,
+  } });
+  /** Whatever a handler set, no cookie leaves a guest origin. */
+  const cookieless = (response: Response): Response => {
+    if (!response.headers.has('set-cookie')) return response;
+    const headers = new Headers(response.headers);
+    headers.delete('set-cookie');
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  };
+  /** The document's guest embed origin (case 5 above): its page and read doors as nobody, its guest `sql` read, nothing else. */
+  const guest = async (c: Context, next: Next, address: PagesAddress, pathname: string): Promise<Response | void> => {
+    const request = c.req.raw;
+    const url = new URL(request.url);
+    if (pathname === '/') {
+      if (request.method !== 'GET' && request.method !== 'HEAD') return notFound();
+      // Only the reader's colour mode is kept: no ticket, capture key, version or selection reaches the handler.
+      const mode = url.searchParams.get('mx-mode');
+      url.search = mode === 'dark' || mode === 'light' ? `?mx-mode=${mode}` : '';
+      const forwarded = asGuest(request, url, address);
+      const ctx = { params: Promise.resolve({ id: address.id }) };
+      const response = await runWithRequest(forwarded, () => (forwarded.method === 'HEAD' ? rawHead(forwarded, ctx) : rawGet(forwarded, ctx)));
+      const page = response.status === 304 || (response.status === 200 && /^text\/html\b/.test(response.headers.get('content-type') ?? ''));
+      if (!page) { void response.body?.cancel(); return embedRefusal(); }
+      return cookieless(await compressDynamic(forwarded, response));
+    }
+    if (pathname === `/a/${address.id}/sql` && request.method === 'POST') return guestEmbedSqlRead(asGuest(request, url, address, request.body), address.id);
+    const door = (EMBED_DOORS as readonly string[]).includes(pathname.slice(`/a/${address.id}/`.length)) && pathname.startsWith(`/a/${address.id}/`);
+    const embedded = /^\/a\/([^/]+)\/raw$/.exec(pathname)?.[1];
+    if (request.method !== 'GET' && request.method !== 'HEAD') return notFound();
+    if (!door && !(embedded && embedded !== address.id)) return notFound();
+    // Its own read doors, and another artifact's bytes it embeds, as nobody: the request the handlers see carries nothing.
+    // The attached nobody decides (lib/authentication reads an attached actor before any credential); the headers go too.
+    try { for (const name of CREDENTIAL_HEADERS) request.headers.delete(name); } catch { /* immutable: the attached actor holds */ }
+    attachActor(request, ANONYMOUS);
+    if (door) markPagesRequest(request, { id: address.id, self: pagesAddressOrigin(address, site), site, carried: {}, acting: null, embedded: true });
+    await next();
+    c.res = cookieless(c.res);
+    c.res.headers.delete('access-control-allow-credentials');
+  };
+
   /** A draft's own origin (case 4 above): its document for its ticket, the files it links, nothing else. */
   const draft = async (request: Request, label: string, pathname: string): Promise<Response> => {
     if (request.method !== 'GET' && request.method !== 'HEAD') return notFound();
@@ -226,10 +306,15 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
   const apex = (): Response => notFound();
   /** The app's own hostname as the pages host: that host is the app, never the empty apex. */
   const appIsApex = new URL(site.app).hostname.toLowerCase() === site.host;
+  /** Every document label on the pages host: who may frame a guest embed's refusal (lib/page-styles document-csp). */
+  const pagesWildcard = `${site.scheme}//*.${site.host}${site.port ? `:${site.port}` : ''}`;
 
   return async (c, next) => {
     const request = c.req.raw;
     const host = addressedHost(request);
+    if (request.headers.get('service-worker') !== null && (draftFromPagesHost(host, site) || pagesAddressOfHost(host, site) || (!appIsApex && isPagesApexHost(host, site)))) {
+      return new Response('service workers are not installed here', { status: 403, headers: { ...NO_STORE, 'content-type': 'text/plain; charset=utf-8' } });
+    }
     if (!appIsApex && isPagesApexHost(host, site)) return apex();
     const pathname = new URL(request.url).pathname;
     const origin = request.headers.get('origin');
@@ -253,7 +338,8 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
       const foreign = ['same-site', 'cross-site'].includes(request.headers.get('sec-fetch-site') ?? '');
       // Its own origin (the same document at the same access), or none (a same-origin GET): any other caller is refused
       // before a cookie is read.
-      if (origin !== null && (originId !== hostId || originAddress?.key !== hostAddress.key)) return forbidden(origin, `may not call the document at ${pagesAddressOrigin(hostAddress, site)}`);
+      if (origin !== null && (originId !== hostId || originAddress?.key !== hostAddress.key || !!originAddress?.embed !== !!hostAddress.embed)) return forbidden(origin, `may not call the document at ${pagesAddressOrigin(hostAddress, site)}`);
+      if (hostAddress.embed) return guest(c, next, hostAddress, pathname);
       if (pathname === '/') return page(request, hostAddress, foreign);
       if (doorOf(pathname, hostId)) return door(c, next, hostAddress, origin, foreign);
       // The one exception: ANOTHER artifact's bytes a document embeds (`/a/<id>/raw` images and PDF cards,
@@ -268,6 +354,7 @@ export function pagesHost(site: PagesSite): MiddlewareHandler {
     }
     if (originAddress && originId) {
       if (isStatic(pathname)) return next();
+      if (originAddress.embed) return forbidden(origin, 'is a guest embed: it may call only its own origin');
       const target = /^\/a\/([^/]+)\//.exec(pathname)?.[1];
       if (target && target !== originId) return forbidden(origin, `may not call the document ${target}`);
       if (doorOf(pathname, originId)) return door(c, next, originAddress, origin);

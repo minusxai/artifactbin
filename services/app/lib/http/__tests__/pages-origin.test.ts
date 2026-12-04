@@ -1,7 +1,7 @@
 /** Every document on its own origin: the APP__PAGES_HOST setting and the hostname ⇄ id mapping. */
 import { describe, expect, it } from 'vitest';
 import { parsePagesHost, requirePagesHost } from '@/lib/platform/config';
-import { idFromPagesHost, idFromPagesLabel, idFromPagesOrigin, isPagesApexHost, pagesActingKey, pagesAddressOfHost, pagesAddressOfOrigin, pagesCookieName, pagesFrameUrl, pagesLabel, pagesOriginFor, pagesSiteFor, withoutPagesTicket } from '@/lib/http/pages-origin';
+import { idFromPagesHost, idFromPagesLabel, idFromPagesOrigin, isPagesApexHost, pagesActingKey, pagesAddressOfHost, pagesAddressOfOrigin, pagesAddressOrigin, pagesCookieName, pagesEmbedOriginFor, pagesFrameUrl, pagesLabel, pagesOriginFor, pagesSiteFor, withoutPagesTicket } from '@/lib/http/pages-origin';
 
 const prod = pagesSiteFor('pages.example.com', 'https://app.example.com')!;
 const dev = pagesSiteFor('lvh.me', 'http://app.lvh.me:11001')!;
@@ -54,6 +54,17 @@ describe('the hostname ⇄ id mapping', () => {
     expect(idFromPagesOrigin(asMember, prod)).toBe('Ab3xK9');
     // Anything else under the pages host names no document: a short or foreign key, or a draft's label.
     for (const host of ['416233784b39-abc.pages.example.com', '416233784b39-zzzzzzzzzzzzzzzz.pages.example.com', '416233784b39--0123456789abcdef.pages.example.com', 'draft-abcdefghijklmnopqrstuvwxyz.pages.example.com'])
+      expect(pagesAddressOfHost(host, prod), host).toBeNull();
+  });
+  it('serves each document\'s guest embed at an origin of its own, `<hex>-embed`, which no acting key or other label reaches', () => {
+    const embed = pagesEmbedOriginFor('Ab3xK9', prod);
+    expect(embed).toBe('https://416233784b39-embed.pages.example.com');
+    expect(pagesEmbedOriginFor('Ab3xK9', dev)).toBe('http://416233784b39-embed.lvh.me:11001');
+    expect(pagesAddressOfOrigin(embed, prod)).toEqual({ id: 'Ab3xK9', key: null, embed: true });
+    expect(pagesAddressOfHost('416233784B39-EMBED.pages.example.com', prod)).toEqual({ id: 'Ab3xK9', key: null, embed: true });
+    expect(pagesAddressOrigin({ id: 'Ab3xK9', key: null, embed: true }, prod)).toBe(embed);
+    expect(embed).not.toBe(pagesOriginFor('Ab3xK9', prod));
+    for (const host of ['416233784b39-embed-0123456789abcdef.pages.example.com', '416233784b39-embeds.pages.example.com', '416233784b39-Xembed.pages.example.com'])
       expect(pagesAddressOfHost(host, prod), host).toBeNull();
   });
   it('round-trips every id shape and survives the browser lowercasing the host', () => {
