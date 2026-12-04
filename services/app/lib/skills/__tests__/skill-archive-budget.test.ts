@@ -76,7 +76,9 @@ import {archiveFor} from '@/lib/skills';
 // 1.668 MiB: af-markdown and af-markdown-editor let a host showing them at another access turn images off or pick each
 // image's address (images, imageAddress; the readable markdown-editor-images.ts, ~2.5 KB stored), and check says when
 // a page's source was refused, leaving 1,747,538 bytes.
-const SKILL_ARCHIVE_MAX_BYTES=1.668*1024*1024;
+// 1.680 MiB: af-embed (another page inside this one, guest-only) ships its readable embed.ts and embed-model.ts
+// (~10.9 KB stored) and its guide in page apps, leaving 1,759,855 bytes.
+const SKILL_ARCHIVE_MAX_BYTES=1.680*1024*1024;
 
 describe('the downloadable author skill archive',()=>{
  it('fits its size budget',async()=>{

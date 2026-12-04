@@ -4,7 +4,8 @@
  * `seat()` names the place this copy of the page runs, from facts the core already holds (the runtime config and the
  * window), never by asking the network: `app` (framed by the app at `/a/<id>`), `address` (its own address, unframed,
  * or an anonymous publishing host), `raw` (the `/a/<id>/raw` sandbox, an opaque origin), `offline` (a downloaded copy)
- * or `preview` (the toolbox's local preview). With it, what its data doors can do right now: `sql` reads and shared
+ * `embed` (another page's `<af-embed>`, signed out: its own guest reads, never a write) or `preview` (the toolbox's
+ * local preview). An embed's `route` moves its address in place and links to the page in the app, as a framed page's does. With it, what its data doors can do right now: `sql` reads and shared
  * writes. The server still decides every call; this only says whether one can be made.
  *
  * `route` keeps a page's screen in the address's `$` values (`?$screen=detail&$id=42`), never in its path: a page has
@@ -16,7 +17,7 @@
  */
 import { STORY_URL_VALUES_MESSAGE } from '../html-reader/contract';
 
-type PageSeatKind = 'app' | 'address' | 'raw' | 'offline' | 'preview';
+type PageSeatKind = 'app' | 'embed' | 'address' | 'raw' | 'offline' | 'preview';
 export interface PageSeat {
   kind: PageSeatKind;
   pageId: string;
@@ -26,9 +27,10 @@ export interface PageSeat {
   writes: boolean;
 }
 /** The runtime facts a seat is read from (./contract HtmlRuntimeConfig, ./browser-reader). */
-export interface SeatFacts { pageId: string; appOrigin?: string; offline?: boolean; domainReads?: true; localPreview?: unknown; online(): boolean }
+export interface SeatFacts { pageId: string; appOrigin?: string; offline?: boolean; domainReads?: true; embedded?: true; localPreview?: unknown; online(): boolean }
 
 export function pageSeat(win: Window, facts: SeatFacts): PageSeat {
+  if (facts.embedded && !facts.offline) return { kind: 'embed', pageId: facts.pageId, sql: true, writes: false };
   const framed = win.parent !== win && !!facts.appOrigin && !facts.offline;
   const kind: PageSeatKind = facts.localPreview ? 'preview' : facts.offline ? 'offline' : framed ? 'app' : win.origin === 'null' ? 'raw' : 'address';
   const guest = !!facts.domainReads && !framed;
