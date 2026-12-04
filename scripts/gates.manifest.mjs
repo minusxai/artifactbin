@@ -90,6 +90,9 @@ export const GATE_SPECS = Object.freeze([
   // 31s in `node scripts/gate-container.mjs host-comments` (its own server's boot included, with the acting mounts, their comments and
   // the lowered mounts' escapes and links); CI weight pending its first run.
   { name: 'host-comments', needsMail: true, seconds: 31, timeoutMs: 80_000 },
+  // Guest embeds (af-embed) over https: boots its own server behind a TLS front; Chromium walks every leg, Firefox and
+  // WebKit the signed-out one. 12s alone on a laptop (all three engines, its boot included); CI weight pending its first run.
+  { name: 'guest-embeds', browsers: ['chromium', 'firefox', 'webkit'], needsMail: false, seconds: 20, timeoutMs: 60_000 },
   // Drives a server that serves every document on its own origin: the runner's do (APP__PAGES_HOST), so it boots none.
   { name: 'own-origin-script', needsMail: false, seconds: 17, timeoutMs: 60_000 },
   { name: 'reading-geometry', needsMail: false, seconds: 74, timeoutMs: 190_000 },
