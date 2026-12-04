@@ -132,6 +132,29 @@ describe('publication uses shared account destination through the real HTTP hand
   const id=adminPage.body.id!;
   expect((await share(request(`/api/artifacts/${id}/group-shares/${root.id}`,{method:'PUT',token:a.token,json:{role:'viewer'}}),{params:Promise.resolve({id,groupId:root.id})})).status).toBe(200);
  });
+ it('creates a follower under its leader\'s owner in a company deployment, never at the root default',async()=>{
+  const a=await account('company-lead-owner'),b=await account('company-lead-member');
+  overrideConfig({}, {APP__DEPLOYMENT_MODE:'company',APP__DEPLOYMENT_OWNER_EMAIL:a.user.email!,AUTH__ALLOWED_EMAIL_PATTERNS:'*@example.com',AUTH__INVITE_ONLY:'false'});
+  expect(await admitDeploymentIdentity({userId:a.user.id,email:a.user.email!,emailVerified:true})).toBe(true);
+  const root=await createGroup(a.user.id,{handle:'lead_root',name:'Company root'});
+  await setupDeployment(a.user.id,root.id);
+  expect(await admitDeploymentIdentity({userId:b.user.id,email:b.user.email!,emailVerified:true})).toBe(true);
+  // A member's own page (as a shared chat is): its followers name only their leader, and are the member's too.
+  const personal=await create(b.token,{html:nativeHtml('<p>Shared chat</p>'),visibility:'unlisted',destination:{type:'personal'}});
+  expect(personal.status,JSON.stringify(personal.body)).toBe(201);
+  const file=await create(b.token,{leader_id:personal.body.id,file:{filename:'notes.txt',contentType:'text/plain',base64:Buffer.from('hi').toString('base64')}});
+  expect(file.status,JSON.stringify(file.body)).toBe(201);
+  expect(await owner(file.body.id)).toMatchObject({user_id:b.user.id,group_id:null});
+  const inner=await create(b.token,{leader_id:personal.body.id,html:nativeHtml('<p>Inline page</p>')});
+  expect(inner.status,JSON.stringify(inner.body)).toBe(201);
+  // A subgroup's page: its follower is the subgroup's.
+  const subgroup=await createGroup(a.user.id,{handle:'lead_nested',name:'Nested group',parent_id:root.id});
+  const grouped=await create(a.token,{html:nativeHtml('<p>Group page</p>'),visibility:'unlisted',destination:{type:'group',id:subgroup.id}});
+  expect(grouped.status,JSON.stringify(grouped.body)).toBe(201);
+  const groupFile=await create(a.token,{leader_id:grouped.body.id,file:{filename:'g.txt',contentType:'text/plain',base64:Buffer.from('g').toString('base64')}});
+  expect(groupFile.status,JSON.stringify(groupFile.body)).toBe(201);
+  expect(await owner(groupFile.body.id)).toMatchObject({group_id:subgroup.id});
+ });
  it('requires root Admin authority to widen a page group share and allows removing legacy shares',async()=>{
   const admin=await account('share-admin'),member=await account('share-member');
   const root=await createGroup(admin.user.id,{handle:'share_root',name:'Share root'});
