@@ -30,8 +30,8 @@
   ],
   "dependencies": {
     "@artifactbin/contracts": "*",
-    "hono": "4.13.14",
-    "@hono/node-server": "2.1.5"
+    "hono": "4.13.16",
+    "@hono/node-server": "2.1.6"
   },
   "devDependencies": {
     "@artifactbin/test-support": "0.1.0",
