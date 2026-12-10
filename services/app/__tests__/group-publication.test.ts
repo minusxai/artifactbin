@@ -9,6 +9,7 @@ import {admitDeploymentIdentity,setupDeployment} from '@/lib/deployment';
 import {overrideConfig,resetConfigOverrides} from '@/lib/platform/config';
 import {getDb} from '@/lib/platform/db';
 import {POST as publish} from '@/app/api/artifacts/route';
+import {POST as transfer} from '@/app/api/artifacts/[id]/transfer/route';
 import {POST as start} from '@/app/api/start/route';
 import {PUT as share,DELETE as unshare} from '@/app/api/artifacts/[id]/group-shares/[groupId]/route';
 import {PUT as edit} from '@/app/api/artifacts/[id]/route';
@@ -28,7 +29,7 @@ async function create(token:string,json:Record<string,unknown>,headers?:Record<s
  return{status:response.status,body:await response.json() as {id?:string;error?:string;version?:number;state?:string}};
 }
 async function owner(id:string|undefined){
- const db=await getDb();return(await db.query('SELECT user_id,group_id,creator_user_id FROM artifacts WHERE id=$1',[id])).rows[0];
+ const db=await getDb();return(await db.query('SELECT user_id,group_id,creator_user_id,ancestor_ids FROM artifacts WHERE id=$1',[id])).rows[0];
 }
 describe('publication uses shared account destination through the real HTTP handler',()=>{
  it('keeps inaccessible group parents indistinguishable from missing parents',async()=>{
@@ -124,11 +125,24 @@ describe('publication uses shared account destination through the real HTTP hand
   expect(await getGroupDetail(b.user.id,subgroup.id)).toMatchObject({can_publish_pages:true});
   const inGroup=await create(b.token,{...page,destination:{type:'group',id:subgroup.id}});
   expect(inGroup.status).toBe(201);
-  const adminPage=await create(a.token,{...page,destination:{type:'group',id:subgroup.id}});
+  const folder=await create(a.token,{format:'folder',title:'Reports',destination:{type:'group',id:subgroup.id}});
+  expect(folder.status).toBe(201);
+  const folderId=folder.body.id!;
+  const adminPage=await create(a.token,{...page,parent_id:folderId});
   expect(adminPage.status).toBe(201);
   expect((await create(b.token,{...page,destination:{type:'personal'}})).status).toBe(201);
   await expect(transferArtifact(identityForUser(a.user.id,null),adminPage.body.id!,destination)).rejects.toThrow('top-level group holds no pages');
   expect(await owner(adminPage.body.id)).toMatchObject({group_id:subgroup.id});
+  const moveFolder=(groupId:string)=>transfer(request(`/api/artifacts/${folderId}/transfer`,{method:'POST',token:a.token,json:{destination:{type:'group',id:groupId}}}),params(folderId));
+  const denied=await moveFolder(root.id);
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toMatchObject({error:'transfer_refused',details:[expect.stringContaining('top-level group holds no pages')]});
+  expect(await owner(folderId)).toMatchObject({user_id:null,group_id:subgroup.id,ancestor_ids:[]});
+  expect(await owner(adminPage.body.id)).toMatchObject({user_id:null,group_id:subgroup.id,ancestor_ids:[folderId]});
+  const sibling=await createGroup(a.user.id,{handle:'recipient_group',name:'Recipient group',parent_id:root.id});
+  expect((await moveFolder(sibling.id)).status).toBe(200);
+  expect(await owner(folderId)).toMatchObject({user_id:null,group_id:sibling.id,ancestor_ids:[]});
+  expect(await owner(adminPage.body.id)).toMatchObject({user_id:null,group_id:sibling.id,ancestor_ids:[folderId]});
   const id=adminPage.body.id!;
   expect((await share(request(`/api/artifacts/${id}/group-shares/${root.id}`,{method:'PUT',token:a.token,json:{role:'viewer'}}),{params:Promise.resolve({id,groupId:root.id})})).status).toBe(200);
  });
